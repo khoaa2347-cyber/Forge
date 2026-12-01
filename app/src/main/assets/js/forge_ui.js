@@ -83,17 +83,21 @@ export class ForgeAndEnhanceUI {
   _renderStep1Bellows() {
     const s = this.forgeSession;
     this.body.innerHTML = `
-      <div class="forge-center-col">
-        <p class="muted-text">Nhấp liên tục hoặc giữ nút Thổi Bễ để đẩy nhiệt độ lò đạt <strong>100%</strong>!</p>
-        <div class="heat-gauge-wrap">
-          <div class="heat-gauge-fill" id="heat-fill" style="width:${s.heat}%"></div>
-          <span class="heat-gauge-label" id="heat-label">${Math.round(s.heat)}%</span>
+      <div class="landscape-split">
+        <div class="landscape-pane">
+          <div class="furnace-visual" id="furnace-glow">
+            <div class="furnace-flame"></div>
+            <span>🔥 Lò Than Rực Lửa</span>
+          </div>
+          <div class="heat-gauge-wrap">
+            <div class="heat-gauge-fill" id="heat-fill" style="width:${s.heat}%"></div>
+            <span class="heat-gauge-label" id="heat-label">${Math.round(s.heat)}%</span>
+          </div>
         </div>
-        <div class="furnace-visual" id="furnace-glow">
-          <div class="furnace-flame"></div>
-          <span>🔥 Lò Than Rực Lửa</span>
+        <div class="landscape-pane">
+          <p class="muted-text">Nhấp liên tục hoặc giữ nút Thổi Bễ để đẩy nhiệt độ lò đạt <strong>100%</strong>!</p>
+          <button class="big-action-btn orange" id="btn-bellows">💨 THỔI BỄ LÒ RÈN</button>
         </div>
-        <button class="big-action-btn orange" id="btn-bellows">💨 THỔI BỄ LÒ RÈN</button>
       </div>
     `;
 
@@ -103,12 +107,18 @@ export class ForgeAndEnhanceUI {
     const btn = document.getElementById('btn-bellows');
     let holding = false;
 
+    const release = () => {
+      holding = false;
+    };
+
     const pump = (amount) => {
       if (!this.forgeSession || this.forgeSession.step !== 1) return;
       sound.playBellows();
       window.AndroidBridge?.vibrate?.(15, 90);
       this.forgeSession.heat = Math.min(100, this.forgeSession.heat + amount);
       if (this.forgeSession.heat >= 100) {
+        window.removeEventListener('pointerup', release);
+        window.removeEventListener('pointercancel', release);
         this.forgeSession.step = 2;
         this._renderForgeStep();
       }
@@ -119,13 +129,18 @@ export class ForgeAndEnhanceUI {
       holding = true;
       pump(14);
     });
-    window.addEventListener('pointerup', () => (holding = false), { once: false });
+    window.addEventListener('pointerup', release);
+    window.addEventListener('pointercancel', release);
 
     let lastT = performance.now();
     const tick = (now) => {
       const dt = Math.min(0.1, (now - lastT) / 1000);
       lastT = now;
-      if (!this.forgeSession || this.forgeSession.step !== 1) return;
+      if (!this.forgeSession || this.forgeSession.step !== 1) {
+        window.removeEventListener('pointerup', release);
+        window.removeEventListener('pointercancel', release);
+        return;
+      }
       if (holding) {
         this.forgeSession.heat = Math.min(100, this.forgeSession.heat + dt * 38);
       } else {
@@ -135,6 +150,8 @@ export class ForgeAndEnhanceUI {
       label.textContent = `${Math.round(this.forgeSession.heat)}%`;
       flame.style.boxShadow = `0 0 ${12 + this.forgeSession.heat * 0.4}px rgba(255, 107, 26, 0.85)`;
       if (this.forgeSession.heat >= 100) {
+        window.removeEventListener('pointerup', release);
+        window.removeEventListener('pointercancel', release);
         this.forgeSession.step = 2;
         this._renderForgeStep();
         return;
@@ -269,8 +286,8 @@ export class ForgeAndEnhanceUI {
     this.body.innerHTML = `
       <div class="forge-center-col">
         <p class="muted-text">Chạm vào <strong>4 điểm bất kỳ</strong> trên phôi nóng để định hình (${s.shapePoints.length}/4 nhát búa).</p>
-        <canvas id="anvil-canvas" width="520" height="210" class="mini-canvas"></canvas>
-        <div class="anvil-stats-bar" id="anvil-hint">Vị trí đập sẽ thay đổi hình dáng 3D và tỉ lệ Công / Tốc độ!</div>
+        <canvas id="anvil-canvas" width="520" height="165" class="mini-canvas"></canvas>
+        <div class="muted-text" id="anvil-hint">Vị trí đập sẽ thay đổi hình dáng 3D và tỉ lệ Công / Tốc độ!</div>
       </div>
     `;
 
@@ -282,9 +299,9 @@ export class ForgeAndEnhanceUI {
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       // Anvil block
       ctx.fillStyle = '#334155';
-      ctx.fillRect(60, 145, 400, 45);
+      ctx.fillRect(60, 118, 400, 38);
       ctx.fillStyle = '#475569';
-      ctx.fillRect(40, 132, 440, 20);
+      ctx.fillRect(40, 106, 440, 16);
 
       // Hot deformable billet shaped by hits
       const hits = s.shapePoints;
@@ -293,9 +310,9 @@ export class ForgeAndEnhanceUI {
       const hFactor = 0.85 + avgY * 0.35;
 
       const bx = 260;
-      const by = 102;
+      const by = 78;
       const bw = 270 * wFactor;
-      const bh = 46 * hFactor;
+      const bh = 42 * hFactor;
 
       const grad = ctx.createLinearGradient(bx - bw / 2, by, bx + bw / 2, by);
       grad.addColorStop(0, '#FF4500');
@@ -382,10 +399,14 @@ export class ForgeAndEnhanceUI {
   _renderStep4Quench() {
     const s = this.forgeSession;
     this.body.innerHTML = `
-      <div class="forge-center-col">
-        <p class="muted-text">Nhấn nút để nhúng phôi đỏ rực vào <strong>Thùng Nước Lạnh</strong> tôi thép!</p>
-        <canvas id="quench-canvas" width="460" height="190" class="mini-canvas"></canvas>
-        <button class="big-action-btn cyan" id="btn-quench">💧 NHÚNG NƯỚC TÔI THÉP</button>
+      <div class="landscape-split">
+        <div class="landscape-pane">
+          <canvas id="quench-canvas" width="380" height="155" class="mini-canvas"></canvas>
+        </div>
+        <div class="landscape-pane">
+          <p class="muted-text">Nhấn nút để nhúng phôi đỏ rực vào <strong>Thùng Nước Lạnh</strong> tôi thép!</p>
+          <button class="big-action-btn cyan" id="btn-quench">💧 NHÚNG NƯỚC TÔI THÉP</button>
+        </div>
       </div>
     `;
 
@@ -399,16 +420,16 @@ export class ForgeAndEnhanceUI {
 
       // Water trough
       ctx.fillStyle = '#5C3A21';
-      ctx.fillRect(100, 105, 260, 75);
+      ctx.fillRect(70, 86, 240, 62);
       ctx.fillStyle = '#0284C7';
-      ctx.fillRect(112, 115, 236, 55);
+      ctx.fillRect(82, 95, 216, 44);
 
       if (plunging) {
         s.quenchProgress = Math.min(1, s.quenchProgress + 0.025);
         for (let i = 0; i < 3; i++) {
           steam.push({
-            x: 190 + Math.random() * 80,
-            y: 112,
+            x: 150 + Math.random() * 80,
+            y: 92,
             vx: (Math.random() - 0.5) * 1.6,
             vy: -1.4 - Math.random() * 2,
             r: 8 + Math.random() * 12,
@@ -418,10 +439,10 @@ export class ForgeAndEnhanceUI {
       }
 
       // Hot blade dipping down
-      const bladeY = 30 + s.quenchProgress * 85;
+      const bladeY = 20 + s.quenchProgress * 76;
       const coolColor = s.quenchProgress > 0.65 ? '#94A3B8' : '#FB923C';
       ctx.fillStyle = coolColor;
-      ctx.fillRect(175, bladeY, 110, 26);
+      ctx.fillRect(135, bladeY, 110, 24);
 
       // Steam clouds
       for (let i = steam.length - 1; i >= 0; i--) {
@@ -583,14 +604,18 @@ export class ForgeAndEnhanceUI {
   _renderArmorRhythm() {
     const s = this.forgeSession;
     this.body.innerHTML = `
-      <div class="forge-center-col">
-        <p class="muted-text">Gõ đúng nhịp <strong>6 lần</strong> khi vòng sáng thu vào vòng tròn vàng! (Xấu / Tốt / Tuyệt Vời / Hoàn Hảo)</p>
-        <div class="sharpen-stats">
-          <span>Nhịp: <strong id="ry-beat">1/6</strong></span>
-          <span>Đánh giá: <strong id="ry-grade" style="color:#FBBF24">Sẵn sàng</strong></span>
+      <div class="landscape-split">
+        <div class="landscape-pane">
+          <canvas id="rhythm-canvas" width="220" height="155" class="mini-canvas"></canvas>
         </div>
-        <canvas id="rhythm-canvas" width="280" height="175" class="mini-canvas"></canvas>
-        <button class="big-action-btn orange" id="btn-rhythm-tap">🔨 GÕ NHỊP RÈN GIÁP</button>
+        <div class="landscape-pane">
+          <p class="muted-text">Gõ đúng nhịp <strong>6 lần</strong> khi vòng sáng thu vào vòng tròn vàng!</p>
+          <div class="sharpen-stats">
+            <span>Nhịp: <strong id="ry-beat">1/6</strong></span>
+            <span>Đánh giá: <strong id="ry-grade" style="color:#FBBF24">Sẵn sàng</strong></span>
+          </div>
+          <button class="big-action-btn orange" id="btn-rhythm-tap">🔨 GÕ NHỊP RÈN GIÁP</button>
+        </div>
       </div>
     `;
 
@@ -601,8 +626,8 @@ export class ForgeAndEnhanceUI {
     const tapBtn = document.getElementById('btn-rhythm-tap');
 
     let beatIndex = 0;
-    let radius = 78;
-    const targetR = 28;
+    let radius = 68;
+    const targetR = 26;
     let totalScore = 0;
     let beatLocked = false;
 
@@ -647,7 +672,7 @@ export class ForgeAndEnhanceUI {
         return;
       }
       beatEl.textContent = `${beatIndex + 1}/6`;
-      radius = 80;
+      radius = 70;
       setTimeout(() => {
         beatLocked = false;
       }, 120);
@@ -665,15 +690,15 @@ export class ForgeAndEnhanceUI {
       last = now;
 
       if (!beatLocked) {
-        radius -= dt * 46;
+        radius -= dt * 44;
         if (radius <= 8) {
           scoreBeat(false);
         }
       }
 
       ctx.clearRect(0, 0, canvas.width, canvas.height);
-      const cx = 140;
-      const cy = 88;
+      const cx = 110;
+      const cy = 78;
       // Target ring
       ctx.strokeStyle = '#FBBF24';
       ctx.lineWidth = 4;

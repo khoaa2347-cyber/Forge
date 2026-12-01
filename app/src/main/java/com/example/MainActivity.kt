@@ -168,7 +168,7 @@ fun GameWebViewScreen(
             allowFileAccess = false
             allowContentAccess = false
             useWideViewPort = true
-            loadWithOverviewMode = true
+            loadWithOverviewMode = false
             setSupportZoom(false)
             builtInZoomControls = false
             displayZoomControls = false

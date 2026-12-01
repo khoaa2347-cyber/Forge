@@ -51,6 +51,7 @@ export class FPSController {
 
   setModalOpen(open) {
     this.modalOpen = open;
+    document.body.classList.toggle('modal-open', Boolean(open));
     if (open && document.pointerLockElement) {
       document.exitPointerLock();
     }

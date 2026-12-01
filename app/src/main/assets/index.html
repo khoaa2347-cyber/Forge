@@ -97,19 +97,23 @@
         <button class="close-btn" id="btn-close-settings" aria-label="Đóng">✕</button>
       </div>
       <div class="modal-body">
-        <div class="settings-list">
-          <button class="big-action-btn cyan" id="btn-toggle-fullscreen">📺 Toàn Màn Hình: BẬT</button>
-          <div class="settings-row">
-            <label for="set-fov">Góc Nhìn FOV (60° - 110°): <span id="set-fov-val">75°</span></label>
-            <input type="range" id="set-fov" min="60" max="110" step="1" value="75" />
+        <div class="settings-grid">
+          <div class="settings-col">
+            <div class="settings-row">
+              <label for="set-fov">Góc Nhìn FOV (60° - 110°): <span id="set-fov-val">75°</span></label>
+              <input type="range" id="set-fov" min="60" max="110" step="1" value="75" />
+            </div>
+            <div class="settings-row">
+              <label for="set-sens">Độ Nhạy Xoay Camera: <span id="set-sens-val">1.0x</span></label>
+              <input type="range" id="set-sens" min="0.3" max="3.0" step="0.1" value="1.0" />
+            </div>
           </div>
-          <div class="settings-row">
-            <label for="set-sens">Độ Nhạy Xoay Camera: <span id="set-sens-val">1.0x</span></label>
-            <input type="range" id="set-sens" min="0.3" max="3.0" step="0.1" value="1.0" />
+          <div class="settings-col">
+            <button class="big-action-btn cyan" id="btn-toggle-fullscreen">📺 Toàn Màn Hình: BẬT</button>
+            <button class="small-btn" id="btn-toggle-sound">🔊 Âm Thanh: BẬT</button>
+            <button class="small-btn" id="btn-toggle-touch">🎮 Nút Cảm Ứng: HIỆN</button>
+            <button class="small-btn danger" id="btn-reset-data">🗑️ Đặt Lại Toàn Bộ Dữ Liệu</button>
           </div>
-          <button class="small-btn" id="btn-toggle-sound">🔊 Âm Thanh: BẬT</button>
-          <button class="small-btn" id="btn-toggle-touch">🎮 Nút Cảm Ứng: HIỆN</button>
-          <button class="small-btn danger" id="btn-reset-data">🗑️ Đặt Lại Toàn Bộ Dữ Liệu</button>
         </div>
       </div>
     </div>

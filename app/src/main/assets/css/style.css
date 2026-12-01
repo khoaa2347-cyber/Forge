@@ -227,6 +227,10 @@ body {
   pointer-events: none;
 }
 
+body.modal-open #touch-controls {
+  display: none !important;
+}
+
 #touch-joy-zone {
   position: fixed;
   left: 0;
@@ -333,7 +337,7 @@ body {
   }
 }
 
-/* Modals */
+/* Modals - Percentage-based flex layout (avoids Android WebView vh collapse) */
 .modal-backdrop {
   position: fixed;
   top: 0;
@@ -341,52 +345,61 @@ body {
   right: 0;
   bottom: 0;
   z-index: 50;
-  background: rgba(8, 7, 6, 0.86);
+  background: rgba(8, 7, 6, 0.88);
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 12px;
+  padding: max(8px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
   touch-action: pan-y;
 }
 
 .modal-card {
-  display: block;
-  width: 92%;
-  max-width: 760px;
+  display: flex;
+  flex-direction: column;
+  width: 94%;
+  max-width: 860px;
+  height: 92%;
+  max-height: 520px;
   background: #1b1714;
-  border: 2px solid rgba(251, 146, 60, 0.72);
+  border: 2px solid rgba(251, 146, 60, 0.78);
   border-radius: 16px;
-  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.88);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.9);
+  overflow: hidden;
 }
 
 .modal-card.compact {
-  width: 88%;
-  max-width: 460px;
+  width: 90%;
+  max-width: 640px;
+  height: 90%;
+  max-height: 420px;
 }
 
 .modal-header {
+  flex: 0 0 46px;
+  height: 46px;
+  min-height: 46px;
   display: flex;
   justify-content: space-between;
   align-items: center;
-  min-height: 50px;
-  padding: 10px 14px;
+  padding: 6px 14px;
   background: rgba(255, 255, 255, 0.06);
   border-bottom: 1px solid rgba(255, 255, 255, 0.14);
-  border-top-left-radius: 14px;
-  border-top-right-radius: 14px;
 }
 
 .modal-header h2 {
-  font-size: 16px;
+  font-size: 15px;
   color: #fed7aa;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .close-btn {
   min-width: 44px;
-  min-height: 44px;
+  min-height: 36px;
   border-radius: 10px;
   border: 1px solid rgba(255, 255, 255, 0.25);
-  background: rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.12);
   color: #f8fafc;
   font-size: 16px;
   font-weight: 700;
@@ -394,8 +407,9 @@ body {
 }
 
 .modal-body {
-  padding: 14px 16px;
-  max-height: calc(88vh - 64px);
+  flex: 1 1 0%;
+  min-height: 0;
+  padding: 12px 16px;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
   touch-action: pan-y;
@@ -411,15 +425,36 @@ body {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 12px;
+  justify-content: center;
+  gap: 10px;
+  text-align: center;
+  min-height: 100%;
+}
+
+.landscape-split {
+  display: flex;
+  align-items: center;
+  justify-content: space-evenly;
+  gap: 16px;
+  min-height: 100%;
+  flex-wrap: wrap;
+}
+
+.landscape-pane {
+  flex: 1 1 240px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
   text-align: center;
 }
 
 .heat-gauge-wrap {
   position: relative;
   width: 100%;
-  max-width: 420px;
-  height: 26px;
+  max-width: 380px;
+  height: 24px;
   background: #292524;
   border-radius: 999px;
   border: 1px solid rgba(255, 255, 255, 0.2);
@@ -444,8 +479,8 @@ body {
 }
 
 .furnace-visual {
-  width: 180px;
-  height: 86px;
+  width: 210px;
+  height: 92px;
   border-radius: 14px;
   background: radial-gradient(circle, #ff6b1a, #451a03);
   display: flex;
@@ -612,6 +647,9 @@ body {
   border: 1px solid rgba(255, 255, 255, 0.15);
   border-radius: 12px;
   max-width: 100%;
+  max-height: 180px;
+  width: auto;
+  height: auto;
   touch-action: none;
 }
 
@@ -921,9 +959,9 @@ body {
 
 .ore-bag-grid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   gap: 8px;
-  margin-top: 8px;
+  margin-top: 10px;
 }
 
 .ore-bag-card {
@@ -944,10 +982,17 @@ body {
   gap: 6px;
 }
 
-.settings-list {
+.settings-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+  align-items: start;
+}
+
+.settings-col {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
 }
 
 .settings-row {
@@ -956,6 +1001,10 @@ body {
   gap: 4px;
   font-size: 13px;
   font-weight: 700;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 10px;
+  padding: 8px 10px;
 }
 
 .settings-row input[type='range'] {
@@ -964,10 +1013,42 @@ body {
   height: 24px;
 }
 
-@media (max-width: 720px) {
+/* Compact landscape mobile tweaks */
+@media (max-height: 440px) {
+  .hud-pill {
+    padding: 5px 10px;
+    font-size: 12px;
+  }
+  .hud-btn {
+    min-height: 40px;
+    padding: 5px 10px;
+    font-size: 12px;
+  }
+  .modal-card {
+    height: 94%;
+  }
+  .modal-body {
+    padding: 10px 14px;
+  }
+  .ore-picker-list {
+    max-height: 115px;
+  }
+  .enhance-list {
+    max-height: 220px;
+  }
+}
+
+@media (max-width: 600px) {
+  .ore-bag-grid {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+
+@media (max-width: 499px) {
   .mold-grid,
   .enhance-layout,
-  .upgrade-grid {
+  .upgrade-grid,
+  .settings-grid {
     grid-template-columns: 1fr;
   }
   .ore-bag-grid {
