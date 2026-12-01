@@ -462,7 +462,7 @@ export class GameUI {
           ? `
         <div class="mounted-card">
           <h4>Đang Treo: ${mounted.name} ${mounted.enhanceLevel > 0 ? `+${mounted.enhanceLevel}` : ''}</h4>
-          <p class="muted-text">Quặng: ${mounted.oreIds.map((id) => ORE_MAP[id]?.name || id).join(', ')} • Hoàn Hảo: ${mounted.perfection}% • Giá: ${mounted.sellValue.toLocaleString()} G</p>
+          <p class="muted-text">Quặng: ${mounted.oreSummary || mounted.oreIds.map((id) => ORE_MAP[id]?.name || id).join(', ')} • Hoàn Hảo: ${mounted.perfection}% • Giá: ${mounted.sellValue.toLocaleString()} G</p>
           <button class="small-btn amber" id="btn-take-rack">⬇️ Lấy Xuống Túi Đồ</button>
         </div>
       `

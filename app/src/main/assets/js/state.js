@@ -1,4 +1,5 @@
 import {
+  ARMOR_BRANCH,
   DEBT_MILESTONES,
   ENHANCE_TABLE,
   GEAR_TEMPLATES,
@@ -6,6 +7,7 @@ import {
   ORES,
   ORE_MAP,
   UPGRADE_DEFS,
+  WEAPON_BRANCH,
 } from './data.js';
 
 const STORAGE_KEY = 'tho_ren_ham_mo_3d_save_v1';
@@ -237,76 +239,124 @@ class GameStateManager {
     return results;
   }
 
-  determineTemplateFromMold(moldType, chambers) {
-    // moldType: 'weapon' | 'armor'
-    // chambers: { top, mid, bot } each 0..100
-    const { top, mid, bot } = chambers;
-    const total = Math.max(1, top + mid + bot);
-    const rTop = top / total;
-    const rMid = mid / total;
-    const rBot = bot / total;
+  getMoldProbabilityTable(moldType, totalOreCount) {
+    const branchIds = moldType === 'armor' ? ARMOR_BRANCH : WEAPON_BRANCH;
+    const qty = Math.max(1, totalOreCount || 1);
 
-    if (moldType === 'weapon') {
-      if (rTop >= 0.48 && total >= 165) return GEAR_TEMPLATES.bua_chien;
-      if (rTop + rMid >= 0.72 && total >= 150) return GEAR_TEMPLATES.dai_dao;
-      if (total <= 120 || rBot >= 0.38) return GEAR_TEMPLATES.dao_gam;
-      return GEAR_TEMPLATES.kiem;
-    } else {
-      if (rTop >= 0.45 && rMid < 0.4) return GEAR_TEMPLATES.mu;
-      if (rMid >= 0.42) return GEAR_TEMPLATES.giap_nguc;
-      if (rBot >= 0.42 && total >= 130) return GEAR_TEMPLATES.ung;
-      return GEAR_TEMPLATES.gang;
+    // Smooth bell weights based on idealOres, with bias upward as qty grows
+    const rawWeights = branchIds.map((id, idx) => {
+      const tmpl = GEAR_TEMPLATES[id];
+      const sigma = moldType === 'armor' ? 6.5 : 7.2;
+      const diff = (qty - tmpl.idealOres) / sigma;
+      let w = Math.exp(-0.5 * diff * diff);
+      // Ensure top-tier items gain strong weight when qty exceeds their ideal threshold
+      if (idx === branchIds.length - 1 && qty >= tmpl.idealOres) {
+        w = Math.max(w, 1.25);
+      }
+      // Small floor so adjacent items remain possible
+      return Math.max(0.015, w);
+    });
+
+    const sum = rawWeights.reduce((a, b) => a + b, 0);
+    const entries = branchIds.map((id, i) => ({
+      template: GEAR_TEMPLATES[id],
+      pct: Math.round((rawWeights[i] / sum) * 1000) / 10,
+    }));
+
+    // Fix rounding drift so sum displays cleanly as 100.0%
+    const pctSum = entries.reduce((a, e) => a + e.pct, 0);
+    const maxEntry = entries.reduce((best, cur) => (cur.pct > best.pct ? cur : best), entries[0]);
+    maxEntry.pct = Math.max(0, Number((maxEntry.pct + (100 - pctSum)).toFixed(1)));
+    return entries;
+  },
+
+  rollTemplateFromBranch(moldType, totalOreCount) {
+    const table = this.getMoldProbabilityTable(moldType, totalOreCount);
+    let r = Math.random() * 100;
+    for (const row of table) {
+      if (r <= row.pct) return row.template;
+      r -= row.pct;
     }
-  }
+    return table[table.length - 1].template;
+  },
 
-  createForgedItem({ selectedOres, template, shapePoints, perfectionScore }) {
-    // Deduct ores (1 unit of each selected ore slot — user selects up to 3 ores)
-    const usedIds = [];
-    for (const oreId of selectedOres) {
-      if (oreId && (this.state.ores[oreId] || 0) > 0) {
-        this.state.ores[oreId] -= 1;
-        usedIds.push(oreId);
+  createForgedItem({ oreBatches, selectedOres, template, shapePoints, perfectionScore }) {
+    const batches = Array.isArray(oreBatches)
+      ? oreBatches
+      : (selectedOres || []).map((id) => ({ oreId: id, count: 1 }));
+
+    const usedBatches = [];
+    for (const b of batches) {
+      const avail = this.state.ores[b.oreId] || 0;
+      const take = Math.min(avail, Math.max(0, Math.floor(b.count || 0)));
+      if (take > 0) {
+        this.state.ores[b.oreId] -= take;
+        usedBatches.push({ oreId: b.oreId, count: take });
       }
     }
-    if (usedIds.length === 0) return null;
+    if (usedBatches.length === 0) return null;
 
-    const oreObjs = usedIds.map((id) => ORE_MAP[id]).filter(Boolean);
-    const avgPower = oreObjs.reduce((acc, o) => acc + o.power, 0) / oreObjs.length;
-    const sumOreVal = oreObjs.reduce((acc, o) => acc + o.baseValue, 0);
+    let totalUnits = 0;
+    let weightedPower = 0;
+    let totalOreVal = 0;
+    let primaryOre = ORE_MAP[usedBatches[0].oreId];
+    let bestScore = -1;
 
-    // 4-hit shaping calculation:
-    // Upper hits (low y) elongate/sharpen -> boost speed & precision;
-    // Center/heavy hits (high x/center) thicken -> boost raw attack/defense!
+    for (const b of usedBatches) {
+      const ore = ORE_MAP[b.oreId];
+      if (!ore) continue;
+      totalUnits += b.count;
+      weightedPower += ore.power * b.count;
+      totalOreVal += ore.baseValue * b.count;
+      const dominance = ore.power * (1 + Math.log2(1 + b.count) * 0.22);
+      if (dominance > bestScore) {
+        bestScore = dominance;
+        primaryOre = ore;
+      }
+    }
+
+    const avgPower = weightedPower / Math.max(1, totalUnits);
+    const secondaryBatch = usedBatches.find((b) => b.oreId !== primaryOre.id) || usedBatches[0];
+    const secondaryOre = ORE_MAP[secondaryBatch.oreId] || primaryOre;
+
+    // 4-hit shaping calculation
     let sumY = 0;
     let spread = 0;
-    shapePoints.forEach((p, idx) => {
+    (shapePoints || []).forEach((p, idx) => {
       sumY += p.y;
       if (idx > 0) {
         const prev = shapePoints[idx - 1];
         spread += Math.hypot(p.x - prev.x, p.y - prev.y);
       }
     });
-    const avgY = sumY / Math.max(1, shapePoints.length);
-    const powerBias = 0.88 + avgY * 0.32; // 0.88..1.20
-    const speedBias = 1.18 - avgY * 0.28; // 0.90..1.18
-    const craftBalance = Math.min(1.15, 0.92 + spread * 0.14);
+    const avgY = shapePoints?.length ? sumY / shapePoints.length : 0.5;
+    const powerBias = 0.88 + avgY * 0.32;
+    const speedBias = 1.18 - avgY * 0.28;
+    const craftBalance = Math.min(1.18, 0.94 + spread * 0.14);
 
+    const qtyBonusMul = 1 + Math.log2(Math.max(1, totalUnits)) * 0.22;
     const strMul = 1 + (this.state.stats.strength || 0) * 0.05;
-    const perfMul = 0.6 + (perfectionScore / 100) * 0.75; // 60%..135%
+    const perfMul = 0.6 + (perfectionScore / 100) * 0.75;
 
-    const baseStat = Math.round(template.basePower * avgPower * powerBias * perfMul * strMul * craftBalance);
+    const baseStat = Math.round(template.basePower * avgPower * qtyBonusMul * powerBias * perfMul * strMul * craftBalance);
     const speedStat = Number((template.baseSpeed * speedBias * (0.9 + perfectionScore / 450)).toFixed(2));
-    const baseSell = Math.round((template.baseValue + sumOreVal * 2.1) * avgPower * perfMul * craftBalance);
+    const baseSell = Math.round((template.baseValue + totalOreVal * 1.45) * Math.pow(avgPower, 0.72) * perfMul * craftBalance);
 
-    const primaryOre = oreObjs.slice().sort((a, b) => b.power - a.power)[0];
+    const oreSummary = usedBatches
+      .map((b) => `${b.count}x ${ORE_MAP[b.oreId]?.name || b.oreId}`)
+      .join(' • ');
+
     const item = {
       id: `item_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
       templateId: template.id,
       name: `${template.name} ${primaryOre.name}`,
       category: template.category,
-      oreIds: usedIds,
+      oreIds: usedBatches.map((b) => b.oreId),
+      oreBatches: usedBatches,
+      oreSummary,
+      totalOres: totalUnits,
       primaryColor: primaryOre.color,
-      secondaryColor: oreObjs[1]?.color || primaryOre.color,
+      secondaryColor: secondaryOre.color,
       emissiveColor: primaryOre.emissive,
       perfection: Math.round(perfectionScore),
       enhanceLevel: 0,
@@ -320,7 +370,7 @@ class GameStateManager {
         lengthScale: Number((0.86 + (1 - avgY) * 0.34).toFixed(2)),
         widthScale: Number((0.84 + avgY * 0.38).toFixed(2)),
         thicknessScale: Number((0.85 + Math.min(0.4, spread * 0.18)).toFixed(2)),
-        hits: shapePoints,
+        hits: shapePoints || [],
       },
       createdAt: Date.now(),
     };

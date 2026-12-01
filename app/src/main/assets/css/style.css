@@ -527,45 +527,140 @@ body.modal-open #touch-controls {
   border-color: #e9d5ff;
 }
 
+/* Step 1: Vertical Heat Gauge + Bellows */
+.bellows-arena {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  min-height: 225px;
+}
+
+.v-heat-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 68px;
+}
+
+.v-heat-track {
+  position: relative;
+  width: 34px;
+  height: 175px;
+  background: #1c1917;
+  border: 2px solid #57534e;
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.v-heat-target {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 72%;
+  height: 22%;
+  background: rgba(34, 197, 94, 0.28);
+  border-top: 2px dashed #4ade80;
+  border-bottom: 2px dashed #fb923c;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.v-heat-fill {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 15%;
+  background: linear-gradient(0deg, #9a3412, #f97316, #facc15);
+  transition: height 0.05s;
+  z-index: 1;
+}
+
+.bellows-center-pane {
+  flex: 1 1 250px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.bellows-right-pane {
+  flex: 1 1 220px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.bellows-lever-pad {
+  min-height: 92px;
+  border-radius: 16px;
+  border: 2px solid #fdba74;
+  background: linear-gradient(155deg, #ea580c, #9a3412);
+  color: #fff;
+  font-size: 14px;
+  font-weight: 800;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 10px;
+  touch-action: none;
+  cursor: pointer;
+  box-shadow: 0 6px 20px rgba(234, 88, 12, 0.35);
+  transition: transform 0.06s;
+}
+
+.bellows-lever-pad:active,
+.bellows-lever-pad.pumping {
+  transform: scale(0.95) translateY(3px);
+  background: linear-gradient(155deg, #f97316, #c2410c);
+}
+
+.hold-progress-wrap {
+  position: relative;
+  width: 100%;
+  height: 22px;
+  background: #1e293b;
+  border: 1px solid rgba(74, 222, 128, 0.45);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.hold-progress-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #22c55e, #fbbf24);
+  transition: width 0.05s;
+}
+
+/* Step 2: 5-Slot Crucible & Branch Probability Corner */
 .mold-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 14px;
+  grid-template-columns: 0.95fr 1.25fr;
+  gap: 12px;
 }
 
 .mold-panel {
   background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: 12px;
-  padding: 10px;
+  padding: 9px 10px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-}
-
-.selected-slots {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 6px;
-}
-
-.ore-slot {
-  min-height: 40px;
-  border-radius: 8px;
-  border: 1px dashed rgba(255, 255, 255, 0.25);
-  background: rgba(0, 0, 0, 0.25);
-  color: #94a3b8;
-  font-size: 11px;
-  font-weight: 700;
-  padding: 4px;
+  gap: 7px;
 }
 
 .ore-picker-list {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  max-height: 160px;
+  max-height: 210px;
   overflow-y: auto;
+  align-content: flex-start;
 }
 
 .ore-chip {
@@ -579,10 +674,97 @@ body.modal-open #touch-controls {
   color: #f8fafc;
   font-size: 11px;
   font-weight: 700;
+  cursor: pointer;
 }
 
 .ore-chip:disabled {
   opacity: 0.35;
+}
+
+.crucible-slots {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.crucible-slot-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-height: 32px;
+  padding: 3px 8px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px dashed rgba(255, 255, 255, 0.2);
+  font-size: 11px;
+}
+
+.crucible-slot-row.filled {
+  border-style: solid;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.qty-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.qty-btn {
+  min-width: 26px;
+  min-height: 26px;
+  padding: 0 6px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: #334155;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.qty-btn.danger {
+  background: #7f1d1d;
+  border-color: #fca5a5;
+}
+
+.qty-val {
+  min-width: 26px;
+  text-align: center;
+  font-weight: 800;
+  color: #fde68a;
+}
+
+.prob-corner-box {
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(251, 191, 36, 0.38);
+  border-radius: 10px;
+  padding: 6px 8px;
+}
+
+.prob-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px 8px;
+  margin-top: 4px;
+}
+
+.prob-pill {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 10px;
+  padding: 2px 5px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.prob-pill.top {
+  background: rgba(249, 115, 22, 0.26);
+  border: 1px solid rgba(251, 146, 60, 0.6);
+  color: #fed7aa;
+  font-weight: 800;
 }
 
 .dot {
@@ -602,14 +784,15 @@ body.modal-open #touch-controls {
 }
 
 .tab-pill {
-  min-height: 38px;
-  padding: 6px 12px;
+  min-height: 36px;
+  padding: 5px 12px;
   border-radius: 999px;
   border: 1px solid rgba(255, 255, 255, 0.2);
   background: rgba(255, 255, 255, 0.06);
   color: #e2e8f0;
   font-size: 12px;
   font-weight: 700;
+  cursor: pointer;
 }
 
 .tab-pill.active {
@@ -618,88 +801,86 @@ body.modal-open #touch-controls {
   color: #fff;
 }
 
-.chamber-sliders {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  font-size: 12px;
-}
-
-.chamber-sliders label {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.mold-preview-card {
-  background: rgba(251, 191, 36, 0.12);
-  border: 1px solid rgba(251, 191, 36, 0.4);
-  border-radius: 10px;
-  padding: 8px;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  font-size: 13px;
-}
-
 .mini-canvas {
   background: #0f172a;
-  border: 1px solid rgba(255, 255, 255, 0.15);
+  border: 1px solid rgba(255, 255, 255, 0.16);
   border-radius: 12px;
   max-width: 100%;
-  max-height: 180px;
+  max-height: 210px;
   width: auto;
   height: auto;
   touch-action: none;
 }
 
-/* Sharpening Fishing Bar */
-.sharpen-stats {
-  display: flex;
-  gap: 20px;
-  font-size: 14px;
+/* Step 3: Pouring slider */
+.pour-slider {
+  width: 100%;
+  max-width: 260px;
+  height: 34px;
+  accent-color: #f97316;
 }
 
-.sharpen-track {
+/* Step 5: Vertical Fishing Sharpen Bar */
+.sharpen-arena {
+  display: flex;
+  align-items: center;
+  justify-content: space-evenly;
+  gap: 14px;
+  min-height: 215px;
+}
+
+.v-sharpen-track {
   position: relative;
-  width: 100%;
-  max-width: 460px;
-  height: 46px;
-  background: #1e293b;
-  border-radius: 12px;
+  width: 52px;
+  height: 205px;
+  background: #0f172a;
+  border-radius: 14px;
   border: 2px solid #475569;
   overflow: hidden;
+  flex-shrink: 0;
+  touch-action: none;
 }
 
-.sharpen-zone {
+.v-sharpen-zone {
   position: absolute;
-  top: 3px;
-  bottom: 3px;
+  left: 3px;
+  right: 3px;
   background: rgba(250, 204, 21, 0.35);
   border: 2px solid #facc15;
-  border-radius: 8px;
+  border-radius: 10px;
 }
 
-.sharpen-zone.matched {
-  background: rgba(52, 211, 153, 0.5);
+.v-sharpen-zone.matched {
+  background: rgba(52, 211, 153, 0.52);
   border-color: #34d399;
+  box-shadow: 0 0 12px rgba(52, 211, 153, 0.65);
 }
 
-.sharpen-blade {
+.v-sharpen-blade {
   position: absolute;
-  top: 50%;
+  left: 50%;
   transform: translate(-50%, -50%);
   font-size: 22px;
   pointer-events: none;
+  filter: drop-shadow(0 2px 4px #000);
+}
+
+.sharpen-stats {
+  display: flex;
+  gap: 16px;
+  font-size: 13px;
+  justify-content: center;
+  flex-wrap: wrap;
 }
 
 .created-badge {
   border: 2px solid;
   border-radius: 14px;
-  padding: 14px;
+  padding: 12px 14px;
   width: 100%;
-  max-width: 480px;
-  background: rgba(255, 255, 255, 0.04);
+  max-width: 520px;
+  background: radial-gradient(circle at top, rgba(251, 191, 36, 0.14), rgba(255, 255, 255, 0.03));
+  box-shadow: 0 0 28px rgba(251, 191, 36, 0.25);
 }
 
 .stat-pills {

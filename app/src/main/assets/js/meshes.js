@@ -153,6 +153,22 @@ export function createForgedItemMesh(item) {
     tip.scale.z = 0.4 * tScale;
     tip.position.y = 0.17 + 0.62 * lScale + 0.08;
     g.add(grip, pommel, guard, blade, tip);
+  } else if (id === 'katana') {
+    const tsuka = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.026, 0.28, 6), gripMat);
+    tsuka.position.y = 0.04;
+    const tsuba = new THREE.Mesh(new THREE.CylinderGeometry(0.075 * wScale, 0.075 * wScale, 0.025, 10), secondaryMat);
+    tsuba.position.y = 0.19;
+    const seg1 = new THREE.Mesh(new THREE.BoxGeometry(0.055 * wScale, 0.36 * lScale, 0.022 * tScale), primaryMat);
+    seg1.position.set(0.01, 0.37 * lScale, 0);
+    seg1.rotation.z = -0.05;
+    const seg2 = new THREE.Mesh(new THREE.BoxGeometry(0.05 * wScale, 0.36 * lScale, 0.02 * tScale), primaryMat);
+    seg2.position.set(0.045, 0.68 * lScale, 0);
+    seg2.rotation.z = -0.14;
+    const tip = new THREE.Mesh(new THREE.ConeGeometry(0.036 * wScale, 0.16, 4), primaryMat);
+    tip.position.set(0.08, 0.89 * lScale, 0);
+    tip.rotation.z = -0.22;
+    tip.scale.z = 0.45 * tScale;
+    g.add(tsuka, tsuba, seg1, seg2, tip);
   } else if (id === 'dai_dao') {
     const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.035, 0.34, 6), gripMat);
     grip.position.y = 0.06;
@@ -164,14 +180,39 @@ export function createForgedItemMesh(item) {
     tip.position.set(0.02, 0.24 + 0.72 * lScale + 0.1, 0);
     tip.scale.z = 0.45 * tScale;
     g.add(grip, guard, blade, tip);
-  } else if (id === 'bua_chien') {
-    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.036, 0.85 * lScale, 6), gripMat);
-    shaft.position.y = 0.28;
-    const head = new THREE.Mesh(new THREE.BoxGeometry(0.36 * wScale, 0.2 * tScale, 0.2 * tScale), primaryMat);
-    head.position.y = 0.65 * lScale;
-    const spike = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.18, 5), secondaryMat);
-    spike.position.y = 0.65 * lScale + 0.15;
-    g.add(shaft, head, spike);
+  } else if (id === 'chuy' || id === 'bua_chien') {
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.036, 0.82 * lScale, 6), gripMat);
+    shaft.position.y = 0.26;
+    const head = new THREE.Mesh(new THREE.DodecahedronGeometry(0.17 * wScale, 0), primaryMat);
+    head.position.y = 0.68 * lScale;
+    g.add(shaft, head);
+    for (let s = 0; s < 6; s++) {
+      const ang = (s / 6) * Math.PI * 2;
+      const spike = new THREE.Mesh(new THREE.ConeGeometry(0.042, 0.13, 4), secondaryMat);
+      spike.position.set(Math.cos(ang) * 0.17 * wScale, 0.68 * lScale, Math.sin(ang) * 0.17 * wScale);
+      spike.rotation.z = -Math.PI / 2;
+      spike.rotation.y = -ang;
+      g.add(spike);
+    }
+    const topSpike = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.15, 4), secondaryMat);
+    topSpike.position.y = 0.68 * lScale + 0.18;
+    g.add(topSpike);
+  } else if (id === 'luoi_hai') {
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.03, 0.98 * lScale, 6), gripMat);
+    pole.position.y = 0.34;
+    const collar = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.12, 0.09), secondaryMat);
+    collar.position.y = 0.8 * lScale;
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.38 * wScale, 0.085, 0.028 * tScale), primaryMat);
+    arm.position.set(0.17 * wScale, 0.8 * lScale, 0);
+    arm.rotation.z = -0.18;
+    const tip = new THREE.Mesh(new THREE.ConeGeometry(0.065 * wScale, 0.3 * lScale, 4), primaryMat);
+    tip.position.set(0.36 * wScale, 0.66 * lScale, 0);
+    tip.rotation.z = -2.45;
+    tip.scale.z = 0.4 * tScale;
+    const backSpike = new THREE.Mesh(new THREE.ConeGeometry(0.04, 0.16, 4), secondaryMat);
+    backSpike.position.set(-0.11, 0.82 * lScale, 0);
+    backSpike.rotation.z = Math.PI / 2;
+    g.add(pole, collar, arm, tip, backSpike);
   } else if (id === 'mu') {
     const dome = new THREE.Mesh(new THREE.SphereGeometry(0.22 * wScale, 7, 5, 0, Math.PI * 2, 0, Math.PI * 0.62), primaryMat);
     dome.position.y = 0.22;
@@ -190,6 +231,18 @@ export function createForgedItemMesh(item) {
     const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.09, 0), secondaryMat);
     core.position.set(0, 0.32, 0.13 * tScale);
     g.add(torso, pauldronL, pauldronR, core);
+  } else if (id === 'quan') {
+    const belt = new THREE.Mesh(new THREE.BoxGeometry(0.38 * wScale, 0.1, 0.22 * tScale), secondaryMat);
+    belt.position.y = 0.46;
+    const legL = new THREE.Mesh(new THREE.BoxGeometry(0.14 * wScale, 0.38 * lScale, 0.17 * tScale), primaryMat);
+    legL.position.set(-0.11 * wScale, 0.22, 0);
+    const legR = legL.clone();
+    legR.position.x = 0.11 * wScale;
+    const kneeL = new THREE.Mesh(new THREE.OctahedronGeometry(0.075, 0), secondaryMat);
+    kneeL.position.set(-0.11 * wScale, 0.24, 0.1 * tScale);
+    const kneeR = kneeL.clone();
+    kneeR.position.x = 0.11 * wScale;
+    g.add(belt, legL, legR, kneeL, kneeR);
   } else if (id === 'gang') {
     const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.11 * wScale, 0.09, 0.28 * lScale, 6), secondaryMat);
     cuff.position.y = 0.2;
@@ -197,6 +250,7 @@ export function createForgedItemMesh(item) {
     fist.position.y = 0.38;
     g.add(cuff, fist);
   } else {
+    // giay / ung
     const sole = new THREE.Mesh(new THREE.BoxGeometry(0.18 * wScale, 0.09, 0.34 * lScale), secondaryMat);
     sole.position.set(0, 0.08, 0.05);
     const shin = new THREE.Mesh(new THREE.CylinderGeometry(0.1 * wScale, 0.11, 0.38 * lScale, 6), primaryMat);

@@ -135,15 +135,28 @@ export const MINE_TIERS = [
 ];
 
 export const GEAR_TEMPLATES = {
-  dao_gam: { id: 'dao_gam', name: 'Dao Găm', category: 'weapon', basePower: 22, baseSpeed: 1.45, baseValue: 95 },
-  kiem: { id: 'kiem', name: 'Kiếm Dài', category: 'weapon', basePower: 34, baseSpeed: 1.15, baseValue: 135 },
-  dai_dao: { id: 'dai_dao', name: 'Đại Đao', category: 'weapon', basePower: 52, baseSpeed: 0.85, baseValue: 190 },
-  bua_chien: { id: 'bua_chien', name: 'Búa Chiến', category: 'weapon', basePower: 68, baseSpeed: 0.7, baseValue: 230 },
-  mu: { id: 'mu', name: 'Mũ Giáp', category: 'armor', basePower: 26, baseSpeed: 1.2, baseValue: 115 },
-  giap_nguc: { id: 'giap_nguc', name: 'Giáp Ngực', category: 'armor', basePower: 56, baseSpeed: 0.85, baseValue: 210 },
-  gang: { id: 'gang', name: 'Găng Thép', category: 'armor', basePower: 24, baseSpeed: 1.35, baseValue: 105 },
-  ung: { id: 'ung', name: 'Ủng Chiến', category: 'armor', basePower: 30, baseSpeed: 1.3, baseValue: 125 },
+  // Nhánh Vũ Khí (ít quặng -> nhiều quặng)
+  dao_gam: { id: 'dao_gam', name: 'Dao Găm', category: 'weapon', idealOres: 3, basePower: 22, baseSpeed: 1.5, baseValue: 95 },
+  kiem: { id: 'kiem', name: 'Kiếm', category: 'weapon', idealOres: 7, basePower: 34, baseSpeed: 1.25, baseValue: 145 },
+  katana: { id: 'katana', name: 'Katana', category: 'weapon', idealOres: 12, basePower: 46, baseSpeed: 1.35, baseValue: 210 },
+  dai_dao: { id: 'dai_dao', name: 'Đại Đao', category: 'weapon', idealOres: 18, basePower: 64, baseSpeed: 0.92, baseValue: 295 },
+  chuy: { id: 'chuy', name: 'Chùy', category: 'weapon', idealOres: 25, basePower: 82, baseSpeed: 0.78, baseValue: 390 },
+  luoi_hai: { id: 'luoi_hai', name: 'Lưỡi Hái', category: 'weapon', idealOres: 34, basePower: 105, baseSpeed: 0.96, baseValue: 520 },
+
+  // Nhánh Giáp (ít quặng -> nhiều quặng)
+  mu: { id: 'mu', name: 'Mũ Giáp', category: 'armor', idealOres: 3, basePower: 26, baseSpeed: 1.25, baseValue: 115 },
+  giay: { id: 'giay', name: 'Giày Giáp', category: 'armor', idealOres: 8, basePower: 38, baseSpeed: 1.35, baseValue: 170 },
+  quan: { id: 'quan', name: 'Quần Giáp', category: 'armor', idealOres: 15, basePower: 54, baseSpeed: 1.05, baseValue: 260 },
+  giap_nguc: { id: 'giap_nguc', name: 'Giáp Ngực', category: 'armor', idealOres: 24, basePower: 78, baseSpeed: 0.88, baseValue: 380 },
+
+  // Legacy aliases for backwards save compatibility
+  bua_chien: { id: 'bua_chien', name: 'Búa Chiến', category: 'weapon', idealOres: 20, basePower: 68, baseSpeed: 0.72, baseValue: 240 },
+  gang: { id: 'gang', name: 'Găng Thép', category: 'armor', idealOres: 5, basePower: 24, baseSpeed: 1.35, baseValue: 105 },
+  ung: { id: 'ung', name: 'Ủng Chiến', category: 'armor', idealOres: 8, basePower: 30, baseSpeed: 1.3, baseValue: 125 },
 };
+
+export const WEAPON_BRANCH = ['dao_gam', 'kiem', 'katana', 'dai_dao', 'chuy', 'luoi_hai'];
+export const ARMOR_BRANCH = ['mu', 'giay', 'quan', 'giap_nguc'];
 
 export const ENHANCE_TABLE = [
   { level: 1, rate: 95, mul: 1.25, riskShatter: false },

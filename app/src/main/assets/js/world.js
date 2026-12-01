@@ -209,14 +209,14 @@ export class GameWorld {
     const forgeSign = new THREE.Mesh(
       new THREE.PlaneGeometry(2.2, 1.0),
       new THREE.MeshBasicMaterial({
-        map: createSignTexture('LÒ RÈN 5 BƯỚC', 'CHẾ TẠO VŨ KHÍ & GIÁP', '[E] Bắt đầu rèn', '#FB923C'),
+        map: createSignTexture('LÒ RÈN 6 BƯỚC', 'CHẾ TẠO VŨ KHÍ & GIÁP', '[E] Bắt đầu rèn', '#FB923C'),
       })
     );
     forgeSign.position.set(0, 2.35, 0.92);
     forgeGroup.add(forgeSign);
 
     this.scene.add(forgeGroup);
-    this._registerInteractable(forgeGroup, 'forge', 'Lò Rèn 5 Bước', 'Mở Lò Rèn & Đổ Khuôn');
+    this._registerInteractable(forgeGroup, 'forge', 'Lò Rèn 6 Bước', 'Mở Lò Rèn & Nấu Quặng');
     this._addCollider(-1.8, 1.8, -6.9, -3.7);
 
     // 2. ĐE CƯỜNG HÓA (Enhancement Anvil) at (-5.2, 0, -4.5)

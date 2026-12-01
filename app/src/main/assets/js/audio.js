@@ -102,13 +102,28 @@ class SoundEngine {
   }
 
   playBellows() {
-    this._noise(0.28, 520, 1.4, 0.16, 'bandpass');
-    this._tone(95, 160, 0.18, 'sine', 0.06);
+    this._noise(0.24, 540, 1.3, 0.16, 'bandpass');
+    this._tone(100, 175, 0.16, 'sine', 0.06);
+  }
+
+  playBellowsPenalty() {
+    this._tone(190, 95, 0.22, 'sawtooth', 0.12);
+    this._noise(0.16, 320, 1.0, 0.1, 'lowpass');
   }
 
   playPourMolten() {
-    this._noise(0.45, 380, 1.8, 0.12, 'lowpass');
-    this._tone(180, 130, 0.35, 'sine', 0.08);
+    this._noise(0.35, 360, 1.8, 0.1, 'lowpass');
+    this._tone(180, 130, 0.25, 'sine', 0.07);
+  }
+
+  playBubble() {
+    const f = 220 + Math.random() * 140;
+    this._tone(f, f * 1.45, 0.09, 'sine', 0.06);
+  }
+
+  playGrindTick() {
+    this._noise(0.08, 2800 + Math.random() * 900, 1.8, 0.09, 'bandpass');
+    this._tone(1100 + Math.random() * 300, 950, 0.06, 'triangle', 0.04);
   }
 
   playAnvilHammer(pitchBoost = 0) {
@@ -120,9 +135,9 @@ class SoundEngine {
   }
 
   playQuenchSizzle() {
-    this._noise(0.95, 2200, 0.7, 0.24, 'bandpass');
-    this._noise(0.75, 4200, 1.0, 0.14, 'highpass', 0.08);
-    this._tone(340, 120, 0.25, 'sine', 0.09);
+    this._noise(1.15, 2300, 0.65, 0.26, 'bandpass');
+    this._noise(0.9, 4400, 1.0, 0.16, 'highpass', 0.08);
+    this._tone(340, 110, 0.28, 'sine', 0.1);
   }
 
   playRhythmHit(grade) {
