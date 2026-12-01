@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta
+    name="viewport"
+    content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+  />
+  <title>Thợ Rèn Hầm Mỏ 3D</title>
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <div id="webgl-container"></div>
+
+  <!-- Top HUD -->
+  <header id="top-hud">
+    <div class="hud-group">
+      <div class="hud-pill gold">💰 <span id="hud-gold">150 G</span></div>
+      <div class="hud-pill debt">📜 <span id="hud-debt">Nợ: 10,000 G</span></div>
+      <div class="hud-pill zone"><span id="hud-zone">🔥 Xưởng Rèn</span></div>
+    </div>
+    <div class="hud-group">
+      <div class="hud-pill"><span id="hud-tool-label">⛏️ Cuốc Đào</span></div>
+      <button class="hud-btn" id="btn-open-bag" aria-label="Mở Túi Đồ">🎒 Túi Đồ</button>
+      <button class="hud-btn" id="btn-open-settings" aria-label="Mở Cài Đặt">⚙️ Cài Đặt</button>
+    </div>
+  </header>
+
+  <!-- Center Crosshair & Target Info -->
+  <div id="crosshair"></div>
+  <div id="target-hud" class="hidden">
+    <div id="target-title"></div>
+    <div id="target-hp-wrap" class="hidden">
+      <div id="target-hp-fill"></div>
+    </div>
+    <div id="target-hint"></div>
+  </div>
+
+  <!-- Floating Popups & Toast -->
+  <div id="floating-popups"></div>
+  <div id="toast-banner" class="hidden"></div>
+
+  <!-- Mobile Touch Controls -->
+  <div id="touch-controls">
+    <div id="touch-joy-zone">
+      <div id="joy-base">
+        <div id="joy-knob"></div>
+      </div>
+    </div>
+    <div id="touch-look-zone"></div>
+    <div id="action-pad">
+      <button class="act-btn" id="btn-swap-tool" aria-label="Đổi công cụ">🔄<span>Đổi Tay</span></button>
+      <button class="act-btn interact" id="btn-interact" aria-label="Tương tác">✋<span>[E] Dùng</span></button>
+      <button class="act-btn" id="btn-sprint" aria-label="Chạy nhanh">⚡<span>Chạy</span></button>
+      <button class="act-btn primary" id="btn-mine" aria-label="Đập hoặc đào">⛏️<span>ĐẬP</span></button>
+    </div>
+  </div>
+
+  <!-- 5-Step Forge Modal -->
+  <div id="forge-modal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="forge-step-title">Lò Rèn 5 Bước</h2>
+        <button class="close-btn" id="btn-close-forge" aria-label="Đóng">✕</button>
+      </div>
+      <div class="modal-body" id="forge-body"></div>
+    </div>
+  </div>
+
+  <!-- Enhancement Anvil Modal (+1 to +10) -->
+  <div id="enhance-modal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2>✨ Đe Cường Hóa Mạo Hiểm (+1 đến +10)</h2>
+        <button class="close-btn" id="btn-close-enhance" aria-label="Đóng">✕</button>
+      </div>
+      <div class="modal-body" id="enhance-body"></div>
+    </div>
+  </div>
+
+  <!-- Generic Modal (Debt, Upgrades, Wall Rack, Mine Gate, Bag) -->
+  <div id="generic-modal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="generic-modal-title">Bảng</h2>
+        <button class="close-btn" id="btn-close-generic" aria-label="Đóng">✕</button>
+      </div>
+      <div class="modal-body" id="generic-modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Settings Modal -->
+  <div id="settings-modal" class="modal-backdrop hidden">
+    <div class="modal-card compact">
+      <div class="modal-header">
+        <h2>⚙️ Cài Đặt Hệ Thống</h2>
+        <button class="close-btn" id="btn-close-settings" aria-label="Đóng">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="settings-list">
+          <button class="big-action-btn cyan" id="btn-toggle-fullscreen">📺 Toàn Màn Hình: BẬT</button>
+          <div class="settings-row">
+            <label for="set-fov">Góc Nhìn FOV (60° - 110°): <span id="set-fov-val">75°</span></label>
+            <input type="range" id="set-fov" min="60" max="110" step="1" value="75" />
+          </div>
+          <div class="settings-row">
+            <label for="set-sens">Độ Nhạy Xoay Camera: <span id="set-sens-val">1.0x</span></label>
+            <input type="range" id="set-sens" min="0.3" max="3.0" step="0.1" value="1.0" />
+          </div>
+          <button class="small-btn" id="btn-toggle-sound">🔊 Âm Thanh: BẬT</button>
+          <button class="small-btn" id="btn-toggle-touch">🎮 Nút Cảm Ứng: HIỆN</button>
+          <button class="small-btn danger" id="btn-reset-data">🗑️ Đặt Lại Toàn Bộ Dữ Liệu</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>

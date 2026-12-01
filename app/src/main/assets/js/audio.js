@@ -1,0 +1,167 @@
+class SoundEngine {
+  constructor() {
+    this.ctx = null;
+    this.enabled = true;
+    this.noiseBuffer = null;
+  }
+
+  init() {
+    if (this.ctx) {
+      if (this.ctx.state === 'suspended') {
+        this.ctx.resume().catch(() => {});
+      }
+      return;
+    }
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    this.ctx = new AudioCtx();
+    const len = this.ctx.sampleRate * 1.5;
+    this.noiseBuffer = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+    const data = this.noiseBuffer.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      data[i] = Math.random() * 2 - 1;
+    }
+  }
+
+  setEnabled(val) {
+    this.enabled = Boolean(val);
+  }
+
+  _ready() {
+    if (!this.enabled) return false;
+    this.init();
+    return Boolean(this.ctx);
+  }
+
+  _tone(freq, endFreq, duration, type = 'triangle', gainPeak = 0.18, delay = 0) {
+    if (!this._ready()) return;
+    const now = this.ctx.currentTime + delay;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, now);
+    if (endFreq && endFreq !== freq) {
+      osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), now + duration);
+    }
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(gainPeak, now + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+    osc.connect(gain);
+    gain.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + duration + 0.02);
+  }
+
+  _noise(duration, filterFreq, q = 1.2, gainPeak = 0.16, filterType = 'bandpass', delay = 0) {
+    if (!this._ready() || !this.noiseBuffer) return;
+    const now = this.ctx.currentTime + delay;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = filterType;
+    filter.frequency.setValueAtTime(filterFreq, now);
+    filter.Q.value = q;
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(gainPeak, now + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.ctx.destination);
+    src.start(now);
+    src.stop(now + duration + 0.02);
+  }
+
+  playPickaxeSwing() {
+    this._noise(0.11, 650, 0.8, 0.08, 'bandpass');
+  }
+
+  playMineHit() {
+    this._tone(210 + Math.random() * 55, 85, 0.11, 'triangle', 0.22);
+    this._tone(1100 + Math.random() * 260, 620, 0.07, 'sine', 0.1);
+    this._noise(0.08, 1600, 1.5, 0.14, 'highpass');
+  }
+
+  playRockBreak() {
+    this._tone(140, 42, 0.26, 'sawtooth', 0.2);
+    this._noise(0.28, 420, 0.9, 0.24, 'lowpass');
+    this._tone(320, 120, 0.15, 'triangle', 0.12, 0.04);
+  }
+
+  playRareChime(isMythic = false) {
+    if (isMythic) {
+      const notes = [659.25, 830.61, 987.77, 1318.5];
+      notes.forEach((n, idx) => {
+        this._tone(n, n * 1.01, 0.45, 'sine', 0.15, idx * 0.065);
+        this._tone(n * 2, n * 2, 0.3, 'triangle', 0.05, idx * 0.065);
+      });
+    } else {
+      this._tone(783.99, 783.99, 0.28, 'sine', 0.14, 0);
+      this._tone(1046.5, 1046.5, 0.35, 'sine', 0.15, 0.07);
+    }
+  }
+
+  playBellows() {
+    this._noise(0.28, 520, 1.4, 0.16, 'bandpass');
+    this._tone(95, 160, 0.18, 'sine', 0.06);
+  }
+
+  playPourMolten() {
+    this._noise(0.45, 380, 1.8, 0.12, 'lowpass');
+    this._tone(180, 130, 0.35, 'sine', 0.08);
+  }
+
+  playAnvilHammer(pitchBoost = 0) {
+    const base = 740 + pitchBoost * 55;
+    this._tone(base, base * 0.96, 0.42, 'triangle', 0.22);
+    this._tone(base * 1.52, base * 1.48, 0.36, 'sine', 0.14);
+    this._tone(base * 2.4, base * 2.35, 0.22, 'sine', 0.08);
+    this._noise(0.06, 2400, 2.0, 0.16, 'highpass');
+  }
+
+  playQuenchSizzle() {
+    this._noise(0.95, 2200, 0.7, 0.24, 'bandpass');
+    this._noise(0.75, 4200, 1.0, 0.14, 'highpass', 0.08);
+    this._tone(340, 120, 0.25, 'sine', 0.09);
+  }
+
+  playRhythmHit(grade) {
+    const map = {
+      perfect: [880, 1320],
+      great: [740, 1110],
+      good: [520, 780],
+      bad: [190, 120],
+    };
+    const [a, b] = map[grade] || map.good;
+    this._tone(a, b, 0.18, grade === 'bad' ? 'sawtooth' : 'sine', 0.16);
+  }
+
+  playEnhanceSuccess(level) {
+    const root = 440 * Math.pow(1.06, level);
+    this._tone(root, root, 0.22, 'triangle', 0.18, 0);
+    this._tone(root * 1.25, root * 1.25, 0.24, 'triangle', 0.18, 0.07);
+    this._tone(root * 1.5, root * 1.5, 0.42, 'sine', 0.2, 0.14);
+  }
+
+  playEnhanceFail() {
+    this._tone(260, 110, 0.3, 'sawtooth', 0.18);
+    this._tone(180, 75, 0.36, 'triangle', 0.15, 0.06);
+  }
+
+  playShatter() {
+    this._noise(0.38, 2800, 0.8, 0.26, 'highpass');
+    this._tone(520, 90, 0.32, 'sawtooth', 0.2);
+    this._tone(880, 140, 0.25, 'square', 0.1, 0.05);
+  }
+
+  playCoins() {
+    this._tone(1318.5, 1318.5, 0.14, 'sine', 0.14, 0);
+    this._tone(1760, 1760, 0.24, 'sine', 0.15, 0.06);
+  }
+
+  playFootstep() {
+    this._noise(0.045, 280, 1.2, 0.045, 'lowpass');
+  }
+}
+
+export const sound = new SoundEngine();

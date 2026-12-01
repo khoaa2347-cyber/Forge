@@ -1,0 +1,6 @@
+{
+  "name": "Thợ Rèn Hầm Mỏ 3D",
+  "description": "Game mô phỏng rèn vũ khí và đào quặng góc nhìn thứ nhất 3D lấy cảm hứng từ ForgeTaxx và The Forge.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,207 @@
+export const RARITIES = {
+  common: {
+    id: 'common',
+    label: 'Phổ Thông',
+    color: '#D1D5DB',
+    bg: 'rgba(209, 213, 219, 0.16)',
+    border: 'rgba(209, 213, 219, 0.45)',
+    powerMul: 1.0,
+  },
+  uncommon: {
+    id: 'uncommon',
+    label: 'Khá',
+    color: '#34D399',
+    bg: 'rgba(52, 211, 153, 0.16)',
+    border: 'rgba(52, 211, 153, 0.5)',
+    powerMul: 1.65,
+  },
+  rare: {
+    id: 'rare',
+    label: 'Hiếm',
+    color: '#60A5FA',
+    bg: 'rgba(96, 165, 250, 0.18)',
+    border: 'rgba(96, 165, 250, 0.55)',
+    powerMul: 2.8,
+  },
+  mythic: {
+    id: 'mythic',
+    label: 'Thần Thoại',
+    color: '#E879F9',
+    bg: 'rgba(232, 121, 249, 0.2)',
+    border: 'rgba(232, 121, 249, 0.65)',
+    powerMul: 5.2,
+  },
+};
+
+export const ORES = [
+  // Phổ Thông (50-60%)
+  { id: 'than_da', name: 'Than đá', rarity: 'common', color: '#2E2E34', emissive: '#000000', power: 1.0, baseValue: 8, minTier: 1 },
+  { id: 'dong', name: 'Đồng', rarity: 'common', color: '#D97742', emissive: '#3B1808', power: 1.15, baseValue: 12, minTier: 1 },
+  { id: 'thiec', name: 'Thiếc', rarity: 'common', color: '#9CA3AF', emissive: '#111827', power: 1.1, baseValue: 11, minTier: 1 },
+  { id: 'sat_non', name: 'Sắt non', rarity: 'common', color: '#71717A', emissive: '#18181B', power: 1.25, baseValue: 15, minTier: 1 },
+  { id: 'da_voi', name: 'Đá vôi', rarity: 'common', color: '#D6D3C9', emissive: '#1C1917', power: 0.95, baseValue: 9, minTier: 1 },
+
+  // Khá (25-30%)
+  { id: 'hematit', name: 'Sắt Hematit', rarity: 'uncommon', color: '#993D3D', emissive: '#3D0F0F', power: 1.55, baseValue: 28, minTier: 1 },
+  { id: 'bac', name: 'Bạc', rarity: 'uncommon', color: '#E2E8F0', emissive: '#334155', power: 1.7, baseValue: 36, minTier: 1 },
+  { id: 'niken', name: 'Niken', rarity: 'uncommon', color: '#94A3B8', emissive: '#1E293B', power: 1.65, baseValue: 32, minTier: 2 },
+  { id: 'thach_anh', name: 'Thạch anh', rarity: 'uncommon', color: '#FDE68A', emissive: '#78350F', power: 1.8, baseValue: 40, minTier: 1 },
+  { id: 'titan', name: 'Titan', rarity: 'uncommon', color: '#6EE7B7', emissive: '#064E3B', power: 1.95, baseValue: 48, minTier: 2 },
+
+  // Hiếm (10-15%)
+  { id: 'vang', name: 'Vàng', rarity: 'rare', color: '#FBBF24', emissive: '#92400E', power: 2.35, baseValue: 85, minTier: 1 },
+  { id: 'vonfram', name: 'Vonfram', rarity: 'rare', color: '#475569', emissive: '#1E3A8A', power: 2.6, baseValue: 105, minTier: 2 },
+  { id: 'ngoc_luc_bao', name: 'Ngọc Lục Bảo', rarity: 'rare', color: '#10B981', emissive: '#047857', power: 2.8, baseValue: 130, minTier: 2 },
+  { id: 'hong_ngoc', name: 'Hồng Ngọc', rarity: 'rare', color: '#F43F5E', emissive: '#9F1239', power: 3.0, baseValue: 150, minTier: 3 },
+  { id: 'bach_kim', name: 'Bạch Kim', rarity: 'rare', color: '#93C5FD', emissive: '#1D4ED8', power: 3.25, baseValue: 180, minTier: 3 },
+
+  // Cực Hiếm / Thần Thoại (1-5%)
+  { id: 'kim_cuong', name: 'Kim Cương', rarity: 'mythic', color: '#67E8F9', emissive: '#0E7490', power: 4.2, baseValue: 350, minTier: 1 },
+  { id: 'obsidian', name: 'Đá Obsidian', rarity: 'mythic', color: '#4C1D95', emissive: '#2E1065', power: 4.5, baseValue: 420, minTier: 2 },
+  { id: 'mithril', name: 'Mithril', rarity: 'mythic', color: '#38BDF8', emissive: '#0369A1', power: 5.0, baseValue: 560, minTier: 3 },
+  { id: 'adamantite', name: 'Adamantite', rarity: 'mythic', color: '#EF4444', emissive: '#7F1D1D', power: 5.8, baseValue: 760, minTier: 4 },
+  { id: 'orichalcum', name: 'Orichalcum', rarity: 'mythic', color: '#FB923C', emissive: '#9A3412', power: 6.5, baseValue: 980, minTier: 4 },
+  { id: 'tinh_the_loi', name: 'Tinh Thể Lõi Trái Đất', rarity: 'mythic', color: '#E879F9', emissive: '#A21CAF', power: 8.0, baseValue: 1500, minTier: 5 },
+];
+
+export const ORE_MAP = Object.fromEntries(ORES.map((o) => [o.id, o]));
+
+export const MINE_TIERS = [
+  {
+    tier: 1,
+    name: 'Tầng 1: Mỏ Lộ Thiên',
+    subtitle: 'Đá vôi, Than, Đồng & quặng cơ bản',
+    unlockCost: 0,
+    rockHp: 35,
+    dropRange: [1, 2],
+    rockColor: '#78716C',
+    crystalColor: '#34D399',
+    ambientColor: '#1E242D',
+    lightColor: '#94A3B8',
+    rarityWeights: { common: 60, uncommon: 28, rare: 10.5, mythic: 1.5 },
+  },
+  {
+    tier: 2,
+    name: 'Tầng 2: Hang Thạch Anh',
+    subtitle: 'Mở Titan, Vonfram, Ngọc Lục Bảo',
+    unlockCost: 500,
+    rockHp: 75,
+    dropRange: [1, 3],
+    rockColor: '#4B5D55',
+    crystalColor: '#10B981',
+    ambientColor: '#142621',
+    lightColor: '#6EE7B7',
+    rarityWeights: { common: 56, uncommon: 29, rare: 12.5, mythic: 2.5 },
+  },
+  {
+    tier: 3,
+    name: 'Tầng 3: Mạch Sắt Sâu',
+    subtitle: 'Mở Hồng Ngọc, Bạch Kim, Mithril',
+    unlockCost: 2500,
+    rockHp: 145,
+    dropRange: [2, 3],
+    rockColor: '#3B485E',
+    crystalColor: '#60A5FA',
+    ambientColor: '#121929',
+    lightColor: '#93C5FD',
+    rarityWeights: { common: 53, uncommon: 29, rare: 14.5, mythic: 3.5 },
+  },
+  {
+    tier: 4,
+    name: 'Tầng 4: Hang Dung Nham',
+    subtitle: 'Mở Adamantite & Orichalcum rực lửa',
+    unlockCost: 8000,
+    rockHp: 260,
+    dropRange: [2, 4],
+    rockColor: '#4A251D',
+    crystalColor: '#F97316',
+    ambientColor: '#29120D',
+    lightColor: '#FB923C',
+    rarityWeights: { common: 51, uncommon: 29.5, rare: 15, mythic: 4.5 },
+  },
+  {
+    tier: 5,
+    name: 'Tầng 5: Lõi Trái Đất',
+    subtitle: 'Tinh Thể Lõi Trái Đất & tỉ lệ Thần Thoại 5%',
+    unlockCost: 25000,
+    rockHp: 440,
+    dropRange: [3, 5],
+    rockColor: '#311D47',
+    crystalColor: '#E879F9',
+    ambientColor: '#1A0B2E',
+    lightColor: '#F0ABFC',
+    rarityWeights: { common: 50, uncommon: 30, rare: 15, mythic: 5 },
+  },
+];
+
+export const GEAR_TEMPLATES = {
+  dao_gam: { id: 'dao_gam', name: 'Dao Găm', category: 'weapon', basePower: 22, baseSpeed: 1.45, baseValue: 95 },
+  kiem: { id: 'kiem', name: 'Kiếm Dài', category: 'weapon', basePower: 34, baseSpeed: 1.15, baseValue: 135 },
+  dai_dao: { id: 'dai_dao', name: 'Đại Đao', category: 'weapon', basePower: 52, baseSpeed: 0.85, baseValue: 190 },
+  bua_chien: { id: 'bua_chien', name: 'Búa Chiến', category: 'weapon', basePower: 68, baseSpeed: 0.7, baseValue: 230 },
+  mu: { id: 'mu', name: 'Mũ Giáp', category: 'armor', basePower: 26, baseSpeed: 1.2, baseValue: 115 },
+  giap_nguc: { id: 'giap_nguc', name: 'Giáp Ngực', category: 'armor', basePower: 56, baseSpeed: 0.85, baseValue: 210 },
+  gang: { id: 'gang', name: 'Găng Thép', category: 'armor', basePower: 24, baseSpeed: 1.35, baseValue: 105 },
+  ung: { id: 'ung', name: 'Ủng Chiến', category: 'armor', basePower: 30, baseSpeed: 1.3, baseValue: 125 },
+};
+
+export const ENHANCE_TABLE = [
+  { level: 1, rate: 95, mul: 1.25, riskShatter: false },
+  { level: 2, rate: 85, mul: 1.65, riskShatter: false },
+  { level: 3, rate: 75, mul: 2.2, riskShatter: false },
+  { level: 4, rate: 65, mul: 2.95, riskShatter: false },
+  { level: 5, rate: 50, mul: 4.1, riskShatter: true },
+  { level: 6, rate: 40, mul: 5.7, riskShatter: true },
+  { level: 7, rate: 30, mul: 8.0, riskShatter: true },
+  { level: 8, rate: 22, mul: 11.5, riskShatter: true },
+  { level: 9, rate: 15, mul: 16.5, riskShatter: true },
+  { level: 10, rate: 8, mul: 25.0, riskShatter: true },
+];
+
+export const DEBT_MILESTONES = [
+  { amount: 10000, title: 'Khế Ước Tân Thủ' },
+  { amount: 25000, title: 'Nợ Nâng Cấp Lò Rèn' },
+  { amount: 60000, title: 'Giấy Nợ Thợ Cả' },
+  { amount: 150000, title: 'Khế Ước Hầm Sâu' },
+  { amount: 400000, title: 'Món Nợ Huyền Thoại' },
+  { amount: 1000000, title: 'Đế Chế Rèn Đúc' },
+];
+
+export const UPGRADE_DEFS = [
+  {
+    id: 'miningSpeed',
+    name: 'Đào Nhanh',
+    desc: 'Giảm thời gian vung cuốc và tăng sát thương lên đá.',
+    baseCost: 80,
+    costScale: 1.55,
+    maxLevel: 20,
+    formatBonus: (lv) => `+${lv * 15}% tốc độ & +${lv * 6} sát thương đá`,
+  },
+  {
+    id: 'strength',
+    name: 'Lực Mạnh Hơn',
+    desc: 'Tăng lượng quặng rơi khi vỡ đá và tăng lực rèn.',
+    baseCost: 110,
+    costScale: 1.6,
+    maxLevel: 20,
+    formatBonus: (lv) => `+${lv * 12}% sản lượng quặng & +${lv * 5}% chỉ số rèn`,
+  },
+  {
+    id: 'luck',
+    name: 'May Mắn',
+    desc: 'Tăng tỉ lệ quặng Hiếm/Thần Thoại và +0.5% tỉ lệ Cường Hóa.',
+    baseCost: 140,
+    costScale: 1.65,
+    maxLevel: 20,
+    formatBonus: (lv) => `+${lv * 10}% trọng số hiếm & +${(lv * 0.5).toFixed(1)}% cường hóa`,
+  },
+  {
+    id: 'moveSpeed',
+    name: 'Chạy Nhanh',
+    desc: 'Tăng tốc độ di chuyển trong Xưởng Rèn và Hầm Mỏ.',
+    baseCost: 70,
+    costScale: 1.5,
+    maxLevel: 15,
+    formatBonus: (lv) => `+${lv * 8}% tốc độ bước chân`,
+  },
+];
