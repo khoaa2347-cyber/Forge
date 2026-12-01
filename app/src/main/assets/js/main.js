@@ -12,7 +12,7 @@ function bootGame() {
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.1;
+  renderer.toneMappingExposure = 1.45;
   container.appendChild(renderer.domElement);
 
   const scene = new THREE.Scene();

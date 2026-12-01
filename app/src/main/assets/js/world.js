@@ -50,35 +50,55 @@ export class GameWorld {
   }
 
   _buildLights() {
-    this.hemiLight = new THREE.HemisphereLight('#FFEAD5', '#1F2937', 0.85);
+    const ambient = new THREE.AmbientLight('#FFF7ED', 1.15);
+    this.scene.add(ambient);
+
+    this.hemiLight = new THREE.HemisphereLight('#FFFBEB', '#64748B', 1.35);
     this.scene.add(this.hemiLight);
 
-    const dirLight = new THREE.DirectionalLight('#FFF7ED', 0.75);
+    const dirLight = new THREE.DirectionalLight('#FFFDF7', 1.2);
     dirLight.position.set(8, 16, 4);
     this.scene.add(dirLight);
 
-    this.forgeLight = new THREE.PointLight('#FF7A1A', 4.5, 16, 1.5);
-    this.forgeLight.position.set(0, 2.3, -4.6);
+    const fillDir = new THREE.DirectionalLight('#BAE6FD', 0.65);
+    fillDir.position.set(-10, 10, 12);
+    this.scene.add(fillDir);
+
+    // Warm Forge & Workshop Chandelier lights (low decay for Three r170)
+    this.forgeLight = new THREE.PointLight('#FF8A33', 15, 22, 0.7);
+    this.forgeLight.position.set(0, 2.5, -4.4);
     this.scene.add(this.forgeLight);
 
-    const enhanceLight = new THREE.PointLight('#C084FC', 2.4, 9, 1.6);
-    enhanceLight.position.set(-5.2, 2.2, -4.5);
+    const workshopCenterLight = new THREE.PointLight('#FFE4B5', 14, 26, 0.55);
+    workshopCenterLight.position.set(0, 4.4, 1.5);
+    this.scene.add(workshopCenterLight);
+
+    const enhanceLight = new THREE.PointLight('#E879F9', 10, 14, 0.8);
+    enhanceLight.position.set(-5.2, 2.6, -4.2);
     this.scene.add(enhanceLight);
 
-    const upgradeLight = new THREE.PointLight('#38BDF8', 2.0, 9, 1.6);
-    upgradeLight.position.set(5.5, 2.2, -4.5);
+    const upgradeLight = new THREE.PointLight('#38BDF8', 10, 14, 0.8);
+    upgradeLight.position.set(5.5, 2.6, -4.2);
     this.scene.add(upgradeLight);
 
-    this.minePointLight = new THREE.PointLight('#34D399', 4.2, 34, 1.2);
-    this.minePointLight.position.set(0, 6.5, 28);
+    const tunnelLight = new THREE.PointLight('#FDBA74', 10, 16, 0.65);
+    tunnelLight.position.set(0, 3.6, 12);
+    this.scene.add(tunnelLight);
+
+    this.minePointLight = new THREE.PointLight('#6EE7B7', 22, 42, 0.55);
+    this.minePointLight.position.set(0, 7.2, 25);
     this.scene.add(this.minePointLight);
+
+    const mineDeepLight = new THREE.PointLight('#E0F2FE', 18, 38, 0.55);
+    mineDeepLight.position.set(0, 7.2, 37);
+    this.scene.add(mineDeepLight);
   }
 
   _buildWorkshop() {
     // Workshop Floor (18m x 16m: x in [-9, 9], z in [-8, 8])
     const floor = new THREE.Mesh(
       new THREE.BoxGeometry(18.4, 0.4, 16.4),
-      flatMat('#36302B', { roughness: 0.92 })
+      flatMat('#5C524A', { roughness: 0.88 })
     );
     floor.position.set(0, -0.2, 0);
     this.scene.add(floor);
@@ -88,7 +108,7 @@ export class GameWorld {
       for (let tz = -6; tz <= 6; tz += 2.8) {
         const tile = new THREE.Mesh(
           new THREE.BoxGeometry(2.5, 0.04, 2.5),
-          flatMat((Math.abs(tx + tz) % 2 < 1) ? '#443C36' : '#3D3530', { roughness: 0.95 })
+          flatMat((Math.abs(tx + tz) % 2 < 1) ? '#6E6258' : '#61564D', { roughness: 0.92 })
         );
         tile.position.set(tx, 0.01, tz);
         this.scene.add(tile);
@@ -98,20 +118,20 @@ export class GameWorld {
     // Workshop Ceiling & Beams
     const ceiling = new THREE.Mesh(
       new THREE.BoxGeometry(18.6, 0.4, 16.6),
-      flatMat('#231C18', { roughness: 0.95 })
+      flatMat('#463930', { roughness: 0.9 })
     );
     ceiling.position.set(0, 5.4, 0);
     this.scene.add(ceiling);
 
     for (let bx = -7.5; bx <= 7.5; bx += 5) {
-      const beam = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.45, 16), flatMat('#4A2E1B'));
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.45, 16), flatMat('#6B4423'));
       beam.position.set(bx, 5.0, 0);
       this.scene.add(beam);
     }
 
     // Perimeter Walls (North, West, East, and South split around Mine Tunnel x in [-2.4, 2.4])
-    const wallMat = flatMat('#47403B', { roughness: 0.9 });
-    const trimMat = flatMat('#5C3A21', { roughness: 0.85 });
+    const wallMat = flatMat('#72665C', { roughness: 0.86 });
+    const trimMat = flatMat('#7C4D2B', { roughness: 0.82 });
 
     const northWall = new THREE.Mesh(new THREE.BoxGeometry(18.4, 5.4, 0.5), wallMat);
     northWall.position.set(0, 2.7, -8.1);
@@ -331,11 +351,11 @@ export class GameWorld {
 
   _buildMineCavern() {
     // Tunnel connecting z=8 to z=15, width x in [-2.6, 2.6]
-    const tunnelFloor = new THREE.Mesh(new THREE.BoxGeometry(5.8, 0.4, 8), flatMat('#2B2D33'));
+    const tunnelFloor = new THREE.Mesh(new THREE.BoxGeometry(5.8, 0.4, 8), flatMat('#4B525E'));
     tunnelFloor.position.set(0, -0.2, 12);
-    const tunnelCeil = new THREE.Mesh(new THREE.BoxGeometry(6.2, 0.5, 8), flatMat('#1E2026'));
+    const tunnelCeil = new THREE.Mesh(new THREE.BoxGeometry(6.2, 0.5, 8), flatMat('#363B45'));
     tunnelCeil.position.set(0, 4.4, 12);
-    const tWallL = new THREE.Mesh(new THREE.BoxGeometry(0.6, 4.6, 8), flatMat('#33363F'));
+    const tWallL = new THREE.Mesh(new THREE.BoxGeometry(0.6, 4.6, 8), flatMat('#535B69'));
     tWallL.position.set(-2.9, 2.2, 12);
     const tWallR = tWallL.clone();
     tWallR.position.set(2.9, 2.2, 12);
@@ -345,14 +365,14 @@ export class GameWorld {
     this._addCollider(2.5, 3.5, 8.2, 15.6);
 
     // Main Mine Cavern (x in [-16, 16], z in [15.5, 45])
-    const mineFloor = new THREE.Mesh(new THREE.BoxGeometry(34, 0.4, 31), flatMat('#262930', { roughness: 0.95 }));
+    const mineFloor = new THREE.Mesh(new THREE.BoxGeometry(34, 0.4, 31), flatMat('#464D59', { roughness: 0.9 }));
     mineFloor.position.set(0, -0.2, 30.5);
-    const mineCeil = new THREE.Mesh(new THREE.BoxGeometry(35, 0.6, 32), flatMat('#16181D'));
+    const mineCeil = new THREE.Mesh(new THREE.BoxGeometry(35, 0.6, 32), flatMat('#313742'));
     mineCeil.position.set(0, 9.5, 30.5);
     this.scene.add(mineFloor, mineCeil);
 
     // Mine Perimeter Walls
-    const mWallMat = flatMat('#2C303A', { roughness: 0.95 });
+    const mWallMat = flatMat('#4F5866', { roughness: 0.9 });
     const mBack = new THREE.Mesh(new THREE.BoxGeometry(34, 10, 0.8), mWallMat);
     mBack.position.set(0, 4.8, 45.8);
     const mLeft = new THREE.Mesh(new THREE.BoxGeometry(0.8, 10, 31), mWallMat);
@@ -453,7 +473,7 @@ export class GameWorld {
   applyMineTierVisuals(tierNum) {
     const tierCfg = MINE_TIERS[tierNum - 1] || MINE_TIERS[0];
     this.scene.background = new THREE.Color(tierCfg.ambientColor);
-    this.scene.fog = new THREE.FogExp2(tierCfg.ambientColor, 0.022);
+    this.scene.fog = new THREE.FogExp2(tierCfg.ambientColor, 0.008);
     if (this.minePointLight) {
       this.minePointLight.color.set(tierCfg.lightColor);
     }
@@ -546,7 +566,7 @@ export class GameWorld {
   update(dt, elapsed) {
     // Animate forge firelight & embers
     if (this.forgeLight) {
-      this.forgeLight.intensity = 4.1 + Math.sin(elapsed * 9.5) * 0.65 + Math.cos(elapsed * 15.2) * 0.35;
+      this.forgeLight.intensity = 14.2 + Math.sin(elapsed * 9.5) * 1.4 + Math.cos(elapsed * 15.2) * 0.8;
     }
     for (const ember of this.forgeEmbers) {
       ember.position.y = ember.userData.baseY + Math.sin(elapsed * 4.5 + ember.userData.phase) * 0.14;

@@ -32,7 +32,7 @@ export class FPSController {
     this.camera.add(this.viewmodelRoot);
     this.toolNode = new THREE.Group();
     this.viewmodelRoot.add(this.toolNode);
-    this.baseHandPos = new THREE.Vector3(0.42, -0.38, -0.62);
+    this.baseHandPos = new THREE.Vector3(0.46, -0.45, -0.58);
     this.toolNode.position.copy(this.baseHandPos);
 
     this.swingTimer = 0;

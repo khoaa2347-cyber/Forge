@@ -157,7 +157,6 @@ fun GameWebViewScreen(
       factory = { context ->
         WebView(context).apply {
           setBackgroundColor(Color.BLACK)
-          setLayerType(View.LAYER_TYPE_HARDWARE, null)
           overScrollMode = View.OVER_SCROLL_NEVER
           isHapticFeedbackEnabled = true
 
