@@ -268,7 +268,7 @@ class GameStateManager {
     const maxEntry = entries.reduce((best, cur) => (cur.pct > best.pct ? cur : best), entries[0]);
     maxEntry.pct = Math.max(0, Number((maxEntry.pct + (100 - pctSum)).toFixed(1)));
     return entries;
-  },
+  }
 
   rollTemplateFromBranch(moldType, totalOreCount) {
     const table = this.getMoldProbabilityTable(moldType, totalOreCount);
@@ -278,7 +278,7 @@ class GameStateManager {
       r -= row.pct;
     }
     return table[table.length - 1].template;
-  },
+  }
 
   createForgedItem({ oreBatches, selectedOres, template, shapePoints, perfectionScore }) {
     const batches = Array.isArray(oreBatches)

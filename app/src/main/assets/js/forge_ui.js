@@ -41,7 +41,10 @@ export class ForgeAndEnhanceUI {
   }
 
   openForge() {
-    const ownedCount = Object.values(gameState.state.ores).reduce((a, b) => a + b, 0);
+    const ownedCount = Object.entries(gameState.state.ores).reduce(
+      (sum, [id, count]) => (ORE_MAP[id] && count > 0 ? sum + count : sum),
+      0
+    );
     if (ownedCount <= 0) {
       this.onToast('Túi quặng trống! Hãy ra Hầm Mỏ đào quặng trước.', '#F87171');
       return false;
@@ -167,17 +170,27 @@ export class ForgeAndEnhanceUI {
     const embers = [];
     const gusts = [];
 
-    const triggerPump = (powerMul = 1) => {
+    const triggerPump = (powerMul = 1, isSwipeBoost = false) => {
       if (!this.forgeSession || this.forgeSession.step !== 1) return;
       const now = performance.now();
       const gap = lastPumpMs > 0 ? now - lastPumpMs : 250;
-      lastPumpMs = now;
       bellowsCompress = 1.0;
 
-      // Rhythm check: < 95ms frantic spam drains stamina & causes chaotic slip
-      if (gap < 95) {
-        stamina = Math.max(0, stamina - 18);
-        s.heat = Math.max(8, s.heat - 5.5);
+      if (isSwipeBoost) {
+        // Reward smooth swipe continuation on the same touch without spam penalty
+        lastPumpMs = now;
+        stamina = Math.min(100, stamina + 4);
+        s.heat = Math.min(100, s.heat + 6.5 * powerMul);
+        sound.playBellows();
+        return;
+      }
+
+      lastPumpMs = now;
+
+      // Rhythm check: < 90ms frantic tapping drains stamina & causes chaotic slip
+      if (gap < 90) {
+        stamina = Math.max(0, stamina - 16);
+        s.heat = Math.max(8, s.heat - 5.0);
         sound.playBellowsPenalty();
         statusEl.textContent = '⚠️ Thổi loạn nhịp! Hãy giữ nhịp đều tay!';
         statusEl.style.color = '#F87171';
@@ -193,10 +206,10 @@ export class ForgeAndEnhanceUI {
         return;
       }
 
-      // Optimal rhythm (120..340ms) gives strong boost & minimal stamina drain
-      const inOptimal = gap >= 115 && gap <= 350;
-      const gain = (inOptimal ? 12.8 : 9.2) * powerMul;
-      stamina = Math.max(0, stamina - (inOptimal ? 4 : 7));
+      // Optimal rhythm (110..360ms) gives strong boost & minimal stamina drain
+      const inOptimal = gap >= 110 && gap <= 360;
+      const gain = (inOptimal ? 13.0 : 9.6) * powerMul;
+      stamina = Math.max(0, stamina - (inOptimal ? 3.5 : 6.5));
       s.heat = Math.min(100, s.heat + gain);
 
       sound.playBellows();
@@ -221,12 +234,12 @@ export class ForgeAndEnhanceUI {
       swipeStartY = e.clientY;
       swipeTriggered = false;
       pad.classList.add('pumping');
-      triggerPump(1.0);
+      triggerPump(1.0, false);
     };
     const onMove = (e) => {
-      if (swipeStartY !== null && !swipeTriggered && Math.abs(e.clientY - swipeStartY) > 26) {
+      if (swipeStartY !== null && !swipeTriggered && Math.abs(e.clientY - swipeStartY) > 28) {
         swipeTriggered = true;
-        triggerPump(1.18);
+        triggerPump(1.0, true);
       }
     };
     const onUp = () => {
@@ -377,7 +390,7 @@ export class ForgeAndEnhanceUI {
   _renderStep2Crucible() {
     const s = this.forgeSession;
     const ownedOres = Object.entries(gameState.state.ores)
-      .filter(([, count]) => count > 0)
+      .filter(([id, count]) => count > 0 && Boolean(ORE_MAP[id]))
       .map(([id, count]) => ({ ...ORE_MAP[id], count }));
 
     const getBatch = (oreId) => s.oreBatches.find((b) => b.oreId === oreId);
@@ -397,7 +410,7 @@ export class ForgeAndEnhanceUI {
               .map((o) => {
                 const used = getBatch(o.id)?.count || 0;
                 const avail = o.count - used;
-                const r = RARITIES[o.rarity];
+                const r = RARITIES[o.rarity] || RARITIES.common;
                 const fullTypes = s.oreBatches.length >= 5 && used === 0;
                 return `<button class="ore-chip" data-add-ore="${o.id}" ${avail <= 0 || fullTypes ? 'disabled' : ''} style="border-color:${r.border}">
                   <span class="dot" style="background:${o.color}"></span>
@@ -1480,7 +1493,7 @@ export class ForgeAndEnhanceUI {
     canvas.addEventListener('pointerdown', (e) => {
       if (quenched) return;
       const p = getCanvasPos(e);
-      if (Math.hypot(p.x - itemPos.x, p.y - itemPos.y) <= 72) {
+      if (Math.hypot(p.x - itemPos.x, p.y - itemPos.y) <= 88) {
         dragging = true;
         canvas.setPointerCapture?.(e.pointerId);
       }
@@ -1493,9 +1506,9 @@ export class ForgeAndEnhanceUI {
       itemPos.y = Math.max(30, Math.min(canvas.height - 30, p.y));
       // Auto plunge when dragged directly into the water trough
       if (
-        itemPos.x >= trough.x + 16 &&
-        itemPos.x <= trough.x + trough.w - 16 &&
-        itemPos.y >= trough.y + 6
+        itemPos.x >= trough.x + 12 &&
+        itemPos.x <= trough.x + trough.w - 12 &&
+        itemPos.y >= trough.y
       ) {
         triggerQuench();
       }
@@ -1505,9 +1518,9 @@ export class ForgeAndEnhanceUI {
       if (!dragging || quenched) return;
       dragging = false;
       if (
-        itemPos.x >= trough.x &&
-        itemPos.x <= trough.x + trough.w &&
-        itemPos.y >= trough.y - 24
+        itemPos.x >= trough.x - 10 &&
+        itemPos.x <= trough.x + trough.w + 10 &&
+        itemPos.y >= trough.y - 36
       ) {
         triggerQuench();
       } else {
@@ -1515,8 +1528,12 @@ export class ForgeAndEnhanceUI {
         itemPos = { x: 130, y: 92 };
       }
     };
-    canvas.addEventListener('pointerup', endDrag);
-    canvas.addEventListener('pointercancel', endDrag);
+    window.addEventListener('pointerup', endDrag);
+    window.addEventListener('pointercancel', endDrag);
+    this._registerCleanup(() => {
+      window.removeEventListener('pointerup', endDrag);
+      window.removeEventListener('pointercancel', endDrag);
+    });
 
     let last = performance.now();
     const loop = (now) => {

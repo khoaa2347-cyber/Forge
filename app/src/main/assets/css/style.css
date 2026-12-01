@@ -818,6 +818,7 @@ body.modal-open #touch-controls {
   max-width: 260px;
   height: 34px;
   accent-color: #f97316;
+  touch-action: pan-x;
 }
 
 /* Step 5: Vertical Fishing Sharpen Bar */
