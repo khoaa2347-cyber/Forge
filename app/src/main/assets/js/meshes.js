@@ -1,5 +1,11 @@
 import * as THREE from '../vendor/three.module.min.js';
 import { ORE_MAP } from './data.js';
+import { createDamascusLongswordGroup } from './longsword_model.js';
+import { createGltfWeaponGroup } from './gltf_weapon_builder.js';
+import { DAGGER_GLTF_DATA } from './dagger_asset.js';
+import { DADAO_GLTF_DATA } from './dadao_asset.js';
+import { KATANA_GLTF_DATA } from './katana_asset.js';
+import { SCYTHE_GLTF_DATA } from './scythe_asset.js';
 
 export function flatMat(color, opts = {}) {
   return new THREE.MeshStandardMaterial({
@@ -131,55 +137,48 @@ export function createForgedItemMesh(item) {
 
   const id = item.templateId;
   if (id === 'dao_gam') {
-    const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.028, 0.2, 6), gripMat);
-    grip.position.y = 0.05;
-    const guard = new THREE.Mesh(new THREE.BoxGeometry(0.14 * wScale, 0.03, 0.05), secondaryMat);
-    guard.position.y = 0.16;
-    const blade = new THREE.Mesh(new THREE.ConeGeometry(0.055 * wScale, 0.42 * lScale, 4), primaryMat);
-    blade.scale.z = 0.45 * tScale;
-    blade.position.y = 0.38 * lScale;
-    g.add(grip, guard, blade);
+    g.add(
+      createGltfWeaponGroup({
+        gltfData: DAGGER_GLTF_DATA,
+        item,
+        auraColor,
+        baseScale: 0.34,
+        offsetY: -0.055,
+        lScale,
+        wScale,
+        tScale,
+      })
+    );
   } else if (id === 'kiem') {
-    const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.03, 0.24, 6), gripMat);
-    grip.position.y = 0.04;
-    const pommel = new THREE.Mesh(new THREE.OctahedronGeometry(0.042, 0), secondaryMat);
-    pommel.position.y = -0.09;
-    const guard = new THREE.Mesh(new THREE.BoxGeometry(0.24 * wScale, 0.04, 0.06), secondaryMat);
-    guard.position.y = 0.17;
-    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.08 * wScale, 0.62 * lScale, 0.03 * tScale), primaryMat);
-    blade.position.y = 0.17 + 0.31 * lScale;
-    const tip = new THREE.Mesh(new THREE.ConeGeometry(0.055 * wScale, 0.18, 4), primaryMat);
-    tip.rotation.y = Math.PI / 4;
-    tip.scale.z = 0.4 * tScale;
-    tip.position.y = 0.17 + 0.62 * lScale + 0.08;
-    g.add(grip, pommel, guard, blade, tip);
+    g.add(createDamascusLongswordGroup({ item, auraColor, lScale, wScale, tScale }));
   } else if (id === 'katana') {
-    const tsuka = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.026, 0.28, 6), gripMat);
-    tsuka.position.y = 0.04;
-    const tsuba = new THREE.Mesh(new THREE.CylinderGeometry(0.075 * wScale, 0.075 * wScale, 0.025, 10), secondaryMat);
-    tsuba.position.y = 0.19;
-    const seg1 = new THREE.Mesh(new THREE.BoxGeometry(0.055 * wScale, 0.36 * lScale, 0.022 * tScale), primaryMat);
-    seg1.position.set(0.01, 0.37 * lScale, 0);
-    seg1.rotation.z = -0.05;
-    const seg2 = new THREE.Mesh(new THREE.BoxGeometry(0.05 * wScale, 0.36 * lScale, 0.02 * tScale), primaryMat);
-    seg2.position.set(0.045, 0.68 * lScale, 0);
-    seg2.rotation.z = -0.14;
-    const tip = new THREE.Mesh(new THREE.ConeGeometry(0.036 * wScale, 0.16, 4), primaryMat);
-    tip.position.set(0.08, 0.89 * lScale, 0);
-    tip.rotation.z = -0.22;
-    tip.scale.z = 0.45 * tScale;
-    g.add(tsuka, tsuba, seg1, seg2, tip);
+    g.add(
+      createGltfWeaponGroup({
+        gltfData: KATANA_GLTF_DATA,
+        item,
+        auraColor,
+        baseScale: 0.42,
+        offsetX: 0.0085 * 0.42,
+        offsetY: -0.11,
+        lScale,
+        wScale,
+        tScale,
+      })
+    );
   } else if (id === 'dai_dao') {
-    const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.035, 0.34, 6), gripMat);
-    grip.position.y = 0.06;
-    const guard = new THREE.Mesh(new THREE.BoxGeometry(0.28 * wScale, 0.05, 0.08), secondaryMat);
-    guard.position.y = 0.24;
-    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.14 * wScale, 0.72 * lScale, 0.04 * tScale), primaryMat);
-    blade.position.set(0.02, 0.24 + 0.36 * lScale, 0);
-    const tip = new THREE.Mesh(new THREE.ConeGeometry(0.1 * wScale, 0.22, 4), primaryMat);
-    tip.position.set(0.02, 0.24 + 0.72 * lScale + 0.1, 0);
-    tip.scale.z = 0.45 * tScale;
-    g.add(grip, guard, blade, tip);
+    g.add(
+      createGltfWeaponGroup({
+        gltfData: DADAO_GLTF_DATA,
+        item,
+        auraColor,
+        baseScale: 0.355,
+        offsetX: 0.018 * 0.355,
+        offsetY: -0.18,
+        lScale,
+        wScale,
+        tScale,
+      })
+    );
   } else if (id === 'chuy' || id === 'bua_chien') {
     const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.036, 0.82 * lScale, 6), gripMat);
     shaft.position.y = 0.26;
@@ -198,21 +197,19 @@ export function createForgedItemMesh(item) {
     topSpike.position.y = 0.68 * lScale + 0.18;
     g.add(topSpike);
   } else if (id === 'luoi_hai') {
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.03, 0.98 * lScale, 6), gripMat);
-    pole.position.y = 0.34;
-    const collar = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.12, 0.09), secondaryMat);
-    collar.position.y = 0.8 * lScale;
-    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.38 * wScale, 0.085, 0.028 * tScale), primaryMat);
-    arm.position.set(0.17 * wScale, 0.8 * lScale, 0);
-    arm.rotation.z = -0.18;
-    const tip = new THREE.Mesh(new THREE.ConeGeometry(0.065 * wScale, 0.3 * lScale, 4), primaryMat);
-    tip.position.set(0.36 * wScale, 0.66 * lScale, 0);
-    tip.rotation.z = -2.45;
-    tip.scale.z = 0.4 * tScale;
-    const backSpike = new THREE.Mesh(new THREE.ConeGeometry(0.04, 0.16, 4), secondaryMat);
-    backSpike.position.set(-0.11, 0.82 * lScale, 0);
-    backSpike.rotation.z = Math.PI / 2;
-    g.add(pole, collar, arm, tip, backSpike);
+    g.add(
+      createGltfWeaponGroup({
+        gltfData: SCYTHE_GLTF_DATA,
+        item,
+        auraColor,
+        baseScale: 0.34,
+        offsetX: 0,
+        offsetY: -0.15,
+        lScale,
+        wScale,
+        tScale,
+      })
+    );
   } else if (id === 'mu') {
     const dome = new THREE.Mesh(new THREE.SphereGeometry(0.22 * wScale, 7, 5, 0, Math.PI * 2, 0, Math.PI * 0.62), primaryMat);
     dome.position.y = 0.22;
@@ -264,7 +261,7 @@ export function createForgedItemMesh(item) {
       new THREE.MeshBasicMaterial({ color: auraColor, transparent: true, opacity: Math.min(0.95, 0.35 + enhance * 0.065) })
     );
     ring.rotation.x = Math.PI / 2;
-    ring.position.y = 0.36;
+    ring.position.y = id === 'dai_dao' || id === 'luoi_hai' ? 0.56 : 0.36;
     ring.userData.spinAura = true;
     g.add(ring);
   }

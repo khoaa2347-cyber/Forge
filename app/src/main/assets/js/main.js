@@ -16,6 +16,29 @@ function bootGame() {
   container.appendChild(renderer.domElement);
 
   const scene = new THREE.Scene();
+  // Lightweight offline studio environment for metallic PBR reflections (e.g., Damascus longsword)
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const envScene = new THREE.Scene();
+  envScene.background = new THREE.Color('#27221E');
+  const boxGeo = new THREE.BoxGeometry(1, 1, 1);
+  const warmPanel = new THREE.Mesh(boxGeo, new THREE.MeshBasicMaterial({ color: '#FFE0B5' }));
+  warmPanel.position.set(4, 5, 4);
+  warmPanel.scale.set(5, 0.4, 5);
+  const coolPanel = new THREE.Mesh(boxGeo, new THREE.MeshBasicMaterial({ color: '#BAE6FD' }));
+  coolPanel.position.set(-5, 3, -4);
+  coolPanel.scale.set(4, 3, 0.4);
+  const rimPanel = new THREE.Mesh(boxGeo, new THREE.MeshBasicMaterial({ color: '#FF9A4D' }));
+  rimPanel.position.set(0, 1.5, 6);
+  rimPanel.scale.set(6, 2, 0.4);
+  envScene.add(warmPanel, coolPanel, rimPanel);
+  scene.environment = pmrem.fromScene(envScene, 0.04).texture;
+  scene.environmentIntensity = 0.58;
+  pmrem.dispose();
+  boxGeo.dispose();
+  warmPanel.material.dispose();
+  coolPanel.material.dispose();
+  rimPanel.material.dispose();
+
   const camera = new THREE.PerspectiveCamera(
     gameState.state.settings.fov || 75,
     window.innerWidth / window.innerHeight,
