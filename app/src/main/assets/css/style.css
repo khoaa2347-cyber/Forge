@@ -1237,3 +1237,262 @@ body.modal-open #touch-controls {
     grid-template-columns: repeat(2, 1fr);
   }
 }
+
+/* ============================================================================
+   UPGRADE 1: COMPACT 6-STEP TOP PROGRESS BAR
+   ============================================================================ */
+.forge-progress-bar {
+  flex: 0 0 auto;
+  background: rgba(15, 23, 42, 0.72);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+  padding: 5px 10px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.fp-track-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.fp-track {
+  position: relative;
+  flex: 1;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+}
+
+.fp-track-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #10b981, #fbbf24);
+  transition: width 0.25s ease;
+}
+
+.fp-pct-badge {
+  font-size: 11px;
+  font-weight: 800;
+  color: #fde68a;
+  min-width: 36px;
+  text-align: right;
+}
+
+.fp-steps-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.fp-steps-row::-webkit-scrollbar {
+  display: none;
+}
+
+.fp-step {
+  flex: 1 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 3px 6px;
+  border-radius: 8px;
+  font-size: 10px;
+  font-weight: 700;
+  color: #94a3b8;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  white-space: nowrap;
+  transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.fp-step.done {
+  background: rgba(16, 185, 129, 0.22);
+  border-color: #34d399;
+  color: #6ee7b7;
+}
+
+.fp-step.active {
+  background: rgba(251, 191, 36, 0.18);
+  border-color: #fbbf24;
+  color: #fef08a;
+  transform: scale(1.05);
+  box-shadow: 0 0 10px rgba(251, 191, 36, 0.45);
+  z-index: 1;
+}
+
+/* ============================================================================
+   UPGRADE 2: ALLOY PERCENTAGE BADGES & BLENDED SWATCH PREVIEW
+   ============================================================================ */
+.ore-pct-badge {
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 800;
+  background: rgba(251, 191, 36, 0.18);
+  border: 1px solid rgba(251, 191, 36, 0.48);
+  color: #fde68a;
+}
+
+.alloy-preview-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.65);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  font-size: 11px;
+}
+
+.alloy-swatch {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  flex-shrink: 0;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+}
+
+.alloy-recipe-list {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.alloy-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+/* ============================================================================
+   UPGRADE 3: STEP 5 TRANSPARENT 3D GRINDSTONE OVERLAY
+   ============================================================================ */
+#forge-modal.forge-sharpen-mode {
+  background: transparent;
+  padding: 0;
+}
+
+#forge-modal.forge-sharpen-mode .modal-card {
+  width: 100%;
+  max-width: 100%;
+  height: 100%;
+  max-height: none;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+#forge-modal.forge-sharpen-mode .modal-header {
+  background: rgba(15, 23, 42, 0.78);
+  border-bottom: 1px solid rgba(251, 146, 60, 0.35);
+}
+
+#forge-modal.forge-sharpen-mode .modal-body {
+  padding: 6px 14px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.sharpen-3d-hud {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.sharpen-top-overlay {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 6px 14px;
+  margin: 0 auto;
+  width: fit-content;
+  max-width: 96%;
+  background: rgba(15, 23, 42, 0.72);
+  backdrop-filter: blur(6px);
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  border-radius: 14px;
+  pointer-events: auto;
+}
+
+.v-sharpen-track.compact-overlay {
+  height: 122px;
+  width: 48px;
+}
+
+.sharpen-info-col {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 150px;
+}
+
+.sharpen-contact-badge {
+  font-size: 12px;
+  font-weight: 800;
+  padding: 3px 9px;
+  border-radius: 999px;
+  text-align: center;
+  background: rgba(148, 163, 184, 0.22);
+  color: #cbd5e1;
+}
+
+.sharpen-contact-badge.active {
+  background: rgba(16, 185, 129, 0.28);
+  color: #6ee7b7;
+  box-shadow: 0 0 12px rgba(52, 211, 153, 0.45);
+}
+
+.sharpen-bottom-pad {
+  position: absolute;
+  right: max(14px, env(safe-area-inset-right));
+  bottom: max(12px, env(safe-area-inset-bottom));
+  pointer-events: auto;
+  width: 210px;
+}
+
+/* ============================================================================
+   UPGRADE 4: 1.5s TRIAL CUTSCENE LOCK OVERLAY
+   ============================================================================ */
+.trial-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 55;
+  pointer-events: all;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding-top: max(16px, env(safe-area-inset-top));
+}
+
+.trial-banner {
+  background: rgba(15, 23, 42, 0.84);
+  border: 2px solid #fbbf24;
+  border-radius: 999px;
+  padding: 8px 20px;
+  font-size: 14px;
+  font-weight: 800;
+  color: #fef08a;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.65);
+}
+

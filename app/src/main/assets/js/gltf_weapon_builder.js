@@ -121,8 +121,13 @@ function createMaterials(gltfData, item, auraColor) {
   const matsDef = gltfData.materials || [];
   const isScrap = Boolean(item?.isScrap);
   const enhance = item?.enhanceLevel || 0;
-  const bladeEmissive = isScrap ? 0 : enhance >= 1 ? Math.min(0.42, 0.06 + enhance * 0.036) : 0.025;
-  const accentEmissive = isScrap ? 0 : enhance >= 1 ? Math.min(0.25, 0.03 + enhance * 0.022) : 0.015;
+  const rareBaseEmissive = item?.alloyEmissiveIntensity || 0;
+  const bladeEmissive = isScrap
+    ? 0
+    : Math.min(0.55, Math.max(0.025, rareBaseEmissive) + (enhance >= 1 ? 0.04 + enhance * 0.036 : 0));
+  const accentEmissive = isScrap
+    ? 0
+    : Math.min(0.32, Math.max(0.015, rareBaseEmissive * 0.65) + (enhance >= 1 ? 0.02 + enhance * 0.022 : 0));
 
   return matsDef.map((def) => {
     const pbr = def.pbrMetallicRoughness || {};
@@ -146,7 +151,7 @@ function createMaterials(gltfData, item, auraColor) {
             : role === 'dark_metal'
               ? '#292524'
               : '#44403C';
-      return new THREE.MeshStandardMaterial({
+      const scrapMat = new THREE.MeshStandardMaterial({
         color: scrapColor,
         map: baseTex,
         bumpMap: bumpTex,
@@ -154,22 +159,35 @@ function createMaterials(gltfData, item, auraColor) {
         metalness: role === 'grip' ? 0.05 : 0.25,
         roughness: 0.88,
       });
+      scrapMat.userData.materialRole = role;
+      return scrapMat;
     }
 
     const factor = pbr.baseColorFactor;
     const baseColor = factor ? new THREE.Color(factor[0], factor[1], factor[2]) : new THREE.Color(1, 1, 1);
 
     if (role === 'blade' && item?.primaryColor) {
-      baseColor.lerp(new THREE.Color(item.primaryColor), 0.22);
+      baseColor.lerp(new THREE.Color(item.primaryColor), 0.44);
     } else if (role === 'accent' && item?.secondaryColor) {
-      baseColor.lerp(new THREE.Color(item.secondaryColor), 0.14);
+      baseColor.lerp(new THREE.Color(item.secondaryColor), 0.28);
+    }
+
+    let metalness = pbr.metallicFactor ?? 0.5;
+    let roughness = pbr.roughnessFactor ?? 0.5;
+    if (role === 'blade') {
+      if (typeof item?.alloyMetalness === 'number') {
+        metalness = THREE.MathUtils.lerp(metalness, item.alloyMetalness, 0.55);
+      }
+      if (typeof item?.alloyRoughness === 'number') {
+        roughness = THREE.MathUtils.lerp(roughness, item.alloyRoughness, 0.5);
+      }
     }
 
     const params = {
       color: baseColor,
-      metalness: pbr.metallicFactor ?? 0.5,
-      roughness: pbr.roughnessFactor ?? 0.5,
-      envMapIntensity: role === 'grip' ? 0.6 : 1.35,
+      metalness,
+      roughness,
+      envMapIntensity: role === 'grip' ? 0.6 : 1.4,
     };
 
     if (baseTex) params.map = baseTex;
@@ -183,7 +201,8 @@ function createMaterials(gltfData, item, auraColor) {
     }
 
     if (role === 'blade') {
-      params.emissive = new THREE.Color(auraColor || '#000000');
+      const bladeGlowHex = enhance >= 1 ? auraColor : item?.emissiveColor || auraColor || '#000000';
+      params.emissive = new THREE.Color(bladeGlowHex);
       params.emissiveIntensity = bladeEmissive;
     } else if (role === 'accent') {
       params.emissive = new THREE.Color(item?.emissiveColor || auraColor || '#000000');
@@ -193,6 +212,7 @@ function createMaterials(gltfData, item, auraColor) {
       params.emissiveIntensity = accentEmissive * 0.7;
     }
 
+    let mat;
     if (clearcoatExt || anisoExt) {
       if (clearcoatExt) {
         params.clearcoat = clearcoatExt.clearcoatFactor ?? 0;
@@ -202,10 +222,12 @@ function createMaterials(gltfData, item, auraColor) {
         params.anisotropy = anisoExt.anisotropyStrength ?? 0;
         params.anisotropyRotation = anisoExt.anisotropyRotation ?? 0;
       }
-      return new THREE.MeshPhysicalMaterial(params);
+      mat = new THREE.MeshPhysicalMaterial(params);
+    } else {
+      mat = new THREE.MeshStandardMaterial(params);
     }
-
-    return new THREE.MeshStandardMaterial(params);
+    mat.userData.materialRole = role;
+    return mat;
   });
 }
 

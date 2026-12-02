@@ -1,16 +1,45 @@
 import { sound } from './audio.js';
-import { GEAR_TEMPLATES, ORE_MAP, RARITIES } from './data.js';
+import { GEAR_TEMPLATES, ORE_MAP, RARITIES, computeAlloyProfile, formatAlloyPct } from './data.js';
 import { gameState } from './state.js';
 
+const FORGE_STEPS_META = [
+  { num: 1, icon: '🔥', label: 'Thổi Lửa', pct: 0 },
+  { num: 2, icon: '🪨', label: 'Chọn Quặng', pct: 17 },
+  { num: 3, icon: '🏺', label: 'Đổ Khuôn', pct: 33 },
+  { num: 4, icon: '🔨', label: 'Đập 4 Búa', pct: 50 },
+  { num: 5, icon: '⚙️', label: 'Mài/Gõ Nhịp', pct: 67 },
+  { num: 6, icon: '💧', label: 'Nhúng Nước & Thử Đồ', pct: 83 },
+];
+
 export class ForgeAndEnhanceUI {
-  constructor({ onModalClose, onItemCreated, onToast }) {
+  constructor({
+    onModalClose,
+    onItemCreated,
+    onToast,
+    onStartGrind3D,
+    onUpdateGrind3D,
+    onStopGrind3D,
+    onRunTrialCutscene,
+    onOpenRackForItem,
+    onOpenDebtForItem,
+  }) {
     this.onModalClose = onModalClose;
     this.onItemCreated = onItemCreated;
     this.onToast = onToast;
+    this.onStartGrind3D = onStartGrind3D;
+    this.onUpdateGrind3D = onUpdateGrind3D;
+    this.onStopGrind3D = onStopGrind3D;
+    this.onRunTrialCutscene = onRunTrialCutscene;
+    this.onOpenRackForItem = onOpenRackForItem;
+    this.onOpenDebtForItem = onOpenDebtForItem;
 
     this.modal = document.getElementById('forge-modal');
     this.body = document.getElementById('forge-body');
     this.stepTitle = document.getElementById('forge-step-title');
+    this.progressBar = document.getElementById('forge-progress-bar');
+
+    this.trialOverlay = document.getElementById('trial-overlay');
+    this.trialBanner = document.getElementById('trial-banner');
 
     this.enhanceModal = document.getElementById('enhance-modal');
     this.enhanceBody = document.getElementById('enhance-body');
@@ -34,6 +63,8 @@ export class ForgeAndEnhanceUI {
         // Ignore cleanup error
       }
     }
+    sound.stopGrindLoop();
+    this.onStopGrind3D?.();
   }
 
   _registerCleanup(fn) {
@@ -61,6 +92,7 @@ export class ForgeAndEnhanceUI {
       perfectionScore: 0,
       createdItem: null,
     };
+    this.modal.classList.remove('forge-sharpen-mode');
     this.modal.classList.remove('hidden');
     this._renderForgeStep();
     return true;
@@ -68,22 +100,52 @@ export class ForgeAndEnhanceUI {
 
   closeForge() {
     this.stopAnimations();
+    this.modal.classList.remove('forge-sharpen-mode');
     this.modal.classList.add('hidden');
+    this.trialOverlay?.classList.add('hidden');
     this.forgeSession = null;
     this.onModalClose?.();
   }
 
+  _renderProgressBar() {
+    if (!this.progressBar || !this.forgeSession) return;
+    const s = this.forgeSession;
+    const isAllComplete = Boolean(s.createdItem);
+    const pct = isAllComplete ? 100 : FORGE_STEPS_META[s.step - 1]?.pct ?? 0;
+
+    this.progressBar.innerHTML = `
+      <div class="fp-track-row">
+        <div class="fp-track">
+          <div class="fp-track-fill" style="width:${pct}%"></div>
+        </div>
+        <span class="fp-pct-badge">${pct}%</span>
+      </div>
+      <div class="fp-steps-row">
+        ${FORGE_STEPS_META.map((st) => {
+          const isDone = isAllComplete || st.num < s.step;
+          const isActive = !isAllComplete && st.num === s.step;
+          const cls = isDone ? 'done' : isActive ? 'active' : '';
+          const mark = isDone ? '✓' : `${st.num}.`;
+          return `<div class="fp-step ${cls}"><span>${st.icon}</span><span>${mark} ${st.label}</span></div>`;
+        }).join('')}
+      </div>
+    `;
+  }
+
   _renderForgeStep() {
     this.stopAnimations();
+    this.modal.classList.remove('forge-sharpen-mode');
     const s = this.forgeSession;
     if (!s) return;
+
+    this._renderProgressBar();
 
     const titles = {
       1: 'Bước 1/6: Thổi Lửa Bễ Lò (Giữ Vùng Mục Tiêu 3s)',
       2: 'Bước 2/6: Chọn & Bỏ Quặng Vào Nồi Nấu (Tối đa 5 Loại)',
       3: 'Bước 3/6: Đổ Kim Loại Lỏng Ra Khuôn',
       4: 'Bước 4/6: Đập Phôi Định Hình (4 Nhát Búa 3D)',
-      5: `Bước 5/6: Hoàn Thiện (${s.template?.category === 'armor' ? 'Đập Canh Nhịp Giáp' : 'Mài Sắc Vũ Khí'})`,
+      5: `Bước 5/6: Hoàn Thiện (${s.template?.category === 'armor' ? 'Đập Canh Nhịp Giáp' : 'Mài Sắc Vũ Khí 10s'})`,
       6: s.createdItem ? 'Bước 6/6: Thành Phẩm Rèn Hoàn Tất!' : 'Bước 6/6: Kéo Thả Nhúng Nước Tôi Thép',
     };
     this.stepTitle.textContent = titles[s.step] || 'Lò Rèn 6 Bước';
@@ -395,6 +457,8 @@ export class ForgeAndEnhanceUI {
 
     const getBatch = (oreId) => s.oreBatches.find((b) => b.oreId === oreId);
     const totalOreCount = s.oreBatches.reduce((sum, b) => sum + b.count, 0);
+    const alloy = computeAlloyProfile(s.oreBatches);
+    const pctMap = Object.fromEntries(alloy.composition.map((c) => [c.oreId, c.pct]));
     const probTable = gameState.getMoldProbabilityTable(s.moldType, Math.max(1, totalOreCount));
     const maxPct = Math.max(...probTable.map((p) => p.pct));
 
@@ -437,10 +501,13 @@ export class ForgeAndEnhanceUI {
                 }
                 const ore = ORE_MAP[batch.oreId];
                 const maxOwned = gameState.state.ores[batch.oreId] || 0;
+                const pctLabel = formatAlloyPct(pctMap[batch.oreId] || 0);
                 return `
                   <div class="crucible-slot-row filled" style="border-color:${ore.color}">
-                    <span style="display:flex;align-items:center;gap:5px;font-weight:700;color:${ore.color}">
-                      <span class="dot" style="background:${ore.color}"></span>${ore.name} <small style="color:#94A3B8">/${maxOwned}</small>
+                    <span style="display:flex;align-items:center;gap:5px;font-weight:700;color:${ore.color};flex-wrap:wrap">
+                      <span class="dot" style="background:${ore.color}"></span>${ore.name}
+                      <span class="ore-pct-badge">${pctLabel}</span>
+                      <small style="color:#94A3B8">/${maxOwned}</small>
                     </span>
                     <div class="qty-controls">
                       <button class="qty-btn" data-qty-delta="${idx}:-5">-5</button>
@@ -455,6 +522,20 @@ export class ForgeAndEnhanceUI {
               })
               .join('')}
           </div>
+
+          ${
+            totalOreCount > 0
+              ? `
+            <div class="alloy-preview-strip">
+              <div class="alloy-swatch" style="background:linear-gradient(135deg,${alloy.primaryColor},${alloy.secondaryColor});box-shadow:0 0 10px ${alloy.emissiveColor}"></div>
+              <div style="flex:1;min-width:0">
+                <div style="font-size:10px;color:#94A3B8">🎨 Hợp Kim Pha Trộn (Bóng ${(alloy.alloyMetalness * 100).toFixed(0)}%)</div>
+                <div style="font-weight:700;color:#F8FAFC;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${alloy.compositionText}</div>
+              </div>
+            </div>
+          `
+              : ''
+          }
 
           <div class="mold-type-row">
             <button class="tab-pill ${s.moldType === 'weapon' ? 'active' : ''}" data-mtype="weapon">⚔️ Nhánh Vũ Khí</button>
@@ -548,8 +629,10 @@ export class ForgeAndEnhanceUI {
   // ============================================================================
   _renderStep3PourMolten() {
     const s = this.forgeSession;
-    const dominantBatch = s.oreBatches.slice().sort((a, b) => b.count - a.count)[0];
-    const moltenColor = (dominantBatch && ORE_MAP[dominantBatch.oreId]?.color) || '#FB923C';
+    const alloy = computeAlloyProfile(s.oreBatches);
+    const moltenColor = alloy.primaryColor || '#FB923C';
+    const moltenAccent = alloy.secondaryColor || '#FACC15';
+    const moltenGlow = alloy.emissiveColor || '#F97316';
 
     this.body.innerHTML = `
       <div class="landscape-split">
@@ -685,26 +768,31 @@ export class ForgeAndEnhanceUI {
       ctx.fillStyle = '#1E293B';
       ctx.fillRect(160, 142, 180, 28);
 
-      // Liquid metal inside mold cooling from bright gold-orange to cherry billet
+      // Liquid metal inside mold blending from bright heat to custom alloy material color
       if (moldFill > 0) {
         const fillH = (moldFill / 100) * 24;
         const coolMix = Math.min(1, coolTimer / 0.9);
-        ctx.fillStyle = coolMix > 0.5 ? '#DC2626' : '#FACC15';
+        ctx.save();
+        ctx.shadowColor = moltenGlow;
+        ctx.shadowBlur = 10 + alloy.alloyEmissiveIntensity * 25;
+        ctx.fillStyle = coolMix > 0.55 ? moltenColor : '#FACC15';
         ctx.fillRect(162, 168 - fillH, 176, fillH);
-        if (coolMix < 0.8) {
-          ctx.fillStyle = moltenColor;
-          ctx.globalAlpha = 0.35;
-          ctx.fillRect(162, 168 - fillH, 176, fillH);
-          ctx.globalAlpha = 1;
-        }
+        ctx.fillStyle = moltenAccent;
+        ctx.globalAlpha = coolMix > 0.55 ? 0.35 : 0.6;
+        ctx.fillRect(162, 168 - fillH, 176, Math.max(4, fillH * 0.35));
+        ctx.restore();
       }
 
-      // Pour stream
+      // Pour stream using blended alloy colors
       if (pouring) {
         const streamW = 6 + (tiltVal / 100) * 8;
         const grad = ctx.createLinearGradient(152, 66, 245, 165);
         grad.addColorStop(0, '#FEF08A');
-        grad.addColorStop(1, '#F97316');
+        grad.addColorStop(0.45, moltenColor);
+        grad.addColorStop(1, moltenAccent);
+        ctx.save();
+        ctx.shadowColor = moltenGlow;
+        ctx.shadowBlur = 12;
         ctx.strokeStyle = grad;
         ctx.lineWidth = streamW;
         ctx.lineCap = 'round';
@@ -712,14 +800,19 @@ export class ForgeAndEnhanceUI {
         ctx.moveTo(132 + (tiltVal / 100) * 18, 66);
         ctx.quadraticCurveTo(210, 95, 245, 162 - (moldFill / 100) * 20);
         ctx.stroke();
+        ctx.restore();
       }
 
       // Crucible Pot (top left)
       ctx.save();
       ctx.translate(105, 70);
       ctx.rotate((angleDeg * Math.PI) / 180);
-      // Molten surface inside pot
-      ctx.fillStyle = '#FB923C';
+      // Molten surface inside pot with alloy blend
+      const potGrad = ctx.createLinearGradient(-30, -18, 30, -2);
+      potGrad.addColorStop(0, moltenColor);
+      potGrad.addColorStop(0.5, '#FB923C');
+      potGrad.addColorStop(1, moltenAccent);
+      ctx.fillStyle = potGrad;
       ctx.fillRect(-30, -18, 60, 16);
       // Boiling bubbles
       for (let i = bubbles.length - 1; i >= 0; i--) {
@@ -1087,54 +1180,71 @@ export class ForgeAndEnhanceUI {
     }
   }
 
-  // 5A: Vũ Khí — Đá mài + Thanh mài DỌC kiểu câu cá trong 6 giây
+  // 5A: Vũ Khí — Bánh đá mài 3D xoay tít ở trung tâm + Thanh mài DỌC kiểu câu cá (10 giây)
   _renderWeaponVerticalSharpen() {
     const s = this.forgeSession;
-    this.body.innerHTML = `
-      <div class="sharpen-arena">
-        <canvas id="grind-wheel-canvas" width="210" height="190" class="mini-canvas"></canvas>
+    const alloy = computeAlloyProfile(s.oreBatches);
+    const previewItem = {
+      templateId: s.template.id,
+      primaryColor: alloy.primaryColor,
+      secondaryColor: alloy.secondaryColor,
+      emissiveColor: alloy.emissiveColor,
+      alloyMetalness: alloy.alloyMetalness,
+      alloyRoughness: alloy.alloyRoughness,
+      alloyEmissiveIntensity: alloy.alloyEmissiveIntensity,
+      enhanceLevel: 0,
+      isScrap: false,
+      shapeProfile: { lengthScale: 1, widthScale: 1, thicknessScale: 1 },
+    };
 
-        <div class="v-sharpen-track" id="v-sh-track">
-          <div class="v-sharpen-zone" id="v-sh-zone"></div>
-          <div class="v-sharpen-blade" id="v-sh-blade">🗡️</div>
+    this.modal.classList.add('forge-sharpen-mode');
+    this.onStartGrind3D?.(previewItem);
+    sound.startGrindLoop();
+
+    this.body.innerHTML = `
+      <div class="sharpen-3d-hud">
+        <div class="sharpen-top-overlay">
+          <div class="v-sharpen-track compact-overlay" id="v-sh-track">
+            <div class="v-sharpen-zone" id="v-sh-zone"></div>
+            <div class="v-sharpen-blade" id="v-sh-blade">🗡️</div>
+          </div>
+
+          <div class="sharpen-info-col">
+            <div class="sharpen-contact-badge" id="sh-contact-badge">⬆️ Đưa vào vùng xanh để mài</div>
+            <div class="sharpen-stats" style="gap:12px">
+              <span>Thời gian: <strong id="sh-time" style="color:#38BDF8">10.0s</strong></span>
+              <span>Hoàn Hảo: <strong id="sh-perf" style="color:#34D399">0%</strong></span>
+            </div>
+            <small class="muted-text">Giữ nút dưới phải để bám theo biểu tượng 🗡️ trong 10 giây</small>
+          </div>
         </div>
 
-        <div class="landscape-pane" style="max-width:250px">
-          <p class="muted-text">Giữ / thả nút để đưa vùng sáng bám theo <strong>🗡️</strong> trong <strong>6 giây</strong>!</p>
-          <div class="sharpen-stats">
-            <span>Còn lại: <strong id="sh-time" style="color:#38BDF8">6.0s</strong></span>
-            <span>Hoàn Hảo: <strong id="sh-perf" style="color:#34D399">0%</strong></span>
-          </div>
-          <button class="bellows-lever-pad" id="btn-sharpen-hold" style="min-height:80px;background:linear-gradient(145deg,#eab308,#b45309);border-color:#fde047">
-            <span>⚡ GIỮ / THẢ ĐỂ MÀI SẮC</span>
-            <small>Giữ để đẩy vùng sáng lên</small>
+        <div class="sharpen-bottom-pad">
+          <button class="bellows-lever-pad" id="btn-sharpen-hold" style="width:100%;min-height:82px;background:linear-gradient(145deg,#eab308,#b45309);border-color:#fde047">
+            <span>⚡ GIỮ / THẢ MÀI SẮC</span>
+            <small>Ép lưỡi vào bánh đá mài 3D</small>
           </button>
         </div>
       </div>
     `;
 
-    const gCanvas = document.getElementById('grind-wheel-canvas');
-    const gCtx = gCanvas.getContext('2d');
     const trackEl = document.getElementById('v-sh-track');
     const zoneEl = document.getElementById('v-sh-zone');
     const bladeEl = document.getElementById('v-sh-blade');
+    const contactEl = document.getElementById('sh-contact-badge');
     const timeEl = document.getElementById('sh-time');
     const perfEl = document.getElementById('sh-perf');
     const btn = document.getElementById('btn-sharpen-hold');
 
     let holding = false;
-    // Vertical coords 0 (bottom) .. 1 (top)
     let zoneBot = 0.35;
-    const zoneH = 0.28;
+    const zoneH = 0.3;
     let zoneVel = 0;
 
     let bladePos = 0.5;
     let bladeTarget = 0.72;
-    let timeLeft = 6.0;
+    let timeLeft = 10.0;
     let onTargetSec = 0;
-    let tickSoundAcc = 0;
-    let wheelRot = 0;
-    const sparks = [];
 
     const press = (e) => {
       e.preventDefault();
@@ -1151,6 +1261,9 @@ export class ForgeAndEnhanceUI {
     this._registerCleanup(() => {
       window.removeEventListener('pointerup', release);
       window.removeEventListener('pointercancel', release);
+      sound.stopGrindLoop();
+      this.onStopGrind3D?.();
+      this.modal.classList.remove('forge-sharpen-mode');
     });
 
     let last = performance.now();
@@ -1160,8 +1273,8 @@ export class ForgeAndEnhanceUI {
       last = now;
       timeLeft = Math.max(0, timeLeft - dt);
 
-      // Vertical physics
-      const accel = holding ? 3.0 : -2.6;
+      // Vertical fishing-bar physics
+      const accel = holding ? 3.1 : -2.65;
       zoneVel += accel * dt;
       zoneVel *= 0.91;
       zoneBot += zoneVel * dt;
@@ -1174,33 +1287,22 @@ export class ForgeAndEnhanceUI {
         zoneVel = -Math.abs(zoneVel) * 0.25;
       }
 
-      // Erratic up/down target movement
-      if (Math.abs(bladeTarget - bladePos) < 0.05 || Math.random() < 0.032) {
+      // Smooth erratic target movement
+      if (Math.abs(bladeTarget - bladePos) < 0.05 || Math.random() < 0.028) {
         bladeTarget = 0.08 + Math.random() * 0.84;
       }
-      bladePos += (bladeTarget - bladePos) * dt * 2.75;
+      bladePos += (bladeTarget - bladePos) * dt * 2.55;
 
       const inside = bladePos >= zoneBot && bladePos <= zoneBot + zoneH;
       if (inside) {
         onTargetSec += dt;
-        tickSoundAcc += dt;
-        if (tickSoundAcc >= 0.16) {
-          tickSoundAcc = 0;
-          sound.playGrindTick();
-        }
-        for (let i = 0; i < 2; i++) {
-          sparks.push({
-            x: 112,
-            y: 95,
-            vx: -2.2 - Math.random() * 3.5,
-            vy: -1.5 - Math.random() * 3.5,
-            life: 18,
-          });
-        }
       }
 
-      const perf = Math.min(100, Math.round((onTargetSec / 4.6) * 100));
+      const perf = Math.min(100, Math.round((onTargetSec / 7.5) * 100));
       s.perfectionScore = perf;
+
+      sound.setGrindContact(inside);
+      this.onUpdateGrind3D?.(inside, perf);
 
       zoneEl.style.bottom = `${zoneBot * 100}%`;
       zoneEl.style.height = `${zoneH * 100}%`;
@@ -1209,56 +1311,13 @@ export class ForgeAndEnhanceUI {
       timeEl.textContent = `${timeLeft.toFixed(1)}s`;
       perfEl.textContent = `${perf}%`;
 
-      // Draw spinning grinding wheel + blade
-      wheelRot += dt * (inside ? 12 : 5);
-      gCtx.clearRect(0, 0, gCanvas.width, gCanvas.height);
-
-      gCtx.save();
-      gCtx.translate(84, 108);
-      gCtx.rotate(wheelRot);
-      gCtx.fillStyle = '#64748B';
-      gCtx.beginPath();
-      gCtx.arc(0, 0, 56, 0, Math.PI * 2);
-      gCtx.fill();
-      gCtx.strokeStyle = '#94A3B8';
-      gCtx.lineWidth = 4;
-      gCtx.stroke();
-      for (let sp = 0; sp < 4; sp++) {
-        gCtx.rotate(Math.PI / 4);
-        gCtx.fillStyle = '#334155';
-        gCtx.fillRect(-4, -52, 8, 104);
-      }
-      gCtx.fillStyle = '#1E293B';
-      gCtx.beginPath();
-      gCtx.arc(0, 0, 12, 0, Math.PI * 2);
-      gCtx.fill();
-      gCtx.restore();
-
-      // Blade held against wheel
-      gCtx.save();
-      gCtx.translate(148, 86);
-      gCtx.rotate(-0.45);
-      gCtx.fillStyle = inside ? '#FDE047' : '#CBD5E1';
-      gCtx.fillRect(-48, -8, 84, 16);
-      gCtx.fillStyle = '#78350F';
-      gCtx.fillRect(36, -6, 30, 12);
-      gCtx.restore();
-
-      for (let i = sparks.length - 1; i >= 0; i--) {
-        const sp = sparks[i];
-        sp.x += sp.vx;
-        sp.y += sp.vy;
-        sp.vy += 0.25;
-        sp.life -= 1;
-        if (sp.life <= 0) {
-          sparks.splice(i, 1);
-          continue;
-        }
-        gCtx.fillStyle = `rgba(253, 224, 71, ${sp.life / 18})`;
-        gCtx.fillRect(sp.x, sp.y, 4, 4);
-      }
+      contactEl.classList.toggle('active', inside);
+      contactEl.textContent = inside ? '🔥 ĐANG ÉP ĐÁ MÀI — BẮN TIA LỬA!' : '⬆️ Nhấc khỏi đá — Đưa vào vùng xanh!';
 
       if (timeLeft <= 0) {
+        sound.stopGrindLoop();
+        this.onStopGrind3D?.();
+        this.modal.classList.remove('forge-sharpen-mode');
         s.step = 6;
         this._renderForgeStep();
         return;
@@ -1695,24 +1754,56 @@ export class ForgeAndEnhanceUI {
       return;
     }
     s.createdItem = item;
-    sound.playEnhanceSuccess(2);
     this.onItemCreated?.(item);
-    this._renderForgeStep();
+
+    if (this.onRunTrialCutscene) {
+      this.stopAnimations();
+      this.modal.classList.add('hidden');
+      if (this.trialBanner) {
+        this.trialBanner.textContent =
+          item.category === 'weapon'
+            ? `⚔️ ĐANG THỬ NGHIỆM ${item.name.toUpperCase()} (Hoàn Hảo ${item.perfection}%)...`
+            : `🛡️ ĐANG THỬ NGHIỆM HỘ THỂ ${item.name.toUpperCase()}...`;
+      }
+      this.trialOverlay?.classList.remove('hidden');
+
+      this.onRunTrialCutscene(item, () => {
+        this.trialOverlay?.classList.add('hidden');
+        if (!this.forgeSession) return;
+        sound.playEnhanceSuccess(2);
+        this.modal.classList.remove('hidden');
+        this._renderForgeStep();
+      });
+    } else {
+      sound.playEnhanceSuccess(2);
+      this._renderForgeStep();
+    }
   }
 
-  // BƯỚC 6B: BẢNG THÔNG SỐ CHI TIẾT & CHUYỂN SANG ĐE CƯỜNG HÓA
+  // BƯỚC 6B: BẢNG TỔNG KẾT THÀNH PHẨM & HÀNH ĐỘNG (Cường hóa / Treo giá / Bán nợ)
   _renderStep6Summary() {
     const item = this.forgeSession?.createdItem;
     if (!item) {
       this.closeForge();
       return;
     }
-    const oreText = item.oreSummary || item.oreIds.map((id) => ORE_MAP[id]?.name || id).join(' • ');
+    const compList = item.alloyComposition || computeAlloyProfile(item.oreBatches).composition;
+
     this.body.innerHTML = `
       <div class="forge-center-col">
-        <div class="created-badge" style="border-color:${item.primaryColor}">
+        <div class="created-badge" style="border-color:${item.primaryColor};box-shadow:0 0 28px ${item.emissiveColor || item.primaryColor}">
           <h3 style="color:#FDE68A">✨ ${item.name}</h3>
-          <p class="muted-text" style="margin-top:4px">${oreText} (${item.totalOres || item.oreIds.length} quặng)</p>
+          <div class="alloy-recipe-list">
+            ${compList
+              .map(
+                (c) => `<span class="alloy-pill" style="border-color:${c.color}">
+                  <span class="dot" style="background:${c.color}"></span>
+                  <span>${c.name} <strong>${formatAlloyPct(c.pct)}</strong></span>
+                  <small class="muted-text">(${c.count})</small>
+                </span>`
+              )
+              .join('')}
+          </div>
           <div class="stat-pills">
             <span>Độ Hoàn Hảo: <strong style="color:#34D399">${item.perfection}%</strong></span>
             <span>${item.category === 'weapon' ? 'Sức Công' : 'Sức Thủ'}: <strong style="color:#F87171">${item.currentStat}</strong></span>
@@ -1721,8 +1812,10 @@ export class ForgeAndEnhanceUI {
           </div>
         </div>
         <div class="row-actions">
-          <button class="big-action-btn purple" id="btn-goto-enhance">✨ ĐƯA LÊN ĐE CƯỜNG HÓA (+1 ĐẾN +10)</button>
-          <button class="big-action-btn" id="btn-keep-item">🎒 CẤT VÀO TÚI ĐỒ</button>
+          <button class="big-action-btn purple" id="btn-goto-enhance">✨ Đem Đi Cường Hóa +1..+10</button>
+          <button class="big-action-btn cyan" id="btn-mount-rack">🏆 Treo Lên Giá Kỷ Niệm</button>
+          <button class="big-action-btn orange" id="btn-sell-collector">💰 Bán Cho Ông Chủ Nợ</button>
+          <button class="big-action-btn" id="btn-keep-item">🎒 Cất Túi</button>
         </div>
       </div>
     `;
@@ -1731,6 +1824,16 @@ export class ForgeAndEnhanceUI {
       const id = item.id;
       this.closeForge();
       this.openEnhance(id);
+    });
+    document.getElementById('btn-mount-rack').addEventListener('click', () => {
+      const created = item;
+      this.closeForge();
+      this.onOpenRackForItem?.(created);
+    });
+    document.getElementById('btn-sell-collector').addEventListener('click', () => {
+      const created = item;
+      this.closeForge();
+      this.onOpenDebtForItem?.(created);
     });
     document.getElementById('btn-keep-item').addEventListener('click', () => {
       this.closeForge();

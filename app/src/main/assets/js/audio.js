@@ -3,6 +3,7 @@ class SoundEngine {
     this.ctx = null;
     this.enabled = true;
     this.noiseBuffer = null;
+    this.grindNodes = null;
   }
 
   init() {
@@ -124,6 +125,99 @@ class SoundEngine {
   playGrindTick() {
     this._noise(0.08, 2800 + Math.random() * 900, 1.8, 0.09, 'bandpass');
     this._tone(1100 + Math.random() * 300, 950, 0.06, 'triangle', 0.04);
+  }
+
+  startGrindLoop() {
+    this.stopGrindLoop();
+    if (!this._ready() || !this.noiseBuffer) return;
+    const now = this.ctx.currentTime;
+
+    // Continuous stone wheel whirring + metal friction screech
+    const noiseSrc = this.ctx.createBufferSource();
+    noiseSrc.buffer = this.noiseBuffer;
+    noiseSrc.loop = true;
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(3200, now);
+    filter.Q.setValueAtTime(2.6, now);
+
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(1480, now);
+
+    const oscGain = this.ctx.createGain();
+    oscGain.gain.setValueAtTime(0.0, now);
+
+    const masterGain = this.ctx.createGain();
+    masterGain.gain.setValueAtTime(0.008, now);
+
+    noiseSrc.connect(filter);
+    filter.connect(masterGain);
+    osc.connect(oscGain);
+    oscGain.connect(filter);
+    masterGain.connect(this.ctx.destination);
+
+    noiseSrc.start(now);
+    osc.start(now);
+
+    this.grindNodes = { noiseSrc, osc, filter, oscGain, masterGain, active: false };
+  }
+
+  setGrindContact(inContact) {
+    if (!this.grindNodes || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    const { filter, osc, oscGain, masterGain } = this.grindNodes;
+    if (inContact) {
+      const pitchJitter = 1420 + Math.random() * 340;
+      filter.frequency.setTargetAtTime(3600 + Math.random() * 600, now, 0.04);
+      osc.frequency.setTargetAtTime(pitchJitter, now, 0.03);
+      oscGain.gain.setTargetAtTime(0.22, now, 0.03);
+      masterGain.gain.setTargetAtTime(0.16, now, 0.03);
+    } else {
+      filter.frequency.setTargetAtTime(620, now, 0.05);
+      oscGain.gain.setTargetAtTime(0.0, now, 0.04);
+      masterGain.gain.setTargetAtTime(0.012, now, 0.05);
+    }
+    this.grindNodes.active = inContact;
+  }
+
+  stopGrindLoop() {
+    if (!this.grindNodes) return;
+    try {
+      this.grindNodes.noiseSrc.stop();
+      this.grindNodes.osc.stop();
+      this.grindNodes.noiseSrc.disconnect();
+      this.grindNodes.osc.disconnect();
+      this.grindNodes.masterGain.disconnect();
+    } catch (_e) {
+      // Ignore already stopped audio nodes
+    }
+    this.grindNodes = null;
+  }
+
+  playSwordSlash() {
+    this._noise(0.22, 1650, 0.85, 0.24, 'bandpass');
+    this._tone(680, 210, 0.22, 'sine', 0.14);
+  }
+
+  playDummyChop(isCritical = false) {
+    this._noise(0.16, 480, 0.9, 0.28, 'lowpass');
+    this._tone(190, 55, 0.2, 'triangle', 0.26);
+    if (isCritical) {
+      this._tone(1120, 1760, 0.28, 'sine', 0.16, 0.02);
+      this._tone(1580, 2240, 0.35, 'triangle', 0.12, 0.05);
+      this._noise(0.25, 3900, 1.4, 0.18, 'highpass', 0.02);
+    }
+  }
+
+  playArmorDeflect() {
+    // Crisp metallic KENG + energy barrier resonance
+    this._tone(740, 710, 0.52, 'triangle', 0.24);
+    this._tone(1290, 1245, 0.45, 'sine', 0.19);
+    this._tone(2120, 2060, 0.34, 'sine', 0.13);
+    this._tone(420, 880, 0.32, 'sine', 0.11, 0.03);
+    this._noise(0.1, 3200, 1.6, 0.22, 'highpass');
   }
 
   playAnvilHammer(pitchBoost = 0) {

@@ -1,5 +1,5 @@
 import * as THREE from '../vendor/three.module.min.js';
-import { ORE_MAP } from './data.js';
+import { ORE_MAP, computeAlloyProfile } from './data.js';
 import { createDamascusLongswordGroup } from './longsword_model.js';
 import { createGltfWeaponGroup } from './gltf_weapon_builder.js';
 import { DAGGER_GLTF_DATA } from './dagger_asset.js';
@@ -113,22 +113,28 @@ export function createForgedItemMesh(item) {
   if (!item) return g;
 
   const enhance = item.enhanceLevel || 0;
-  const glowIntensity = item.isScrap ? 0 : Math.min(1.4, 0.18 + enhance * 0.13);
+  const alloyGlow = item.alloyEmissiveIntensity ?? 0.16;
+  const glowIntensity = item.isScrap ? 0 : Math.min(1.4, alloyGlow + enhance * 0.13);
   const auraColor = enhance >= 8 ? '#F43F5E' : enhance >= 5 ? '#E879F9' : enhance >= 1 ? '#FBBF24' : item.emissiveColor;
 
   const primaryMat = flatMat(item.isScrap ? '#57534E' : item.primaryColor, {
-    metalness: item.isScrap ? 0.2 : 0.82,
-    roughness: item.isScrap ? 0.9 : 0.24,
+    metalness: item.isScrap ? 0.2 : (item.alloyMetalness ?? 0.84),
+    roughness: item.isScrap ? 0.9 : (item.alloyRoughness ?? 0.24),
     emissive: item.isScrap ? '#000000' : auraColor,
     emissiveIntensity: glowIntensity,
   });
+  primaryMat.userData.materialRole = 'blade';
+
   const secondaryMat = flatMat(item.isScrap ? '#44403C' : item.secondaryColor, {
-    metalness: 0.74,
-    roughness: 0.3,
+    metalness: item.isScrap ? 0.15 : Math.max(0.6, (item.alloyMetalness ?? 0.78) - 0.06),
+    roughness: item.isScrap ? 0.9 : Math.min(0.45, (item.alloyRoughness ?? 0.28) + 0.06),
     emissive: item.isScrap ? '#000000' : item.emissiveColor,
-    emissiveIntensity: glowIntensity * 0.5,
+    emissiveIntensity: glowIntensity * 0.55,
   });
+  secondaryMat.userData.materialRole = 'accent';
+
   const gripMat = flatMat('#6B4423', { roughness: 0.8 });
+  gripMat.userData.materialRole = 'grip';
 
   const sp = item.shapeProfile || { lengthScale: 1, widthScale: 1, thicknessScale: 1 };
   const lScale = sp.lengthScale || 1;
@@ -474,36 +480,53 @@ export function createSignTexture(title, line1, line2, accent = '#FBBF24') {
 
 export function createNameplateTexture(item, slotIdx) {
   const canvas = document.createElement('canvas');
-  canvas.width = 384;
-  canvas.height = 160;
+  canvas.width = 512;
+  canvas.height = 212;
   const ctx = canvas.getContext('2d');
   ctx.fillStyle = '#261E18';
-  ctx.fillRect(0, 0, 384, 160);
+  ctx.fillRect(0, 0, 512, 212);
   ctx.strokeStyle = item ? (item.enhanceLevel >= 5 ? '#E879F9' : '#F59E0B') : '#78716C';
-  ctx.lineWidth = 6;
-  ctx.strokeRect(6, 6, 372, 148);
+  ctx.lineWidth = 7;
+  ctx.strokeRect(7, 7, 498, 198);
 
   ctx.textAlign = 'center';
   if (!item) {
     ctx.fillStyle = '#D6D3D1';
-    ctx.font = 'bold 28px sans-serif';
-    ctx.fillText(`Giá Treo #${slotIdx + 1}`, 192, 72);
-    ctx.font = '22px sans-serif';
-    ctx.fillText('[Trống - Chạm để treo]', 192, 114);
+    ctx.font = 'bold 34px sans-serif';
+    ctx.fillText(`Giá Treo #${slotIdx + 1}`, 256, 92);
+    ctx.font = '26px sans-serif';
+    ctx.fillText('[Trống - Chạm để treo]', 256, 144);
   } else {
     const plus = item.enhanceLevel > 0 ? ` +${item.enhanceLevel}` : '';
     ctx.fillStyle = item.enhanceLevel >= 5 ? '#F0ABFC' : '#FCD34D';
-    ctx.font = 'bold 26px sans-serif';
-    ctx.fillText(`${item.name}${plus}`.slice(0, 24), 192, 48);
+    ctx.font = 'bold 31px sans-serif';
+    ctx.fillText(`${item.name}${plus}`.slice(0, 26), 256, 50);
 
-    const oreNames = item.oreIds.map((id) => ORE_MAP[id]?.name || id).join(', ');
-    ctx.fillStyle = '#F1F5F9';
-    ctx.font = '20px sans-serif';
-    ctx.fillText(oreNames.slice(0, 30), 192, 92);
+    const alloyText =
+      item.alloyComposition?.length
+        ? item.oreSummary
+        : item.oreBatches?.length
+          ? computeAlloyProfile(item.oreBatches).compositionText
+          : item.oreIds.map((id) => ORE_MAP[id]?.name || id).join(' • ');
+
+    // Split across up to 2 clean lines if long (up to 5 ores)
+    const parts = alloyText.split(' • ');
+    ctx.fillStyle = '#E2E8F0';
+    if (parts.length <= 2) {
+      ctx.font = 'bold 22px sans-serif';
+      ctx.fillText(alloyText.slice(0, 40), 256, 102);
+    } else {
+      const mid = Math.ceil(parts.length / 2);
+      const line1 = parts.slice(0, mid).join(' • ');
+      const line2 = parts.slice(mid).join(' • ');
+      ctx.font = 'bold 19px sans-serif';
+      ctx.fillText(line1.slice(0, 44), 256, 92);
+      ctx.fillText(line2.slice(0, 44), 256, 122);
+    }
 
     ctx.fillStyle = '#34D399';
-    ctx.font = 'bold 22px sans-serif';
-    ctx.fillText(`Hoàn Hảo: ${item.perfection}% • ${item.sellValue.toLocaleString()}G`, 192, 130);
+    ctx.font = 'bold 25px sans-serif';
+    ctx.fillText(`Hoàn Hảo: ${item.perfection}% • ${item.sellValue.toLocaleString()}G`, 256, 174);
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.needsUpdate = true;

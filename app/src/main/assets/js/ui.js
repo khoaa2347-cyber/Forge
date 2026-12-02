@@ -296,7 +296,8 @@ export class GameUI {
   }
 
   // ============ ÔNG CHỦ NỢ (DEBT COLLECTOR) ============
-  openDebtCollector() {
+  openDebtCollector(highlightId = null) {
+    this.controller.setModalOpen(true);
     this.genericTitle.textContent = '💰 Quầy Giao Dịch — Ông Chủ Nợ';
     this.genericModal.classList.remove('hidden');
 
@@ -329,10 +330,12 @@ export class GameUI {
             : st.inventory
                 .map((it) => {
                   const plus = it.enhanceLevel > 0 ? `+${it.enhanceLevel}` : '';
+                  const isHl = highlightId && it.id === highlightId;
                   return `
-                  <div class="item-row">
+                  <div class="item-row ${isHl ? 'active-row' : ''}">
                     <div>
                       <strong style="color:${it.isScrap ? '#9CA3AF' : '#F8FAFC'}">${it.name} ${plus}</strong>
+                      <div class="muted-text">${it.oreSummary || ''}</div>
                       <div class="muted-text">Hoàn hảo: ${it.perfection}% • Giá: <span style="color:#FBBF24">${it.sellValue.toLocaleString()} G</span></div>
                     </div>
                     <div class="row-actions">
@@ -439,7 +442,13 @@ export class GameUI {
   }
 
   // ============ GIÁ TREO VŨ KHÍ KỶ NIỆM (6 RACKS) ============
-  openWallRack(rackIndex) {
+  openWallRackForNewItem(item) {
+    const emptyIdx = gameState.state.wallRacks.findIndex((r) => r === null);
+    this.openWallRack(emptyIdx >= 0 ? emptyIdx : 0, item?.id || null);
+  }
+
+  openWallRack(rackIndex, highlightId = null) {
+    this.controller.setModalOpen(true);
     this.genericTitle.textContent = `🏆 Giá Treo Vũ Khí Kỷ Niệm #${rackIndex + 1}`;
     this.genericModal.classList.remove('hidden');
 
@@ -462,7 +471,7 @@ export class GameUI {
           ? `
         <div class="mounted-card">
           <h4>Đang Treo: ${mounted.name} ${mounted.enhanceLevel > 0 ? `+${mounted.enhanceLevel}` : ''}</h4>
-          <p class="muted-text">Quặng: ${mounted.oreSummary || mounted.oreIds.map((id) => ORE_MAP[id]?.name || id).join(', ')} • Hoàn Hảo: ${mounted.perfection}% • Giá: ${mounted.sellValue.toLocaleString()} G</p>
+          <p class="muted-text">Công thức: ${mounted.oreSummary || mounted.oreIds.map((id) => ORE_MAP[id]?.name || id).join(', ')} • Hoàn Hảo: ${mounted.perfection}% • Giá: ${mounted.sellValue.toLocaleString()} G</p>
           <button class="small-btn amber" id="btn-take-rack">⬇️ Lấy Xuống Túi Đồ</button>
         </div>
       `
@@ -475,9 +484,10 @@ export class GameUI {
             ? '<p class="muted-text">Không có vũ khí/giáp nào trong túi đồ.</p>'
             : availItems
                 .map(
-                  (it) => `<div class="item-row">
+                  (it) => `<div class="item-row ${highlightId && it.id === highlightId ? 'active-row' : ''}">
                     <div>
                       <strong>${it.name} ${it.enhanceLevel > 0 ? `+${it.enhanceLevel}` : ''}</strong>
+                      <div class="muted-text">${it.oreSummary || ''}</div>
                       <div class="muted-text">Hoàn hảo: ${it.perfection}% • ${it.sellValue.toLocaleString()} G</div>
                     </div>
                     <button class="small-btn green" data-mount-id="${it.id}">📌 Treo Lên Giá</button>
@@ -489,7 +499,7 @@ export class GameUI {
     `;
 
     this.genericBody.querySelectorAll('[data-switch-rack]').forEach((btn) => {
-      btn.addEventListener('click', () => this.openWallRack(Number(btn.dataset.switchRack)));
+      btn.addEventListener('click', () => this.openWallRack(Number(btn.dataset.switchRack), highlightId));
     });
 
     document.getElementById('btn-take-rack')?.addEventListener('click', () => {

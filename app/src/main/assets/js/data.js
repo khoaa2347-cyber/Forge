@@ -218,3 +218,155 @@ export const UPGRADE_DEFS = [
     formatBonus: (lv) => `+${lv * 8}% tốc độ bước chân`,
   },
 ];
+
+export function formatAlloyPct(pct) {
+  const rounded = Math.round(pct * 10) / 10;
+  return Number.isInteger(rounded) ? `${rounded}%` : `${rounded.toFixed(1)}%`;
+}
+
+function srgbToLinear(c) {
+  return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+}
+
+function linearToSrgb(c) {
+  const clamped = Math.max(0, Math.min(1, c));
+  return clamped <= 0.0031308 ? clamped * 12.92 : 1.055 * Math.pow(clamped, 1 / 2.4) - 0.055;
+}
+
+function hexToRgb(hex) {
+  const clean = (hex || '#94A3B8').replace('#', '');
+  const full = clean.length === 3 ? clean.split('').map((ch) => ch + ch).join('') : clean;
+  const num = parseInt(full, 16) || 0;
+  return {
+    r: ((num >> 16) & 255) / 255,
+    g: ((num >> 8) & 255) / 255,
+    b: (num & 255) / 255,
+  };
+}
+
+function rgbToHex(r, g, b) {
+  const toByte = (v) =>
+    Math.max(0, Math.min(255, Math.round(v * 255)))
+      .toString(16)
+      .padStart(2, '0');
+  return `#${toByte(r)}${toByte(g)}${toByte(b)}`.toUpperCase();
+}
+
+export function blendHexColors(weightedHexList) {
+  let totalW = 0;
+  let lr = 0;
+  let lg = 0;
+  let lb = 0;
+  for (const entry of weightedHexList) {
+    const w = Math.max(0, entry.weight || 0);
+    if (w <= 0 || !entry.hex) continue;
+    const { r, g, b } = hexToRgb(entry.hex);
+    lr += srgbToLinear(r) * w;
+    lg += srgbToLinear(g) * w;
+    lb += srgbToLinear(b) * w;
+    totalW += w;
+  }
+  if (totalW <= 0) return '#94A3B8';
+  return rgbToHex(linearToSrgb(lr / totalW), linearToSrgb(lg / totalW), linearToSrgb(lb / totalW));
+}
+
+const ORE_METAL_PROPS = {
+  than_da: { metalness: 0.36, roughness: 0.56 },
+  da_voi: { metalness: 0.34, roughness: 0.54 },
+  thach_anh: { metalness: 0.68, roughness: 0.22 },
+  ngoc_luc_bao: { metalness: 0.72, roughness: 0.18 },
+  hong_ngoc: { metalness: 0.74, roughness: 0.17 },
+  kim_cuong: { metalness: 0.78, roughness: 0.12 },
+  obsidian: { metalness: 0.66, roughness: 0.18 },
+  tinh_the_loi: { metalness: 0.84, roughness: 0.14 },
+};
+
+export function computeAlloyProfile(oreBatches) {
+  const valid = (oreBatches || [])
+    .filter((b) => b && b.count > 0 && ORE_MAP[b.oreId])
+    .map((b) => ({ ore: ORE_MAP[b.oreId], count: Math.floor(b.count) }));
+
+  if (valid.length === 0) {
+    return {
+      totalUnits: 0,
+      composition: [],
+      compositionText: '',
+      primaryColor: '#94A3B8',
+      secondaryColor: '#CBD5E1',
+      emissiveColor: '#1E293B',
+      alloyMetalness: 0.82,
+      alloyRoughness: 0.26,
+      alloyEmissiveIntensity: 0.08,
+    };
+  }
+
+  const totalUnits = valid.reduce((sum, v) => sum + v.count, 0);
+  const sorted = valid
+    .slice()
+    .sort((a, b) => b.count - a.count || b.ore.power - a.ore.power);
+
+  const composition = sorted.map((v) => ({
+    oreId: v.ore.id,
+    name: v.ore.name,
+    count: v.count,
+    ratio: v.count / totalUnits,
+    pct: Math.round((v.count / totalUnits) * 1000) / 10,
+    color: v.ore.color,
+    emissive: v.ore.emissive,
+    rarity: v.ore.rarity,
+  }));
+
+  // Normalize 1-decimal sum cleanly to 100.0
+  const pctSum = composition.reduce((s, c) => s + c.pct, 0);
+  composition[0].pct = Math.max(0, Math.round((composition[0].pct + (100 - pctSum)) * 10) / 10);
+
+  const primaryColor = blendHexColors(composition.map((c) => ({ hex: c.color, weight: c.ratio })));
+  const secondaryColor =
+    composition.length > 1
+      ? blendHexColors([
+          ...composition.slice(1).map((c) => ({ hex: c.color, weight: c.ratio * 1.4 })),
+          { hex: primaryColor, weight: 0.35 },
+        ])
+      : blendHexColors([
+          { hex: primaryColor, weight: 0.75 },
+          { hex: '#F8FAFC', weight: 0.25 },
+        ]);
+
+  const emissiveColor = blendHexColors(
+    composition.map((c) => {
+      const rarityMul = c.rarity === 'mythic' ? 2.6 : c.rarity === 'rare' ? 1.8 : c.rarity === 'uncommon' ? 1.2 : 0.7;
+      return {
+        hex: c.emissive === '#000000' ? c.color : c.emissive,
+        weight: c.ratio * rarityMul,
+      };
+    })
+  );
+
+  let metalSum = 0;
+  let roughSum = 0;
+  let glowSum = 0;
+  for (const c of composition) {
+    const props = ORE_METAL_PROPS[c.oreId];
+    const m = props ? props.metalness : c.rarity === 'mythic' ? 0.94 : c.rarity === 'rare' ? 0.91 : 0.85;
+    const r = props ? props.roughness : c.rarity === 'mythic' ? 0.16 : c.rarity === 'rare' ? 0.21 : 0.29;
+    const g = c.rarity === 'mythic' ? 0.36 : c.rarity === 'rare' ? 0.18 : c.rarity === 'uncommon' ? 0.08 : 0.03;
+    metalSum += m * c.ratio;
+    roughSum += r * c.ratio;
+    glowSum += g * c.ratio;
+  }
+
+  const compositionText = composition.map((c) => `${c.name} ${formatAlloyPct(c.pct)}`).join(' • ');
+
+  return {
+    totalUnits,
+    composition,
+    compositionText,
+    primaryColor,
+    secondaryColor,
+    emissiveColor,
+    alloyMetalness: Number(Math.max(0.45, Math.min(0.96, metalSum)).toFixed(3)),
+    alloyRoughness: Number(Math.max(0.14, Math.min(0.52, roughSum)).toFixed(3)),
+    alloyEmissiveIntensity: Number(Math.max(0.03, Math.min(0.45, glowSum)).toFixed(3)),
+  };
+}
+

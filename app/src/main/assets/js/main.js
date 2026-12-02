@@ -1,6 +1,7 @@
 import * as THREE from '../vendor/three.module.min.js';
 import { sound } from './audio.js';
 import { FPSController } from './controls.js';
+import { ForgeStage3D } from './forge_stage.js';
 import { ForgeAndEnhanceUI } from './forge_ui.js';
 import { gameState } from './state.js';
 import { GameUI } from './ui.js';
@@ -52,6 +53,7 @@ function bootGame() {
   const world = new GameWorld(scene);
   let gameUI = null;
   let controller = null;
+  let forgeStage = null;
 
   const forgeUI = new ForgeAndEnhanceUI({
     onModalClose: () => controller?.setModalOpen(false),
@@ -60,6 +62,12 @@ function bootGame() {
       world.refreshDebtSign();
     },
     onToast: (msg, color) => gameUI?.showToast(msg, color),
+    onStartGrind3D: (previewItem) => forgeStage?.enterGrindView(previewItem),
+    onUpdateGrind3D: (inContact, perfPct) => forgeStage?.updateGrindState(inContact, perfPct),
+    onStopGrind3D: () => forgeStage?.exitGrindView(),
+    onRunTrialCutscene: (item, onComplete) => forgeStage?.runTrialCutscene(item, onComplete),
+    onOpenRackForItem: (item) => gameUI?.openWallRackForNewItem(item),
+    onOpenDebtForItem: (item) => gameUI?.openDebtCollector(item?.id),
   });
 
   controller = new FPSController(camera, renderer.domElement, world, {
@@ -72,6 +80,8 @@ function bootGame() {
     onInteract: (inter) => gameUI?.handleStationInteract(inter),
     onToolChanged: () => gameUI?.refreshHUD(),
   });
+
+  forgeStage = new ForgeStage3D(scene, camera, world, controller);
 
   gameUI = new GameUI({
     world,
@@ -98,6 +108,7 @@ function bootGame() {
   // Expose Android lifecycle hooks
   window.saveGameNow = () => gameState.save();
   window.handleAndroidBack = () => {
+    if (forgeStage.isLockedCutscene()) return;
     if (gameUI.isAnyModalOpen()) {
       gameUI.closeAllModals();
     } else {
@@ -122,7 +133,10 @@ function bootGame() {
     lastTime = now;
     const elapsed = (now - clockStart) / 1000;
 
-    controller.update(dt);
+    if (!forgeStage.isActive()) {
+      controller.update(dt);
+    }
+    forgeStage.update(dt, elapsed);
     world.update(dt, elapsed);
     renderer.render(scene, camera);
   }

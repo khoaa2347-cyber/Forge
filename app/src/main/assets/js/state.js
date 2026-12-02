@@ -8,6 +8,7 @@ import {
   ORE_MAP,
   UPGRADE_DEFS,
   WEAPON_BRANCH,
+  computeAlloyProfile,
 } from './data.js';
 
 const STORAGE_KEY = 'tho_ren_ham_mo_3d_save_v1';
@@ -316,8 +317,7 @@ class GameStateManager {
     }
 
     const avgPower = weightedPower / Math.max(1, totalUnits);
-    const secondaryBatch = usedBatches.find((b) => b.oreId !== primaryOre.id) || usedBatches[0];
-    const secondaryOre = ORE_MAP[secondaryBatch.oreId] || primaryOre;
+    const alloy = computeAlloyProfile(usedBatches);
 
     // 4-hit shaping calculation
     let sumY = 0;
@@ -342,22 +342,24 @@ class GameStateManager {
     const speedStat = Number((template.baseSpeed * speedBias * (0.9 + perfectionScore / 450)).toFixed(2));
     const baseSell = Math.round((template.baseValue + totalOreVal * 1.45) * Math.pow(avgPower, 0.72) * perfMul * craftBalance);
 
-    const oreSummary = usedBatches
-      .map((b) => `${b.count}x ${ORE_MAP[b.oreId]?.name || b.oreId}`)
-      .join(' • ');
+    const oreSummary = alloy.compositionText;
 
     const item = {
       id: `item_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
       templateId: template.id,
       name: `${template.name} ${primaryOre.name}`,
       category: template.category,
-      oreIds: usedBatches.map((b) => b.oreId),
+      oreIds: alloy.composition.map((c) => c.oreId),
       oreBatches: usedBatches,
+      alloyComposition: alloy.composition,
       oreSummary,
       totalOres: totalUnits,
-      primaryColor: primaryOre.color,
-      secondaryColor: secondaryOre.color,
-      emissiveColor: primaryOre.emissive,
+      primaryColor: alloy.primaryColor,
+      secondaryColor: alloy.secondaryColor,
+      emissiveColor: alloy.emissiveColor,
+      alloyMetalness: alloy.alloyMetalness,
+      alloyRoughness: alloy.alloyRoughness,
+      alloyEmissiveIntensity: alloy.alloyEmissiveIntensity,
       perfection: Math.round(perfectionScore),
       enhanceLevel: 0,
       isScrap: false,
