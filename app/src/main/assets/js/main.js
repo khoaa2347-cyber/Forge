@@ -13,27 +13,27 @@ function bootGame() {
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.45;
+  renderer.toneMappingExposure = 1.02;
   container.appendChild(renderer.domElement);
 
   const scene = new THREE.Scene();
   // Lightweight offline studio environment for metallic PBR reflections (e.g., Damascus longsword)
   const pmrem = new THREE.PMREMGenerator(renderer);
   const envScene = new THREE.Scene();
-  envScene.background = new THREE.Color('#27221E');
+  envScene.background = new THREE.Color('#181412');
   const boxGeo = new THREE.BoxGeometry(1, 1, 1);
-  const warmPanel = new THREE.Mesh(boxGeo, new THREE.MeshBasicMaterial({ color: '#FFE0B5' }));
+  const warmPanel = new THREE.Mesh(boxGeo, new THREE.MeshBasicMaterial({ color: '#FDBA74' }));
   warmPanel.position.set(4, 5, 4);
   warmPanel.scale.set(5, 0.4, 5);
-  const coolPanel = new THREE.Mesh(boxGeo, new THREE.MeshBasicMaterial({ color: '#BAE6FD' }));
+  const coolPanel = new THREE.Mesh(boxGeo, new THREE.MeshBasicMaterial({ color: '#7DD3FC' }));
   coolPanel.position.set(-5, 3, -4);
   coolPanel.scale.set(4, 3, 0.4);
-  const rimPanel = new THREE.Mesh(boxGeo, new THREE.MeshBasicMaterial({ color: '#FF9A4D' }));
+  const rimPanel = new THREE.Mesh(boxGeo, new THREE.MeshBasicMaterial({ color: '#FB923C' }));
   rimPanel.position.set(0, 1.5, 6);
   rimPanel.scale.set(6, 2, 0.4);
   envScene.add(warmPanel, coolPanel, rimPanel);
   scene.environment = pmrem.fromScene(envScene, 0.04).texture;
-  scene.environmentIntensity = 0.58;
+  scene.environmentIntensity = 0.72;
   pmrem.dispose();
   boxGeo.dispose();
   warmPanel.material.dispose();
@@ -65,6 +65,9 @@ function bootGame() {
     onStartGrind3D: (previewItem) => forgeStage?.enterGrindView(previewItem),
     onUpdateGrind3D: (inContact, perfPct) => forgeStage?.updateGrindState(inContact, perfPct),
     onStopGrind3D: () => forgeStage?.exitGrindView(),
+    onStartArmorHammer3D: (previewItem) => forgeStage?.enterArmorHammerView(previewItem),
+    onHitArmorHammer3D: (perfPct, grade) => forgeStage?.triggerArmorHammerHit(perfPct, grade),
+    onStopArmorHammer3D: () => forgeStage?.exitArmorHammerView(),
     onRunTrialCutscene: (item, onComplete) => forgeStage?.runTrialCutscene(item, onComplete),
     onOpenRackForItem: (item) => gameUI?.openWallRackForNewItem(item),
     onOpenDebtForItem: (item) => gameUI?.openDebtCollector(item?.id),

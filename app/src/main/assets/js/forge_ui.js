@@ -19,6 +19,9 @@ export class ForgeAndEnhanceUI {
     onStartGrind3D,
     onUpdateGrind3D,
     onStopGrind3D,
+    onStartArmorHammer3D,
+    onHitArmorHammer3D,
+    onStopArmorHammer3D,
     onRunTrialCutscene,
     onOpenRackForItem,
     onOpenDebtForItem,
@@ -29,6 +32,9 @@ export class ForgeAndEnhanceUI {
     this.onStartGrind3D = onStartGrind3D;
     this.onUpdateGrind3D = onUpdateGrind3D;
     this.onStopGrind3D = onStopGrind3D;
+    this.onStartArmorHammer3D = onStartArmorHammer3D;
+    this.onHitArmorHammer3D = onHitArmorHammer3D;
+    this.onStopArmorHammer3D = onStopArmorHammer3D;
     this.onRunTrialCutscene = onRunTrialCutscene;
     this.onOpenRackForItem = onOpenRackForItem;
     this.onOpenDebtForItem = onOpenDebtForItem;
@@ -65,6 +71,7 @@ export class ForgeAndEnhanceUI {
     }
     sound.stopGrindLoop();
     this.onStopGrind3D?.();
+    this.onStopArmorHammer3D?.();
   }
 
   _registerCleanup(fn) {
@@ -92,7 +99,7 @@ export class ForgeAndEnhanceUI {
       perfectionScore: 0,
       createdItem: null,
     };
-    this.modal.classList.remove('forge-sharpen-mode');
+    this.modal.classList.remove('forge-sharpen-mode', 'forge-armor-mode');
     this.modal.classList.remove('hidden');
     this._renderForgeStep();
     return true;
@@ -100,7 +107,7 @@ export class ForgeAndEnhanceUI {
 
   closeForge() {
     this.stopAnimations();
-    this.modal.classList.remove('forge-sharpen-mode');
+    this.modal.classList.remove('forge-sharpen-mode', 'forge-armor-mode');
     this.modal.classList.add('hidden');
     this.trialOverlay?.classList.add('hidden');
     this.forgeSession = null;
@@ -134,7 +141,7 @@ export class ForgeAndEnhanceUI {
 
   _renderForgeStep() {
     this.stopAnimations();
-    this.modal.classList.remove('forge-sharpen-mode');
+    this.modal.classList.remove('forge-sharpen-mode', 'forge-armor-mode');
     const s = this.forgeSession;
     if (!s) return;
 
@@ -869,16 +876,24 @@ export class ForgeAndEnhanceUI {
   _renderStep4Anvil3D() {
     const s = this.forgeSession;
     s.shapePoints = [];
+    const alloy = computeAlloyProfile(s.oreBatches);
+    const parseHex = (h) => {
+      const v = parseInt((h || '#FB923C').replace('#', ''), 16) || 0xfb923c;
+      return [(v >> 16) & 255, (v >> 8) & 255, v & 255];
+    };
+    const pRgb = parseHex(alloy.primaryColor);
+    const sRgb = parseHex(alloy.secondaryColor);
+    const isArmor = s.template?.category === 'armor';
 
     this.body.innerHTML = `
       <div class="forge-center-col">
-        <div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap;justify-content:center">
-          <span class="muted-text">Chạm vào phôi trên đe để đập búa định hình 3D!</span>
+        <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;justify-content:center">
+          <span class="muted-text">${isArmor ? 'Chạm vào phôi giáp trên đe để đập búa định hình!' : 'Chạm vào phôi trên đe để đập búa định hình 3D!'}</span>
           <strong id="anvil-hit-badge" style="color:#FBBF24">Nhát đập: 0 / 4</strong>
           <span class="lv-badge">Mẫu: ${s.template.name}</span>
         </div>
-        <canvas id="anvil-3d-canvas" width="560" height="190" class="mini-canvas"></canvas>
-        <div class="muted-text" id="anvil-stage-txt">Giai đoạn 0/4: Phôi thô nóng đỏ vừa ra khuôn</div>
+        <canvas id="anvil-3d-canvas" width="560" height="180" class="mini-canvas"></canvas>
+        <div class="muted-text" id="anvil-stage-txt">${isArmor ? 'Giai đoạn 0/4: Phôi giáp nóng đỏ trên mặt đe' : 'Giai đoạn 0/4: Phôi thô nóng đỏ vừa ra khuôn'}</div>
       </div>
     `;
 
@@ -889,7 +904,7 @@ export class ForgeAndEnhanceUI {
 
     const sparks = [];
     const ripples = [];
-    let hammerAnim = { active: false, t: 0, tx: 280, ty: 95 };
+    let hammerAnim = { active: false, t: 0, tx: 280, ty: 90 };
     let rotY = 0.4;
     let shake = 0;
 
@@ -921,18 +936,28 @@ export class ForgeAndEnhanceUI {
 
     const buildMorphFaces = (hitCount, templateId) => {
       const faces = [];
+      const armorMode = GEAR_TEMPLATES[templateId]?.category === 'armor';
       if (hitCount === 0) {
-        faces.push(...makeBox(0, 0, 0, 1.5, 0.55, 0.72));
+        faces.push(...makeBox(0, 0, 0, armorMode ? 1.35 : 1.5, armorMode ? 0.65 : 0.55, 0.72));
       } else if (hitCount === 1) {
-        // Kéo dài & dẹt ra
-        faces.push(...makeBox(0, 0, 0, 2.2, 0.36, 0.54));
+        if (armorMode) {
+          // Tấm phôi giáp dẹt trên đe
+          faces.push(...makeBox(0, 0, 0, 1.45, 0.85, 0.55));
+        } else {
+          faces.push(...makeBox(0, 0, 0, 2.2, 0.36, 0.54));
+        }
       } else if (hitCount === 2) {
-        // Tạo sống & uốn cong nhẹ
-        faces.push(...makeBox(-0.6, 0.04, 0, 1.35, 0.28, 0.44));
-        faces.push(...makeBox(0.65, -0.04, 0, 1.35, 0.24, 0.38));
+        if (armorMode) {
+          // Uốn khung thân giáp & vai giáp
+          faces.push(...makeBox(0, 0, 0, 1.3, 1.05, 0.62));
+          faces.push(...makeBox(-0.75, 0.25, 0, 0.36, 0.36, 0.52, 1));
+          faces.push(...makeBox(0.75, 0.25, 0, 0.36, 0.36, 0.52, 1));
+        } else {
+          faces.push(...makeBox(-0.6, 0.04, 0, 1.35, 0.28, 0.44));
+          faces.push(...makeBox(0.65, -0.04, 0, 1.35, 0.24, 0.38));
+        }
       } else if (hitCount === 3) {
-        // Mở rộng lưỡi / phần bảo vệ
-        if (GEAR_TEMPLATES[templateId]?.category === 'armor') {
+        if (armorMode) {
           faces.push(...makeBox(0, 0, 0, 1.4, 0.9, 0.65));
           faces.push(...makeBox(-0.85, 0.15, 0, 0.45, 0.5, 0.55, 1));
           faces.push(...makeBox(0.85, 0.15, 0, 0.45, 0.5, 0.55, 1));
@@ -1062,12 +1087,15 @@ export class ForgeAndEnhanceUI {
         })
         .sort((a, b) => b.avgZ - a.avgZ);
 
+      const coolBlend = Math.min(0.85, hitCount * 0.21);
       for (const f of projectedFaces) {
-        const r = Math.round((f.tint ? 235 : 255) * f.light);
-        const g = Math.round((f.tint ? 130 : 185 - hitCount * 15) * f.light);
-        const b = Math.round((f.tint ? 40 : 45) * f.light);
+        const baseRgb = f.tint ? sRgb : pRgb;
+        const hotRgb = f.tint ? [245, 145, 45] : [255, 175, 45];
+        const r = Math.round((hotRgb[0] * (1 - coolBlend) + baseRgb[0] * coolBlend) * f.light);
+        const g = Math.round((hotRgb[1] * (1 - coolBlend) + baseRgb[1] * coolBlend) * f.light);
+        const b = Math.round((hotRgb[2] * (1 - coolBlend) + baseRgb[2] * coolBlend) * f.light);
         ctx.fillStyle = `rgb(${r}, ${g}, ${b})`;
-        ctx.strokeStyle = 'rgba(254, 240, 138, 0.55)';
+        ctx.strokeStyle = 'rgba(254, 240, 138, 0.52)';
         ctx.lineWidth = 1.2;
         ctx.beginPath();
         ctx.moveTo(f.proj[0].sx, f.proj[0].sy);
@@ -1180,7 +1208,7 @@ export class ForgeAndEnhanceUI {
     }
   }
 
-  // 5A: Vũ Khí — Bánh đá mài 3D xoay tít ở trung tâm + Thanh mài DỌC kiểu câu cá (10 giây)
+  // 5A: Vũ Khí — Bánh đá mài 3D xoay tít ở trung tâm + Thanh mài DỌC gọn bên trái (10 giây)
   _renderWeaponVerticalSharpen() {
     const s = this.forgeSession;
     const alloy = computeAlloyProfile(s.oreBatches);
@@ -1203,26 +1231,30 @@ export class ForgeAndEnhanceUI {
 
     this.body.innerHTML = `
       <div class="sharpen-3d-hud">
-        <div class="sharpen-top-overlay">
-          <div class="v-sharpen-track compact-overlay" id="v-sh-track">
+        <div class="sharpen-left-dock">
+          <div class="v-sharpen-track side-dock" id="v-sh-track">
             <div class="v-sharpen-zone" id="v-sh-zone"></div>
             <div class="v-sharpen-blade" id="v-sh-blade">🗡️</div>
           </div>
 
-          <div class="sharpen-info-col">
-            <div class="sharpen-contact-badge" id="sh-contact-badge">⬆️ Đưa vào vùng xanh để mài</div>
-            <div class="sharpen-stats" style="gap:12px">
-              <span>Thời gian: <strong id="sh-time" style="color:#38BDF8">10.0s</strong></span>
-              <span>Hoàn Hảo: <strong id="sh-perf" style="color:#34D399">0%</strong></span>
+          <div class="sharpen-side-stats">
+            <div class="sharpen-contact-badge" id="sh-contact-badge">⬆️ Canh vùng xanh</div>
+            <div class="sharpen-stat-chip">
+              <small>Thời gian</small>
+              <strong id="sh-time" style="color:#38BDF8">10.0s</strong>
             </div>
-            <small class="muted-text">Giữ nút dưới phải để bám theo biểu tượng 🗡️ trong 10 giây</small>
+            <div class="sharpen-stat-chip">
+              <small>Hoàn Hảo</small>
+              <strong id="sh-perf" style="color:#34D399">0%</strong>
+            </div>
+            <small class="muted-text" style="font-size:10px;line-height:1.25">Giữ nút phải để ép lưỡi vào đá mài 3D</small>
           </div>
         </div>
 
         <div class="sharpen-bottom-pad">
-          <button class="bellows-lever-pad" id="btn-sharpen-hold" style="width:100%;min-height:82px;background:linear-gradient(145deg,#eab308,#b45309);border-color:#fde047">
+          <button class="bellows-lever-pad" id="btn-sharpen-hold" style="width:100%;min-height:84px;background:linear-gradient(145deg,#eab308,#b45309);border-color:#fde047">
             <span>⚡ GIỮ / THẢ MÀI SẮC</span>
-            <small>Ép lưỡi vào bánh đá mài 3D</small>
+            <small>Ép lưỡi vào đá mài 3D</small>
           </button>
         </div>
       </div>
@@ -1312,7 +1344,7 @@ export class ForgeAndEnhanceUI {
       perfEl.textContent = `${perf}%`;
 
       contactEl.classList.toggle('active', inside);
-      contactEl.textContent = inside ? '🔥 ĐANG ÉP ĐÁ MÀI — BẮN TIA LỬA!' : '⬆️ Nhấc khỏi đá — Đưa vào vùng xanh!';
+      contactEl.textContent = inside ? '🔥 ĐANG MÀI — TIA LỬA!' : '⬆️ Đưa vào vùng xanh';
 
       if (timeLeft <= 0) {
         sound.stopGrindLoop();
@@ -1327,19 +1359,35 @@ export class ForgeAndEnhanceUI {
     this.rafId = requestAnimationFrame(loop);
   }
 
-  // 5B: Giáp — Đập Canh Nhịp Vòng Tròn Xuất Hiện Ngẫu Nhiên Khắp Màn Hình
+  // 5B: Giáp — Đặt Giáp Lên Đe 3D + Mỗi Lần Nhấn Là Cây Búa 3D Đập Vào Giáp
   _renderArmorRandomRhythm() {
     const s = this.forgeSession;
     const TOTAL_BEATS = 6;
+    const alloy = computeAlloyProfile(s.oreBatches);
+    const previewItem = {
+      templateId: s.template.id,
+      primaryColor: alloy.primaryColor,
+      secondaryColor: alloy.secondaryColor,
+      emissiveColor: alloy.emissiveColor,
+      alloyMetalness: alloy.alloyMetalness,
+      alloyRoughness: alloy.alloyRoughness,
+      alloyEmissiveIntensity: alloy.alloyEmissiveIntensity,
+      enhanceLevel: 0,
+      isScrap: false,
+      shapeProfile: { lengthScale: 1, widthScale: 1, thicknessScale: 1 },
+    };
+
+    this.modal.classList.add('forge-sharpen-mode', 'forge-armor-mode');
+    this.onStartArmorHammer3D?.(previewItem);
 
     this.body.innerHTML = `
-      <div class="forge-center-col">
-        <div class="sharpen-stats">
+      <div class="armor-3d-hud">
+        <div class="armor-top-pill">
           <span>Vòng nhịp: <strong id="ry-beat" style="color:#38BDF8">1/${TOTAL_BEATS}</strong></span>
-          <span>Đánh giá: <strong id="ry-grade" style="color:#FBBF24">Chạm đúng vòng tròn!</strong></span>
-          <span>Độ Hoàn Hảo: <strong id="ry-avg" style="color:#34D399">0%</strong></span>
+          <span>Đánh giá: <strong id="ry-grade" style="color:#FBBF24">Chạm vòng để Búa đập Giáp!</strong></span>
+          <span>Hoàn Hảo: <strong id="ry-avg" style="color:#34D399">0%</strong></span>
         </div>
-        <canvas id="armor-rhythm-canvas" width="640" height="190" class="mini-canvas"></canvas>
+        <canvas id="armor-rhythm-canvas" class="armor-hit-canvas"></canvas>
       </div>
     `;
 
@@ -1349,30 +1397,52 @@ export class ForgeAndEnhanceUI {
     const gradeEl = document.getElementById('ry-grade');
     const avgEl = document.getElementById('ry-avg');
 
+    const syncCanvasSize = () => {
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        canvas.width = Math.round(rect.width);
+        canvas.height = Math.round(rect.height);
+      } else {
+        canvas.width = 640;
+        canvas.height = 240;
+      }
+    };
+    syncCanvasSize();
+    window.addEventListener('resize', syncCanvasSize);
+
     let beatIndex = 0;
     let totalScore = 0;
-    const targetR = 26;
+    const targetR = 30;
     let currentRing = null;
     const popups = [];
 
     const spawnRandomCircle = () => {
+      syncCanvasSize();
+      const w = canvas.width;
+      const h = canvas.height;
+      // Keep targets nicely centered around the 3D armor on the anvil!
+      const marginX = Math.max(85, w * 0.22);
+      const marginY = Math.max(58, h * 0.22);
       currentRing = {
-        x: 68 + Math.random() * (canvas.width - 136),
-        y: 52 + Math.random() * (canvas.height - 104),
-        radius: 66,
+        x: marginX + Math.random() * Math.max(40, w - marginX * 2),
+        y: marginY + Math.random() * Math.max(40, h - marginY * 2),
+        radius: 74,
         locked: false,
       };
     };
     spawnRandomCircle();
 
-    const finishOrNext = (pts, label, col, snd, px, py) => {
+    const finishOrNext = (pts, label, col, snd, px, py, triggerHammer = true) => {
       totalScore += pts;
       beatIndex += 1;
       const avg = Math.round(totalScore / beatIndex);
       s.perfectionScore = avg;
 
+      if (triggerHammer) {
+        this.onHitArmorHammer3D?.(avg, snd);
+      }
       sound.playRhythmHit(snd);
-      window.AndroidBridge?.vibrate?.(25, 150);
+      window.AndroidBridge?.vibrate?.(snd === 'perfect' ? 38 : 24, snd === 'perfect' ? 180 : 140);
 
       gradeEl.textContent = label;
       gradeEl.style.color = col;
@@ -1383,17 +1453,19 @@ export class ForgeAndEnhanceUI {
         currentRing = null;
         setTimeout(() => {
           if (this.forgeSession && this.forgeSession.step === 5) {
+            this.onStopArmorHammer3D?.();
+            this.modal.classList.remove('forge-sharpen-mode', 'forge-armor-mode');
             this.forgeSession.step = 6;
             this._renderForgeStep();
           }
-        }, 480);
+        }, 560);
       } else {
         beatEl.textContent = `${beatIndex + 1}/${TOTAL_BEATS}`;
         setTimeout(() => {
           if (this.forgeSession && this.forgeSession.step === 5) {
             spawnRandomCircle();
           }
-        }, 160);
+        }, 210);
       }
     };
 
@@ -1404,21 +1476,27 @@ export class ForgeAndEnhanceUI {
       const py = ((e.clientY - rect.top) / rect.height) * canvas.height;
       const distToCenter = Math.hypot(px - currentRing.x, py - currentRing.y);
 
-      // Must tap within outer hit circle
-      if (distToCenter > 78) return;
+      // Generous touch hit radius on mobile (96px), and always strike the 3D hammer on tap!
+      if (distToCenter > 96) return;
 
       currentRing.locked = true;
       const ringDiff = Math.abs(currentRing.radius - targetR);
 
-      if (ringDiff <= 6.5) {
-        finishOrNext(100, 'Hoàn Hảo!', '#E879F9', 'perfect', currentRing.x, currentRing.y);
-      } else if (ringDiff <= 14) {
-        finishOrNext(82, 'Tuyệt Vời!', '#34D399', 'great', currentRing.x, currentRing.y);
-      } else if (ringDiff <= 24) {
-        finishOrNext(58, 'Tốt', '#60A5FA', 'good', currentRing.x, currentRing.y);
+      if (ringDiff <= 7.5) {
+        finishOrNext(100, 'Hoàn Hảo!', '#E879F9', 'perfect', currentRing.x, currentRing.y, true);
+      } else if (ringDiff <= 15.5) {
+        finishOrNext(82, 'Tuyệt Vời!', '#34D399', 'great', currentRing.x, currentRing.y, true);
+      } else if (ringDiff <= 26) {
+        finishOrNext(58, 'Tốt', '#60A5FA', 'good', currentRing.x, currentRing.y, true);
       } else {
-        finishOrNext(22, 'Xấu', '#F87171', 'bad', currentRing.x, currentRing.y);
+        finishOrNext(24, 'Lệch Nhịp', '#F87171', 'bad', currentRing.x, currentRing.y, true);
       }
+    });
+
+    this._registerCleanup(() => {
+      window.removeEventListener('resize', syncCanvasSize);
+      this.onStopArmorHammer3D?.();
+      this.modal.classList.remove('forge-sharpen-mode', 'forge-armor-mode');
     });
 
     let last = performance.now();
@@ -1429,27 +1507,16 @@ export class ForgeAndEnhanceUI {
 
       ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-      // Subtle grid background
-      ctx.strokeStyle = 'rgba(255,255,255,0.05)';
-      ctx.lineWidth = 1;
-      for (let gx = 40; gx < canvas.width; gx += 40) {
-        ctx.beginPath();
-        ctx.moveTo(gx, 0);
-        ctx.lineTo(gx, canvas.height);
-        ctx.stroke();
-      }
-
       if (currentRing && !currentRing.locked) {
-        currentRing.radius -= dt * 38;
+        currentRing.radius -= dt * 36;
         if (currentRing.radius <= 6) {
           currentRing.locked = true;
-          finishOrNext(18, 'Xấu (Trễ)', '#F87171', 'bad', currentRing.x, currentRing.y);
+          finishOrNext(18, 'Quá Trễ', '#F87171', 'bad', currentRing.x, currentRing.y, false);
         }
       }
 
       if (currentRing) {
-        // Target center glow
-        ctx.fillStyle = 'rgba(251, 191, 36, 0.16)';
+        ctx.fillStyle = 'rgba(251, 191, 36, 0.2)';
         ctx.beginPath();
         ctx.arc(currentRing.x, currentRing.y, targetR, 0, Math.PI * 2);
         ctx.fill();
@@ -1460,8 +1527,7 @@ export class ForgeAndEnhanceUI {
         ctx.arc(currentRing.x, currentRing.y, targetR, 0, Math.PI * 2);
         ctx.stroke();
 
-        // Shrinking timing ring
-        ctx.strokeStyle = Math.abs(currentRing.radius - targetR) <= 7 ? '#E879F9' : '#38BDF8';
+        ctx.strokeStyle = Math.abs(currentRing.radius - targetR) <= 8 ? '#E879F9' : '#38BDF8';
         ctx.lineWidth = 3.5;
         ctx.beginPath();
         ctx.arc(currentRing.x, currentRing.y, Math.max(4, currentRing.radius), 0, Math.PI * 2);
@@ -1470,7 +1536,7 @@ export class ForgeAndEnhanceUI {
         ctx.fillStyle = '#F8FAFC';
         ctx.font = 'bold 18px sans-serif';
         ctx.textAlign = 'center';
-        ctx.fillText('🛡️', currentRing.x, currentRing.y + 6);
+        ctx.fillText('🔨', currentRing.x, currentRing.y + 6);
       }
 
       // Floating grade popups
@@ -1484,9 +1550,12 @@ export class ForgeAndEnhanceUI {
         }
         ctx.globalAlpha = p.life / 36;
         ctx.fillStyle = p.color;
-        ctx.font = 'bold 16px sans-serif';
+        ctx.font = 'bold 18px sans-serif';
         ctx.textAlign = 'center';
+        ctx.shadowColor = '#000';
+        ctx.shadowBlur = 4;
         ctx.fillText(p.text, p.x, p.y);
+        ctx.shadowBlur = 0;
         ctx.globalAlpha = 1;
       }
 

@@ -50,46 +50,46 @@ export class GameWorld {
   }
 
   _buildLights() {
-    const ambient = new THREE.AmbientLight('#FFF7ED', 1.15);
+    const ambient = new THREE.AmbientLight('#FFF7ED', 0.45);
     this.scene.add(ambient);
 
-    this.hemiLight = new THREE.HemisphereLight('#FFFBEB', '#64748B', 1.35);
+    this.hemiLight = new THREE.HemisphereLight('#FDE68A', '#334155', 0.55);
     this.scene.add(this.hemiLight);
 
-    const dirLight = new THREE.DirectionalLight('#FFFDF7', 1.2);
+    const dirLight = new THREE.DirectionalLight('#FFFDF7', 0.82);
     dirLight.position.set(8, 16, 4);
     this.scene.add(dirLight);
 
-    const fillDir = new THREE.DirectionalLight('#BAE6FD', 0.65);
+    const fillDir = new THREE.DirectionalLight('#93C5FD', 0.32);
     fillDir.position.set(-10, 10, 12);
     this.scene.add(fillDir);
 
-    // Warm Forge & Workshop Chandelier lights (low decay for Three r170)
-    this.forgeLight = new THREE.PointLight('#FF8A33', 15, 22, 0.7);
+    // Warm Forge & Workshop Chandelier lights (balanced for ACESFilmicToneMapping)
+    this.forgeLight = new THREE.PointLight('#FF8A33', 9.5, 20, 1.15);
     this.forgeLight.position.set(0, 2.5, -4.4);
     this.scene.add(this.forgeLight);
 
-    const workshopCenterLight = new THREE.PointLight('#FFE4B5', 14, 26, 0.55);
+    const workshopCenterLight = new THREE.PointLight('#FDE6C4', 7.2, 24, 1.1);
     workshopCenterLight.position.set(0, 4.4, 1.5);
     this.scene.add(workshopCenterLight);
 
-    const enhanceLight = new THREE.PointLight('#E879F9', 10, 14, 0.8);
+    const enhanceLight = new THREE.PointLight('#E879F9', 6.5, 14, 1.15);
     enhanceLight.position.set(-5.2, 2.6, -4.2);
     this.scene.add(enhanceLight);
 
-    const upgradeLight = new THREE.PointLight('#38BDF8', 10, 14, 0.8);
+    const upgradeLight = new THREE.PointLight('#38BDF8', 6.5, 14, 1.15);
     upgradeLight.position.set(5.5, 2.6, -4.2);
     this.scene.add(upgradeLight);
 
-    const tunnelLight = new THREE.PointLight('#FDBA74', 10, 16, 0.65);
+    const tunnelLight = new THREE.PointLight('#FDBA74', 6.0, 16, 1.05);
     tunnelLight.position.set(0, 3.6, 12);
     this.scene.add(tunnelLight);
 
-    this.minePointLight = new THREE.PointLight('#6EE7B7', 22, 42, 0.55);
+    this.minePointLight = new THREE.PointLight('#6EE7B7', 15, 42, 0.85);
     this.minePointLight.position.set(0, 7.2, 25);
     this.scene.add(this.minePointLight);
 
-    const mineDeepLight = new THREE.PointLight('#E0F2FE', 18, 38, 0.55);
+    const mineDeepLight = new THREE.PointLight('#E0F2FE', 12, 38, 0.85);
     mineDeepLight.position.set(0, 7.2, 37);
     this.scene.add(mineDeepLight);
   }
@@ -566,7 +566,7 @@ export class GameWorld {
   update(dt, elapsed) {
     // Animate forge firelight & embers
     if (this.forgeLight) {
-      this.forgeLight.intensity = 14.2 + Math.sin(elapsed * 9.5) * 1.4 + Math.cos(elapsed * 15.2) * 0.8;
+      this.forgeLight.intensity = 9.2 + Math.sin(elapsed * 9.5) * 1.1 + Math.cos(elapsed * 15.2) * 0.6;
     }
     for (const ember of this.forgeEmbers) {
       ember.position.y = ember.userData.baseY + Math.sin(elapsed * 4.5 + ember.userData.phase) * 0.14;

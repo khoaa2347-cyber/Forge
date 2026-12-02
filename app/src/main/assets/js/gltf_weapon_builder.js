@@ -124,10 +124,10 @@ function createMaterials(gltfData, item, auraColor) {
   const rareBaseEmissive = item?.alloyEmissiveIntensity || 0;
   const bladeEmissive = isScrap
     ? 0
-    : Math.min(0.55, Math.max(0.025, rareBaseEmissive) + (enhance >= 1 ? 0.04 + enhance * 0.036 : 0));
+    : Math.min(0.28, Math.max(0.02, rareBaseEmissive * 0.75) + enhance * 0.012);
   const accentEmissive = isScrap
     ? 0
-    : Math.min(0.32, Math.max(0.015, rareBaseEmissive * 0.65) + (enhance >= 1 ? 0.02 + enhance * 0.022 : 0));
+    : Math.min(0.2, Math.max(0.012, rareBaseEmissive * 0.5) + enhance * 0.008);
 
   return matsDef.map((def) => {
     const pbr = def.pbrMetallicRoughness || {};
@@ -201,7 +201,7 @@ function createMaterials(gltfData, item, auraColor) {
     }
 
     if (role === 'blade') {
-      const bladeGlowHex = enhance >= 1 ? auraColor : item?.emissiveColor || auraColor || '#000000';
+      const bladeGlowHex = item?.emissiveColor || '#000000';
       params.emissive = new THREE.Color(bladeGlowHex);
       params.emissiveIntensity = bladeEmissive;
     } else if (role === 'accent') {

@@ -113,14 +113,14 @@ export function createForgedItemMesh(item) {
   if (!item) return g;
 
   const enhance = item.enhanceLevel || 0;
-  const alloyGlow = item.alloyEmissiveIntensity ?? 0.16;
-  const glowIntensity = item.isScrap ? 0 : Math.min(1.4, alloyGlow + enhance * 0.13);
+  const alloyGlow = item.alloyEmissiveIntensity ?? 0.14;
+  const glowIntensity = item.isScrap ? 0 : Math.min(0.3, alloyGlow + enhance * 0.015);
   const auraColor = enhance >= 8 ? '#F43F5E' : enhance >= 5 ? '#E879F9' : enhance >= 1 ? '#FBBF24' : item.emissiveColor;
 
   const primaryMat = flatMat(item.isScrap ? '#57534E' : item.primaryColor, {
     metalness: item.isScrap ? 0.2 : (item.alloyMetalness ?? 0.84),
     roughness: item.isScrap ? 0.9 : (item.alloyRoughness ?? 0.24),
-    emissive: item.isScrap ? '#000000' : auraColor,
+    emissive: item.isScrap ? '#000000' : (item.emissiveColor || '#1E293B'),
     emissiveIntensity: glowIntensity,
   });
   primaryMat.userData.materialRole = 'blade';
@@ -128,8 +128,8 @@ export function createForgedItemMesh(item) {
   const secondaryMat = flatMat(item.isScrap ? '#44403C' : item.secondaryColor, {
     metalness: item.isScrap ? 0.15 : Math.max(0.6, (item.alloyMetalness ?? 0.78) - 0.06),
     roughness: item.isScrap ? 0.9 : Math.min(0.45, (item.alloyRoughness ?? 0.28) + 0.06),
-    emissive: item.isScrap ? '#000000' : item.emissiveColor,
-    emissiveIntensity: glowIntensity * 0.55,
+    emissive: item.isScrap ? '#000000' : (item.emissiveColor || '#1E293B'),
+    emissiveIntensity: glowIntensity * 0.65,
   });
   secondaryMat.userData.materialRole = 'accent';
 
@@ -474,6 +474,7 @@ export function createSignTexture(title, line1, line2, accent = '#FBBF24') {
   ctx.fillText(line2, 256, 198);
 
   const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
   tex.needsUpdate = true;
   return tex;
 }
@@ -529,6 +530,7 @@ export function createNameplateTexture(item, slotIdx) {
     ctx.fillText(`Hoàn Hảo: ${item.perfection}% • ${item.sellValue.toLocaleString()}G`, 256, 174);
   }
   const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
   tex.needsUpdate = true;
   return tex;
 }

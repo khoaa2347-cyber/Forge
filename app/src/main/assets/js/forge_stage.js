@@ -1,6 +1,6 @@
 import * as THREE from '../vendor/three.module.min.js';
 import { sound } from './audio.js';
-import { createForgedItemMesh, flatMat } from './meshes.js';
+import { createForgedItemMesh, createHammerMesh, flatMat } from './meshes.js';
 
 function createGrindstoneTextures() {
   const colCanvas = document.createElement('canvas');
@@ -116,6 +116,9 @@ export class ForgeStage3D {
     this.grindContactLift = 0.12;
     this.grindSparks = [];
     this.grindSparkGeo = new THREE.BoxGeometry(0.016, 0.016, 0.065);
+
+    // Armor hammer station state (Step 5B)
+    this.armorHammerState = null;
 
     // Trial cutscene state
     this.trialState = null;
@@ -237,9 +240,9 @@ export class ForgeStage3D {
       this.grindWeaponHolder.add(weaponMesh);
     }
 
-    // Frame wheel in lower-center so top Progress Bar & vertical sharpen bar sit cleanly above it
-    this.camera.position.set(2.55, 1.82, -4.55);
-    this.camera.lookAt(2.55, 1.38, -6.15);
+    // Frame wheel nicely in the open center viewport
+    this.camera.position.set(2.55, 1.72, -4.65);
+    this.camera.lookAt(2.55, 1.32, -6.15);
   }
 
   updateGrindState(inContact, perfPct) {
@@ -323,6 +326,125 @@ export class ForgeStage3D {
         life: 0,
         maxLife: 0.24 + Math.random() * 0.22,
       });
+    }
+  }
+
+  // ============================================================================
+  // STEP 5B: 3D ARMOR ON ANVIL + BLACKSMITH HAMMER STRIKE ON EVERY TAP
+  // ============================================================================
+  enterArmorHammerView(previewItem) {
+    this._saveCameraAndVM();
+    this.exitArmorHammerView(true);
+    this.mode = 'armor_hammer';
+
+    // Forge Anvil Top is at world (-0.9, 0.87, -4.15)
+    const anvilCenter = new THREE.Vector3(-0.9, 0.88, -4.15);
+    const holder = new THREE.Group();
+    holder.position.copy(anvilCenter);
+    this.scene.add(holder);
+
+    const armorPivot = new THREE.Group();
+    const armorMats = [];
+    if (previewItem) {
+      const armorMesh = createForgedItemMesh(previewItem);
+      armorMesh.scale.setScalar(1.18);
+      // Tilt slightly forward toward viewer so armor silhouette reads heroically on the anvil
+      armorMesh.rotation.set(-0.22, 0.28, 0);
+      armorMesh.traverse((obj) => {
+        if (obj.isMesh && obj.material && obj.material.userData?.materialRole === 'blade') {
+          armorMats.push({
+            mat: obj.material,
+            targetRoughness: obj.material.roughness ?? 0.22,
+            targetMetalness: obj.material.metalness ?? 0.9,
+          });
+          obj.material.roughness = 0.58;
+          obj.material.envMapIntensity = 0.7;
+        }
+      });
+      armorPivot.add(armorMesh);
+    }
+    holder.add(armorPivot);
+
+    // 3D Blacksmith Hammer hovering ready to strike right onto the armor
+    const hammerPivot = new THREE.Group();
+    hammerPivot.position.set(0.36, 0.52, 0.14);
+    const hammerMesh = createHammerMesh();
+    hammerMesh.scale.setScalar(1.18);
+    // Pivot near handle grip so head arcs down directly onto armor center
+    hammerMesh.position.set(0.06, 0.06, 0);
+    hammerMesh.rotation.set(0.08, 0.15, 0.58);
+    hammerPivot.add(hammerMesh);
+    holder.add(hammerPivot);
+
+    const impactLight = new THREE.PointLight('#FBBF24', 0, 5.5, 1.2);
+    impactLight.position.set(0, 0.42, 0.25);
+    holder.add(impactLight);
+
+    this.armorHammerState = {
+      holder,
+      armorPivot,
+      hammerPivot,
+      armorMats,
+      impactLight,
+      swingPhase: -1, // -1 idle, 0..1 active hammer strike
+      impactTriggered: false,
+      hitQuality: 'good',
+      perf: 0,
+      recoil: 0,
+      sparks: [],
+      rings: [],
+    };
+
+    // Frame Forge Anvil & Armor cleanly in center of viewport
+    this.camera.position.set(-0.9, 1.85, -2.55);
+    this.camera.lookAt(-0.9, 1.08, -4.15);
+  }
+
+  triggerArmorHammerHit(perfPct, grade = 'good') {
+    const st = this.armorHammerState;
+    if (!st || this.mode !== 'armor_hammer') return;
+    st.swingPhase = 0;
+    st.impactTriggered = false;
+    st.hitQuality = grade;
+    st.perf = Math.max(0, Math.min(100, perfPct || 0));
+
+    // Progressively polish armor metal sheen with perfection %
+    const polish = st.perf / 100;
+    for (const entry of st.armorMats) {
+      const m = entry.mat;
+      const finalR = Math.max(0.09, Math.min(0.24, entry.targetRoughness));
+      m.roughness = THREE.MathUtils.lerp(0.58, finalR, polish);
+      m.metalness = THREE.MathUtils.lerp(0.7, Math.max(0.92, entry.targetMetalness), polish);
+      m.envMapIntensity = THREE.MathUtils.lerp(0.7, 2.05, polish);
+      m.needsUpdate = true;
+    }
+  }
+
+  exitArmorHammerView(keepMode = false) {
+    const st = this.armorHammerState;
+    if (st) {
+      for (const sp of st.sparks) {
+        this.scene.remove(sp.mesh);
+        sp.mesh.material.dispose();
+      }
+      for (const rg of st.rings) {
+        this.scene.remove(rg.mesh);
+        rg.mesh.geometry.dispose();
+        rg.mesh.material.dispose();
+      }
+      this.scene.remove(st.holder);
+      st.holder.traverse((o) => {
+        if (o.geometry) o.geometry.dispose();
+        if (o.material) {
+          if (Array.isArray(o.material)) o.material.forEach((m) => m.dispose());
+          else o.material.dispose();
+        }
+      });
+      this.armorHammerState = null;
+    }
+    if (!keepMode && this.mode === 'armor_hammer') {
+      this.mode = null;
+      this._restoreCameraAndVM();
     }
   }
 
@@ -723,7 +845,7 @@ export class ForgeStage3D {
     }
   }
 
-  update(dt, _elapsed) {
+  update(dt, elapsed) {
     // Always spin stone wheel subtly even when idling in workshop, fast in Step 5
     if (this.grindWheel) {
       const spinSpeed = this.mode === 'grind' ? (this.grindInContact ? 26 : 16) : 1.8;
@@ -734,8 +856,9 @@ export class ForgeStage3D {
       const targetLift = this.grindInContact ? 0.0 : 0.11;
       this.grindContactLift = THREE.MathUtils.lerp(this.grindContactLift, targetLift, Math.min(1, dt * 14));
       const jitter = this.grindInContact ? (Math.random() - 0.5) * 0.008 : 0;
+      const slideX = this.grindInContact ? Math.sin((elapsed || 0) * 3.4) * 0.06 : 0;
       this.grindWeaponHolder.position.y = 1.5 + this.grindContactLift + jitter;
-      this.grindWeaponHolder.position.x = jitter;
+      this.grindWeaponHolder.position.x = slideX + jitter;
 
       if (this.grindInContact) {
         this._spawnTangentGrindSparks(3);
@@ -758,6 +881,119 @@ export class ForgeStage3D {
         const fade = 1 - sp.life / sp.maxLife;
         sp.mesh.material.opacity = fade;
         sp.mesh.scale.set(1, 1, 0.5 + fade);
+      }
+    } else if (this.mode === 'armor_hammer' && this.armorHammerState) {
+      const st = this.armorHammerState;
+      const idleBob = Math.sin((elapsed || 0) * 3.2) * 0.03;
+
+      if (st.swingPhase >= 0) {
+        st.swingPhase += dt * 4.2; // ~0.24s crisp strike + rebound
+        if (st.swingPhase < 0.32) {
+          // Fast downward slam onto the armor
+          const p = st.swingPhase / 0.32;
+          const ease = p * p;
+          st.hammerPivot.position.set(0.36 - ease * 0.34, 0.52 - ease * 0.34, 0.14 - ease * 0.06);
+          st.hammerPivot.rotation.set(0, 0, ease * 1.15);
+        } else {
+          if (!st.impactTriggered) {
+            st.impactTriggered = true;
+            st.recoil = 1.0;
+            const isCrit = st.hitQuality === 'perfect' || st.hitQuality === 'great';
+            st.impactLight.intensity = isCrit ? 9.5 : 5.5;
+            st.impactLight.color.set(st.hitQuality === 'perfect' ? '#E879F9' : '#FBBF24');
+
+            // Spawn 3D impact sparks off the armor on the anvil!
+            const impactOrigin = new THREE.Vector3(-0.9, 1.16, -4.1);
+            const spCount = st.hitQuality === 'perfect' ? 22 : st.hitQuality === 'great' ? 16 : 10;
+            for (let i = 0; i < spCount; i++) {
+              const col = st.hitQuality === 'perfect' && i % 2 === 0 ? '#E879F9' : i % 3 === 0 ? '#FEF08A' : '#FB923C';
+              const m = new THREE.Mesh(
+                this.grindSparkGeo,
+                new THREE.MeshBasicMaterial({
+                  color: col,
+                  transparent: true,
+                  opacity: 1,
+                  blending: THREE.AdditiveBlending,
+                  depthWrite: false,
+                })
+              );
+              m.position.copy(impactOrigin);
+              const vel = new THREE.Vector3(
+                (Math.random() - 0.5) * 4.4,
+                1.2 + Math.random() * 2.8,
+                (Math.random() - 0.5) * 3.8
+              );
+              m.lookAt(impactOrigin.clone().add(vel));
+              this.scene.add(m);
+              st.sparks.push({ mesh: m, vel, life: 0, maxLife: 0.32 + Math.random() * 0.2 });
+            }
+
+            // Expanding anvil shockwave ring
+            const ringMesh = new THREE.Mesh(
+              new THREE.TorusGeometry(0.16, 0.015, 6, 20),
+              new THREE.MeshBasicMaterial({
+                color: st.hitQuality === 'perfect' ? '#E879F9' : '#FBBF24',
+                transparent: true,
+                opacity: 0.95,
+                blending: THREE.AdditiveBlending,
+              })
+            );
+            ringMesh.position.set(-0.9, 1.14, -4.1);
+            ringMesh.rotation.x = Math.PI / 2 - 0.2;
+            this.scene.add(ringMesh);
+            st.rings.push({ mesh: ringMesh, age: 0 });
+          }
+
+          // Rebound smoothly back up to ready pose
+          const p = Math.min(1, (st.swingPhase - 0.32) / 0.68);
+          const easeOut = 1 - Math.pow(1 - p, 2);
+          st.hammerPivot.position.set(0.02 + easeOut * 0.34, 0.18 + easeOut * 0.34, 0.08 + easeOut * 0.06);
+          st.hammerPivot.rotation.set(0, 0, (1 - easeOut) * 1.15);
+          if (st.swingPhase >= 1) {
+            st.swingPhase = -1;
+          }
+        }
+      } else {
+        st.hammerPivot.position.set(0.36, 0.52 + idleBob, 0.14);
+        st.hammerPivot.rotation.set(0, 0, 0);
+      }
+
+      // Armor anvil strike squash-and-rebound + impact light fade
+      if (st.recoil > 0) {
+        st.recoil = Math.max(0, st.recoil - dt * 5.8);
+        const sq = Math.sin(st.recoil * Math.PI) * 0.14;
+        st.armorPivot.scale.set(1 + sq * 0.7, 1 - sq, 1 + sq * 0.7);
+      } else {
+        st.armorPivot.scale.set(1, 1, 1);
+      }
+      st.impactLight.intensity = Math.max(0, st.impactLight.intensity - dt * 26);
+
+      for (let i = st.sparks.length - 1; i >= 0; i--) {
+        const sp = st.sparks[i];
+        sp.life += dt;
+        if (sp.life >= sp.maxLife) {
+          this.scene.remove(sp.mesh);
+          sp.mesh.material.dispose();
+          st.sparks.splice(i, 1);
+          continue;
+        }
+        sp.vel.y -= 9.5 * dt;
+        sp.mesh.position.addScaledVector(sp.vel, dt);
+        sp.mesh.material.opacity = 1 - sp.life / sp.maxLife;
+      }
+
+      for (let i = st.rings.length - 1; i >= 0; i--) {
+        const rg = st.rings[i];
+        rg.age += dt;
+        if (rg.age >= 0.42) {
+          this.scene.remove(rg.mesh);
+          rg.mesh.geometry.dispose();
+          rg.mesh.material.dispose();
+          st.rings.splice(i, 1);
+          continue;
+        }
+        rg.mesh.scale.setScalar(1 + rg.age * 5.2);
+        rg.mesh.material.opacity = Math.max(0, 0.95 - rg.age * 2.3);
       }
     } else if (this.mode === 'trial' && this.trialState) {
       this.trialState.elapsed += dt;
