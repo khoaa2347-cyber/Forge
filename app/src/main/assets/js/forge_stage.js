@@ -220,10 +220,10 @@ export class ForgeStage3D {
 
     if (previewItem) {
       const weaponMesh = createForgedItemMesh(previewItem);
-      weaponMesh.scale.setScalar(0.76);
-      // Orient blade horizontally/tangentially across wheel rim
-      weaponMesh.rotation.set(0.08, 0.0, -Math.PI / 2 + 0.14);
-      weaponMesh.position.set(-0.35, 0.02, 0);
+      weaponMesh.scale.setScalar(0.78);
+      // Orient blade horizontally flush across the top wheel rim
+      weaponMesh.rotation.set(0.06, 0.0, -Math.PI / 2 + 0.02);
+      weaponMesh.position.set(-0.36, -0.02, 0);
 
       // Start blade slightly rougher/dull, then polish shiny as Perfection increases!
       weaponMesh.traverse((obj) => {
@@ -240,9 +240,9 @@ export class ForgeStage3D {
       this.grindWeaponHolder.add(weaponMesh);
     }
 
-    // Frame wheel nicely in the open center viewport
-    this.camera.position.set(2.55, 1.72, -4.65);
-    this.camera.lookAt(2.55, 1.32, -6.15);
+    // Frame wheel nicely from slightly right so left dock & forge corner never clutter center
+    this.camera.position.set(2.85, 1.7, -4.72);
+    this.camera.lookAt(2.48, 1.3, -6.15);
   }
 
   updateGrindState(inContact, perfPct) {
@@ -853,7 +853,7 @@ export class ForgeStage3D {
     }
 
     if (this.mode === 'grind') {
-      const targetLift = this.grindInContact ? 0.0 : 0.11;
+      const targetLift = this.grindInContact ? -0.015 : 0.075;
       this.grindContactLift = THREE.MathUtils.lerp(this.grindContactLift, targetLift, Math.min(1, dt * 14));
       const jitter = this.grindInContact ? (Math.random() - 0.5) * 0.008 : 0;
       const slideX = this.grindInContact ? Math.sin((elapsed || 0) * 3.4) * 0.06 : 0;
@@ -898,6 +898,7 @@ export class ForgeStage3D {
           if (!st.impactTriggered) {
             st.impactTriggered = true;
             st.recoil = 1.0;
+            sound.playArmorAnvilImpact(st.hitQuality);
             const isCrit = st.hitQuality === 'perfect' || st.hitQuality === 'great';
             st.impactLight.intensity = isCrit ? 9.5 : 5.5;
             st.impactLight.color.set(st.hitQuality === 'perfect' ? '#E879F9' : '#FBBF24');

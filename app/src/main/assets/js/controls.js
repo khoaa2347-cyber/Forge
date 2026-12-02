@@ -249,14 +249,22 @@ export class FPSController {
     this.swingCooldown = cooldownSec;
     this.swingDuration = Math.min(0.3, cooldownSec * 0.9);
     this.swingTimer = this.swingDuration;
-    sound.playPickaxeSwing();
+
+    const isWeapon = gameState.state.heldTool === 'weapon' && gameState.state.equippedItemId;
+    const hitRock = this.currentTarget?.type === 'rock';
+
+    if (isWeapon) {
+      sound.playSwordSlash();
+    } else {
+      sound.playPickaxeSwing(hitRock);
+    }
 
     // Check raycast target
-    if (this.currentTarget?.type === 'rock') {
+    if (hitRock) {
       const rock = this.currentTarget.rock;
       const dmg = gameState.getPickaxeDamage();
       const res = this.world.damageRock(rock, dmg, this.currentTarget.point);
-      sound.playMineHit();
+      sound.playMineHit(cooldownSec);
       window.AndroidBridge?.vibrate?.(22, 120);
       this.callbacks.onRockHit?.(rock, dmg, res);
       if (res.broken) {
@@ -329,14 +337,16 @@ export class FPSController {
       this.position.x = resolved.x;
       this.position.z = resolved.z;
 
-      this.bobPhase += dt * (isSprintKey ? 12.5 : 8.5);
+      this.bobPhase += dt * (isSprintKey ? 11.4 : 7.8);
       this.stepTimer -= dt;
       if (this.stepTimer <= 0) {
-        sound.playFootstep();
-        this.stepTimer = isSprintKey ? 0.3 : 0.44;
+        const surface = this.position.z >= 8.1 ? 'cave' : 'wood';
+        sound.playFootstep(surface);
+        this.stepTimer = isSprintKey ? 0.29 : 0.42;
       }
     } else {
       this.bobPhase = 0;
+      this.stepTimer = Math.min(this.stepTimer, 0.06);
     }
 
     // Apply camera transform + head-bobbing

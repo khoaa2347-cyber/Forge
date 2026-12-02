@@ -227,7 +227,10 @@ body {
   pointer-events: none;
 }
 
-body.modal-open #touch-controls {
+body.modal-open #touch-controls,
+body.modal-open #top-hud,
+body.modal-open #crosshair,
+body.modal-open #target-hud {
   display: none !important;
 }
 
@@ -1441,8 +1444,10 @@ body.modal-open #touch-controls {
 }
 
 .v-sharpen-track.side-dock {
-  height: min(195px, 50vh);
-  width: 46px;
+  height: 176px;
+  min-height: 150px;
+  width: 48px;
+  flex-shrink: 0;
 }
 
 .sharpen-side-stats {

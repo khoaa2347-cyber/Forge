@@ -49,6 +49,9 @@ function bootGame() {
   scene.add(camera);
 
   sound.setEnabled(gameState.state.settings.soundEnabled);
+  const unlockAudio = () => sound.init();
+  window.addEventListener('pointerdown', unlockAudio, { once: true, capture: true });
+  window.addEventListener('keydown', unlockAudio, { once: true, capture: true });
 
   const world = new GameWorld(scene);
   let gameUI = null;
