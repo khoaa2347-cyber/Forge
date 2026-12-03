@@ -836,7 +836,8 @@ body.modal-open #target-hud {
 
 .v-sharpen-track {
   position: relative;
-  width: 52px;
+  box-sizing: border-box;
+  width: 56px;
   height: 205px;
   background: #0f172a;
   border-radius: 14px;
@@ -848,6 +849,7 @@ body.modal-open #target-hud {
 
 .v-sharpen-zone {
   position: absolute;
+  box-sizing: border-box;
   left: 3px;
   right: 3px;
   background: rgba(250, 204, 21, 0.35);
@@ -863,11 +865,26 @@ body.modal-open #target-hud {
 
 .v-sharpen-blade {
   position: absolute;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  font-size: 22px;
+  box-sizing: border-box;
+  left: 2px;
+  right: 2px;
+  height: 4px;
+  transform: translateY(50%);
+  border-radius: 999px;
+  background: linear-gradient(90deg, #f97316, #fef08a, #f97316);
+  box-shadow: 0 0 8px rgba(254, 240, 138, 0.95);
   pointer-events: none;
-  filter: drop-shadow(0 2px 4px #000);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 2;
+}
+
+.v-sharpen-blade-icon {
+  font-size: 18px;
+  line-height: 1;
+  filter: drop-shadow(0 1px 3px #000);
+  pointer-events: none;
 }
 
 .sharpen-stats {

@@ -138,7 +138,7 @@ export class ForgeStage3D {
     m.decompose(g.position, g.quaternion, g.scale);
 
     this.grindWeaponHolder = new THREE.Group();
-    this.grindWeaponHolder.position.set(0, 1.24, 0.02);
+    this.grindWeaponHolder.position.set(0, 1.195, 0.01);
 
     this.grindLight = new THREE.PointLight('#FBBF24', 0, 5.5, 1.2);
     this.grindLight.position.set(0, 1.22, 0.14);
@@ -909,7 +909,7 @@ export class ForgeStage3D {
       hammerPivot,
       impactLight,
       hitCount: 0,
-      maxHits: 4,
+      maxHits: 8,
       swingAnim: null,
       recoil: 0,
       rings: [],
@@ -1007,8 +1007,8 @@ export class ForgeStage3D {
     }
 
     this.grindGroup.updateMatrixWorld(true);
-    const camPos = this.grindGroup.localToWorld(new THREE.Vector3(0.32, 1.48, 1.42));
-    const lookTarget = this.grindGroup.localToWorld(new THREE.Vector3(-0.04, 1.06, 0));
+    const camPos = this.grindGroup.localToWorld(new THREE.Vector3(0.28, 1.46, 1.32));
+    const lookTarget = this.grindGroup.localToWorld(new THREE.Vector3(-0.04, 1.08, 0));
     this._tweenCameraTo(camPos, lookTarget, 0.68);
   }
 
@@ -1064,7 +1064,7 @@ export class ForgeStage3D {
   _spawnTangentGrindSparks(count) {
     this.grindGroup.updateMatrixWorld(true);
     const origin = this.grindGroup.localToWorld(
-      new THREE.Vector3((Math.random() - 0.5) * 0.12, 1.19, (Math.random() - 0.5) * 0.04)
+      new THREE.Vector3((Math.random() - 0.5) * 0.08, 1.175, (Math.random() - 0.5) * 0.04)
     );
     for (let i = 0; i < count; i++) {
       const huePick = Math.random();
@@ -2264,11 +2264,11 @@ export class ForgeStage3D {
     }
 
     if (this.mode === 'grind') {
-      const targetLift = this.grindInContact ? -0.015 : 0.075;
+      const targetLift = this.grindInContact ? -0.018 : 0.068;
       this.grindContactLift = THREE.MathUtils.lerp(this.grindContactLift, targetLift, Math.min(1, dt * 14));
-      const jitter = this.grindInContact ? (Math.random() - 0.5) * 0.008 : 0;
-      const slideX = this.grindInContact ? Math.sin((elapsed || 0) * 3.4) * 0.06 : 0;
-      this.grindWeaponHolder.position.y = 1.24 + this.grindContactLift + jitter;
+      const jitter = this.grindInContact ? (Math.random() - 0.5) * 0.006 : 0;
+      const slideX = this.grindInContact ? Math.sin((elapsed || 0) * 3.4) * 0.038 : 0;
+      this.grindWeaponHolder.position.y = 1.195 + this.grindContactLift + jitter;
       this.grindWeaponHolder.position.x = slideX + jitter;
 
       if (this.grindInContact) {

@@ -272,7 +272,7 @@ export function createDeformableBillet3D(alloy, category) {
   const applyDeformation = (localPoint, hitCount) => {
     hits.push(localPoint.clone());
     const radius = 0.115;
-    const maxDent = 0.026;
+    const maxDent = 0.019;
 
     const v = new THREE.Vector3();
     for (let i = 0; i < posAttr.count; i++) {
@@ -288,11 +288,11 @@ export function createDeformableBillet3D(alloy, category) {
       if (distXZ < radius && ry > -h * 0.25) {
         const falloff = Math.cos((distXZ / radius) * Math.PI * 0.5);
         const dent = maxDent * falloff * falloff;
-        craterDepths[i] = Math.min(0.055, craterDepths[i] + dent);
+        craterDepths[i] = Math.min(0.058, craterDepths[i] + dent);
       }
 
-      // Progressive silhouette morph across hits 1..4
-      const prog = Math.min(1, hitCount / 4);
+      // Progressive silhouette morph across hits 1..8
+      const prog = Math.min(1, hitCount / 8);
       let nx = rx;
       let ny = ry;
       let nz = rz;
@@ -339,12 +339,12 @@ export function createDeformableBillet3D(alloy, category) {
     geo.computeBoundingSphere();
     geo.computeBoundingBox();
 
-    // Cool & reveal alloy tone progressively per strike
-    const coolFrac = Math.min(0.82, hitCount * 0.18);
+    // Cool & reveal alloy tone progressively per strike across 8 hits
+    const coolFrac = Math.min(0.84, hitCount * 0.105);
     mat.color.copy(hotEmissive.clone().lerp(alloyPrimary, 0.22 + coolFrac * 0.72));
-    mat.emissiveIntensity = Math.max(0.35, 1.35 - hitCount * 0.24);
-    mat.roughness = THREE.MathUtils.lerp(0.42, 0.24, hitCount / 4);
-    mat.metalness = THREE.MathUtils.lerp(0.68, alloy.alloyMetalness ?? 0.88, hitCount / 4);
+    mat.emissiveIntensity = Math.max(0.35, 1.35 - hitCount * 0.125);
+    mat.roughness = THREE.MathUtils.lerp(0.42, 0.24, Math.min(1, hitCount / 8));
+    mat.metalness = THREE.MathUtils.lerp(0.68, alloy.alloyMetalness ?? 0.88, Math.min(1, hitCount / 8));
   };
 
   return {

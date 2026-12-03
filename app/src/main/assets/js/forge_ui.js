@@ -6,7 +6,7 @@ const FORGE_STEPS_META = [
   { num: 1, icon: '🔥', label: 'Thổi Lửa', pct: 0 },
   { num: 2, icon: '🪨', label: 'Chọn Quặng', pct: 17 },
   { num: 3, icon: '🏺', label: 'Đổ Khuôn', pct: 33 },
-  { num: 4, icon: '🔨', label: 'Đập 4 Búa', pct: 50 },
+  { num: 4, icon: '🔨', label: 'Đập 8 Búa', pct: 50 },
   { num: 5, icon: '⚙️', label: 'Mài/Gõ Nhịp', pct: 67 },
   { num: 6, icon: '💧', label: 'Nhúng Nước & Thử Đồ', pct: 83 },
 ];
@@ -223,7 +223,7 @@ export class ForgeAndEnhanceUI {
       1: 'Bước 1/6: Vuốt Quạt Gió 3D Thổi Lửa Lò (Giữ Vùng Xanh 3s)',
       2: 'Bước 2/6: Thả Quặng Vào Chậu Nung 3D (Tối đa 5 Loại)',
       3: 'Bước 3/6: Nghiêng Chậu Đổ Khuôn 3D (Canh Vùng Xanh)',
-      4: 'Bước 4/6: Chạm Trực Tiếp Lên Phôi 3D Đập 4 Búa',
+      4: 'Bước 4/6: Chạm Trực Tiếp Lên Phôi 3D Đập 8 Búa',
       5: `Bước 5/6: Hoàn Thiện 3D (${s.template?.category === 'armor' ? 'Đập Canh Nhịp Giáp' : 'Mài Sắc Vũ Khí 10s'})`,
       6: s.createdItem ? 'Bước 6/6: Thành Phẩm Rèn Hoàn Tất!' : 'Bước 6/6: Kéo Xuống Nhúng Thùng Nước 3D',
     };
@@ -767,7 +767,7 @@ export class ForgeAndEnhanceUI {
       <div class="inworld-3d-stage" id="anvil-3d-stage">
         <div class="armor-top-pill hud-interact-stop" style="margin:6px auto;width:fit-content;">
           <span>Mẫu: <strong style="color:#FBBF24">${s.template.name}</strong></span>
-          <span>Nhát đập: <strong id="anvil-hit-badge" style="color:#4ADE80">0 / 4</strong></span>
+          <span>Nhát đập: <strong id="anvil-hit-badge" style="color:#4ADE80">0 / 8</strong></span>
           <span id="anvil-stage-txt" style="color:#FDE68A">👆 Chạm trực tiếp lên khối phôi 3D trên Đe!</span>
         </div>
       </div>
@@ -781,10 +781,14 @@ export class ForgeAndEnhanceUI {
 
     const stageLabels = [
       '👆 Chạm trực tiếp lên khối phôi 3D trên Đe!',
-      '🔨 Nhát 1/4: Kéo dãn & tán phẳng phôi nóng!',
-      '🔨 Nhát 2/4: Lõm định hình thớ kim loại!',
-      '🔨 Nhát 3/4: Tạo sống & đường nét ' + (isArmor ? 'tấm giáp!' : 'lưỡi vũ khí!'),
-      '✨ Nhát 4/4: Hoàn tất định hình phôi trên Đe!',
+      '🔨 Nhát 1/8: Phá thô & làm nóng đều mặt phôi!',
+      '🔨 Nhát 2/8: Kéo dãn & tán phẳng phôi nóng!',
+      '🔨 Nhát 3/8: Nén chặt thớ kim loại trung tâm!',
+      '🔨 Nhát 4/8: Dàn rộng đường viền phôi!',
+      '🔨 Nhát 5/8: Lõm định hình thớ kim loại!',
+      '🔨 Nhát 6/8: Rèn gọn phần ' + (isArmor ? 'vòm giáp!' : 'mũi & thân!'),
+      '🔨 Nhát 7/8: Tạo sống & đường nét ' + (isArmor ? 'tấm giáp!' : 'lưỡi vũ khí!'),
+      '✨ Nhát 8/8: Hoàn tất định hình phôi trên Đe!',
     ];
 
     this.onStartStep4Anvil3D?.({
@@ -793,11 +797,11 @@ export class ForgeAndEnhanceUI {
       onBilletHit: ({ nx, ny, hitCount }) => {
         if (!this.forgeSession || this.forgeSession.step !== 4) return;
         s.shapePoints.push({ x: nx, y: ny });
-        badgeEl.textContent = `${hitCount} / 4`;
+        badgeEl.textContent = `${hitCount} / 8`;
         stageTxt.textContent = stageLabels[hitCount] || '';
-        stageTxt.style.color = hitCount >= 4 ? '#34D399' : '#FDE047';
+        stageTxt.style.color = hitCount >= 8 ? '#34D399' : '#FDE047';
 
-        if (hitCount >= 4) {
+        if (hitCount >= 8) {
           setTimeout(() => {
             if (this.forgeSession && this.forgeSession.step === 4) {
               this.forgeSession.step = 5;
@@ -857,8 +861,8 @@ export class ForgeAndEnhanceUI {
       <div class="sharpen-3d-hud">
         <div class="sharpen-left-dock">
           <div class="v-sharpen-track side-dock" id="v-sh-track">
-            <div class="v-sharpen-zone" id="v-sh-zone"></div>
-            <div class="v-sharpen-blade" id="v-sh-blade">🗡️</div>
+            <div class="v-sharpen-zone" id="v-sh-zone" style="bottom:35%;height:30%"></div>
+            <div class="v-sharpen-blade" id="v-sh-blade" style="bottom:50%"><span class="v-sharpen-blade-icon">🗡️</span></div>
           </div>
 
           <div class="sharpen-side-stats">
@@ -901,6 +905,10 @@ export class ForgeAndEnhanceUI {
     let bladeTarget = 0.72;
     let timeLeft = 10.0;
     let onTargetSec = 0;
+
+    zoneEl.style.bottom = `${zoneBot * 100}%`;
+    zoneEl.style.height = `${zoneH * 100}%`;
+    bladeEl.style.bottom = `${bladePos * 100}%`;
 
     const press = (e) => {
       e.preventDefault();
@@ -978,10 +986,10 @@ export class ForgeAndEnhanceUI {
     this.rafId = requestAnimationFrame(loop);
   }
 
-  // 5B: Giáp — Đặt Giáp Lên Đe 3D + Mỗi Lần Nhấn Là Cây Búa 3D Đập Vào Giáp
+  // 5B: Giáp — Đặt Giáp Lên Đe 3D + Mỗi Lần Nhấn Là Cây Búa 3D Đập Vào Giáp (8 nhịp tốc độ nhanh ngẫu nhiên)
   _renderArmorRandomRhythm() {
     const s = this.forgeSession;
-    const TOTAL_BEATS = 6;
+    const TOTAL_BEATS = 8;
     const alloy = computeAlloyProfile(s.oreBatches);
     const previewItem = {
       templateId: s.template.id,
@@ -1041,10 +1049,13 @@ export class ForgeAndEnhanceUI {
       const h = canvas.height;
       const marginX = Math.max(85, w * 0.22);
       const marginY = Math.max(58, h * 0.22);
+      // Fast randomized shrink speed per beat (52..96 px/s) for dynamic rhythm
+      const randomSpeed = 52 + Math.random() * 44;
       currentRing = {
         x: marginX + Math.random() * Math.max(40, w - marginX * 2),
         y: marginY + Math.random() * Math.max(40, h - marginY * 2),
-        radius: 74,
+        radius: 78 + Math.random() * 14,
+        speed: randomSpeed,
         locked: false,
       };
     };
@@ -1083,7 +1094,7 @@ export class ForgeAndEnhanceUI {
           if (this.forgeSession && this.forgeSession.step === 5) {
             spawnRandomCircle();
           }
-        }, 210);
+        }, 140);
       }
     };
 
@@ -1124,7 +1135,7 @@ export class ForgeAndEnhanceUI {
       ctx.clearRect(0, 0, canvas.width, canvas.height);
 
       if (currentRing && !currentRing.locked) {
-        currentRing.radius -= dt * 36;
+        currentRing.radius -= dt * (currentRing.speed || 64);
         if (currentRing.radius <= 6) {
           currentRing.locked = true;
           finishOrNext(18, 'Quá Trễ', '#F87171', 'bad', currentRing.x, currentRing.y, false);
@@ -1143,7 +1154,8 @@ export class ForgeAndEnhanceUI {
         ctx.arc(currentRing.x, currentRing.y, targetR, 0, Math.PI * 2);
         ctx.stroke();
 
-        ctx.strokeStyle = Math.abs(currentRing.radius - targetR) <= 8 ? '#E879F9' : '#38BDF8';
+        const speedTint = (currentRing.speed || 60) >= 76 ? '#FB923C' : '#38BDF8';
+        ctx.strokeStyle = Math.abs(currentRing.radius - targetR) <= 8 ? '#E879F9' : speedTint;
         ctx.lineWidth = 3.5;
         ctx.beginPath();
         ctx.arc(currentRing.x, currentRing.y, Math.max(4, currentRing.radius), 0, Math.PI * 2);
