@@ -78,12 +78,22 @@ export class GameWorld {
     this.workshopReady = false;
     this.workshopLoadingPromise = null;
     this.forgeRefs = {
+      hearthNode: null,
+      hearthFirebed: null,
       flameGroup: null,
       flameChildren: [],
       hearthLight: null,
       bellowsNode: null,
+      bellowsBag: null,
+      bellowsTop: null,
+      bellowsBot: null,
+      bellowsNozzle: null,
+      cruciblePot: null,
+      crucibleStaticContents: [],
       anvilStation: null,
       restingHammerNode: null,
+      quenchBarrelNode: null,
+      quenchWaterNode: null,
       grindStation: null,
       grindWheelPivot: null,
       grindPedalNode: null,
@@ -99,6 +109,9 @@ export class GameWorld {
       sconceLights: [],
     };
     this.suppressIdleGrindSparks = false;
+    this.suppressIdleBellows = false;
+    this.suppressIdleBarrelSteam = false;
+    this.forgeHeatOverride = null;
 
     // Workshop Ambient & Station VFX particle pools
     this.vfxEmbers = [];
@@ -757,6 +770,9 @@ export class GameWorld {
     }
 
     // 2. Wire animated station sub-nodes
+    this.forgeRefs.hearthNode = byNodeIdx.get(128) || null;
+    this.forgeRefs.hearthFirebed = byNodeIdx.get(137) || null;
+
     const flameGroup = glbScene.getObjectByName('ForgeFlameTongues');
     if (flameGroup) {
       this.forgeRefs.flameGroup = flameGroup;
@@ -773,9 +789,33 @@ export class GameWorld {
       this.forgeRefs.bellowsNode.userData.baseScaleY = this.forgeRefs.bellowsNode.scale.y || 1;
       this.forgeRefs.bellowsNode.userData.basePosY = this.forgeRefs.bellowsNode.position.y;
     }
+    this.forgeRefs.bellowsNozzle = byNodeIdx.get(154) || null;
+    this.forgeRefs.bellowsBot = byNodeIdx.get(155) || null;
+    this.forgeRefs.bellowsBag = byNodeIdx.get(156) || null;
+    this.forgeRefs.bellowsTop = byNodeIdx.get(157) || null;
+    for (const sub of [this.forgeRefs.bellowsBag, this.forgeRefs.bellowsTop]) {
+      if (sub) {
+        sub.userData.basePosY = sub.position.y;
+        sub.userData.baseScaleY = sub.scale.y || 1;
+      }
+    }
+
+    const crucible = byNodeIdx.get(191) || glbScene.getObjectByName('SmeltingCruciblePot') || null;
+    this.forgeRefs.cruciblePot = crucible;
+    if (crucible) {
+      crucible.userData.baseParent = crucible.parent;
+      crucible.userData.basePos = crucible.position.clone();
+      crucible.userData.baseQuat = crucible.quaternion.clone();
+      crucible.userData.baseScale = crucible.scale.clone();
+      this.forgeRefs.crucibleStaticContents = [198, 204, 205]
+        .map((idx) => byNodeIdx.get(idx))
+        .filter(Boolean);
+    }
 
     this.forgeRefs.anvilStation = glbScene.getObjectByName('LargeAnvilStation') || null;
     this.forgeRefs.restingHammerNode = byNodeIdx.get(217) || null;
+    this.forgeRefs.quenchBarrelNode = byNodeIdx.get(221) || null;
+    this.forgeRefs.quenchWaterNode = byNodeIdx.get(225) || null;
 
     this.forgeRefs.grindStation = glbScene.getObjectByName('GrindingWheelStation') || null;
     this.forgeRefs.grindWheelPivot = glbScene.getObjectByName('GrindstoneWheelPivot') || null;
@@ -871,6 +911,12 @@ export class GameWorld {
   setRestingHammerVisible(visible) {
     if (this.forgeRefs.restingHammerNode) {
       this.forgeRefs.restingHammerNode.visible = Boolean(visible);
+    }
+  }
+
+  setCrucibleStaticContentsVisible(visible) {
+    for (const n of this.forgeRefs.crucibleStaticContents) {
+      n.visible = Boolean(visible);
     }
   }
 
@@ -1393,23 +1439,38 @@ export class GameWorld {
 
     // 1. Hearth Firelight & 12 Flame Tongues + Bellows Pump
     const bellowCycle = Math.sin(elapsed * 2.1);
-    const heatBoost = Math.max(0, bellowCycle) * 1.6;
+    const heatNorm = this.forgeHeatOverride !== null ? Math.max(0.05, Math.min(1.25, this.forgeHeatOverride)) : null;
+    const heatBoost = heatNorm !== null ? heatNorm * 3.8 : Math.max(0, bellowCycle) * 1.6;
+    const flameAmp = heatNorm !== null ? 0.35 + heatNorm * 1.35 : 0.94 + heatBoost * 0.08;
+
     if (this.forgeLight) {
-      this.forgeLight.intensity = 8.4 + heatBoost + Math.sin(elapsed * 10.5) * 1.1 + Math.cos(elapsed * 16.4) * 0.55;
+      this.forgeLight.intensity =
+        (heatNorm !== null ? 5.2 + heatNorm * 9.0 : 8.4 + heatBoost) +
+        Math.sin(elapsed * 10.5) * 1.1 +
+        Math.cos(elapsed * 16.4) * 0.55;
     }
     if (refs.hearthLight) {
-      refs.hearthLight.intensity = 6.8 + heatBoost * 1.1 + Math.sin(elapsed * 12.2) * 0.9;
+      refs.hearthLight.intensity =
+        (heatNorm !== null ? 4.2 + heatNorm * 8.5 : 6.8 + heatBoost * 1.1) +
+        Math.sin(elapsed * 12.2) * 0.9;
     }
     for (const f of refs.flameChildren) {
       const pulse = Math.sin(elapsed * 9.5 + f.phase) * 0.18 + Math.cos(elapsed * 15.0 + f.phase) * 0.08;
-      f.node.scale.y = Math.max(0.55, f.baseScaleY * (0.94 + pulse + heatBoost * 0.08));
+      f.node.scale.y = Math.max(0.28, f.baseScaleY * (flameAmp + pulse));
       f.node.rotation.z = Math.sin(elapsed * 6.5 + f.phase) * 0.08;
       f.node.rotation.x = Math.cos(elapsed * 5.8 + f.phase) * 0.06;
     }
-    if (refs.bellowsNode) {
+    if (refs.bellowsNode && !this.suppressIdleBellows) {
       const pump = 0.88 + Math.sin(elapsed * 2.1) * 0.14;
       refs.bellowsNode.scale.y = refs.bellowsNode.userData.baseScaleY * pump;
       refs.bellowsNode.position.y = refs.bellowsNode.userData.basePosY - (1 - pump) * 0.12;
+      if (refs.bellowsBag) {
+        refs.bellowsBag.scale.y = refs.bellowsBag.userData.baseScaleY;
+        refs.bellowsBag.position.y = refs.bellowsBag.userData.basePosY;
+      }
+      if (refs.bellowsTop) {
+        refs.bellowsTop.position.y = refs.bellowsTop.userData.basePosY;
+      }
     }
 
     // 2. Grindstone Wheel Rotation + Foot Pedal Oscillation
@@ -1485,6 +1546,11 @@ export class GameWorld {
 
     // 8. Quench Barrel Steam Wisps
     for (const st of this.vfxSteam) {
+      if (this.suppressIdleBarrelSteam) {
+        st.mesh.visible = false;
+        continue;
+      }
+      st.mesh.visible = true;
       st.life += dt;
       if (st.life >= st.maxLife) {
         st.life = 0;

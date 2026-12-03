@@ -249,9 +249,20 @@ class SoundEngine {
     this._tone(98, 172, 0.16, 'sine', 0.065);
   }
 
+  playBellowsInhale() {
+    this._noise(0.14, 340, 1.0, 0.08, 'bandpass');
+    this._tone(135, 92, 0.12, 'sine', 0.04);
+  }
+
   playBellowsPenalty() {
     this._tone(190, 95, 0.22, 'sawtooth', 0.12);
     this._noise(0.16, 320, 1.0, 0.1, 'lowpass');
+  }
+
+  playOreClink(pitchShift = 0) {
+    const f = 920 + pitchShift * 95 + Math.random() * 140;
+    this._tone(f, f * 0.88, 0.085, 'triangle', 0.11);
+    this._tone(f * 1.68, f * 1.62, 0.06, 'sine', 0.06, 0.006);
   }
 
   playPourMolten() {
@@ -262,6 +273,12 @@ class SoundEngine {
   playBubble() {
     const f = 220 + Math.random() * 140;
     this._tone(f, f * 1.45, 0.09, 'sine', 0.055);
+  }
+
+  playWaterPlunge() {
+    this._noise(0.28, 720, 0.75, 0.2, 'bandpass');
+    this._tone(240, 95, 0.18, 'sine', 0.14);
+    this._tone(420, 260, 0.14, 'triangle', 0.08, 0.04);
   }
 
   playGrindTick() {

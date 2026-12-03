@@ -16,12 +16,27 @@ export class ForgeAndEnhanceUI {
     onModalClose,
     onItemCreated,
     onToast,
+    onStartForge3D,
+    onCloseForge3D,
+    onStartStep1Bellows3D,
+    onUpdateBellowsHeat3D,
+    onStartStep2Crucible3D,
+    onSyncCrucibleOres3D,
+    onSmeltCrucible3D,
+    onStartStep3Pour3D,
+    onUpdatePour3D,
+    onFinishPour3D,
+    onStartStep4Anvil3D,
     onStartGrind3D,
     onUpdateGrind3D,
     onStopGrind3D,
     onStartArmorHammer3D,
     onHitArmorHammer3D,
     onStopArmorHammer3D,
+    onStartStep6Quench3D,
+    onPointerDown3D,
+    onPointerMove3D,
+    onPointerUp3D,
     onRunTrialCutscene,
     onOpenRackForItem,
     onOpenDebtForItem,
@@ -29,12 +44,27 @@ export class ForgeAndEnhanceUI {
     this.onModalClose = onModalClose;
     this.onItemCreated = onItemCreated;
     this.onToast = onToast;
+    this.onStartForge3D = onStartForge3D;
+    this.onCloseForge3D = onCloseForge3D;
+    this.onStartStep1Bellows3D = onStartStep1Bellows3D;
+    this.onUpdateBellowsHeat3D = onUpdateBellowsHeat3D;
+    this.onStartStep2Crucible3D = onStartStep2Crucible3D;
+    this.onSyncCrucibleOres3D = onSyncCrucibleOres3D;
+    this.onSmeltCrucible3D = onSmeltCrucible3D;
+    this.onStartStep3Pour3D = onStartStep3Pour3D;
+    this.onUpdatePour3D = onUpdatePour3D;
+    this.onFinishPour3D = onFinishPour3D;
+    this.onStartStep4Anvil3D = onStartStep4Anvil3D;
     this.onStartGrind3D = onStartGrind3D;
     this.onUpdateGrind3D = onUpdateGrind3D;
     this.onStopGrind3D = onStopGrind3D;
     this.onStartArmorHammer3D = onStartArmorHammer3D;
     this.onHitArmorHammer3D = onHitArmorHammer3D;
     this.onStopArmorHammer3D = onStopArmorHammer3D;
+    this.onStartStep6Quench3D = onStartStep6Quench3D;
+    this.onPointerDown3D = onPointerDown3D;
+    this.onPointerMove3D = onPointerMove3D;
+    this.onPointerUp3D = onPointerUp3D;
     this.onRunTrialCutscene = onRunTrialCutscene;
     this.onOpenRackForItem = onOpenRackForItem;
     this.onOpenDebtForItem = onOpenDebtForItem;
@@ -78,6 +108,45 @@ export class ForgeAndEnhanceUI {
     this.cleanupFns.push(fn);
   }
 
+  _bind3DPointerStage(stageEl, onCustomMove = null) {
+    if (!stageEl) return;
+    const toNDC = (e) => ({
+      ndcX: (e.clientX / Math.max(1, window.innerWidth)) * 2 - 1,
+      ndcY: -(e.clientY / Math.max(1, window.innerHeight)) * 2 + 1,
+    });
+    const onDown = (e) => {
+      e.preventDefault();
+      stageEl.setPointerCapture?.(e.pointerId);
+      const { ndcX, ndcY } = toNDC(e);
+      this.onPointerDown3D?.(ndcX, ndcY, e.clientX, e.clientY);
+    };
+    const onMove = (e) => {
+      const { ndcX, ndcY } = toNDC(e);
+      const res = this.onPointerMove3D?.(ndcX, ndcY, e.clientX, e.clientY);
+      if (onCustomMove) onCustomMove(res, e);
+    };
+    const onUp = () => {
+      this.onPointerUp3D?.();
+    };
+
+    stageEl.addEventListener('pointerdown', onDown);
+    stageEl.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+    this._registerCleanup(() => {
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      this.onPointerUp3D?.();
+    });
+  }
+
+  _stopPropagationOnHud(rootEl) {
+    if (!rootEl) return;
+    rootEl.querySelectorAll('.hud-interact-stop').forEach((el) => {
+      el.addEventListener('pointerdown', (e) => e.stopPropagation());
+    });
+  }
+
   openForge() {
     const ownedCount = Object.entries(gameState.state.ores).reduce(
       (sum, [id, count]) => (ORE_MAP[id] && count > 0 ? sum + count : sum),
@@ -90,15 +159,17 @@ export class ForgeAndEnhanceUI {
     this.stopAnimations();
     this.forgeSession = {
       step: 1,
-      heat: 18,
-      oreBatches: [], // [{ oreId, count }] max 5 distinct ore types, unlimited count per type
+      heat: 20,
+      oreBatches: [],
       moldType: 'weapon',
       template: GEAR_TEMPLATES.dao_gam,
+      pourQuality: 100,
       shapePoints: [],
       quenchDone: false,
       perfectionScore: 0,
       createdItem: null,
     };
+    this.onStartForge3D?.();
     this.modal.classList.remove('forge-sharpen-mode', 'forge-armor-mode');
     this.modal.classList.remove('hidden');
     this._renderForgeStep();
@@ -107,6 +178,7 @@ export class ForgeAndEnhanceUI {
 
   closeForge() {
     this.stopAnimations();
+    this.onCloseForge3D?.();
     this.modal.classList.remove('forge-sharpen-mode', 'forge-armor-mode');
     this.modal.classList.add('hidden');
     this.trialOverlay?.classList.add('hidden');
@@ -148,12 +220,12 @@ export class ForgeAndEnhanceUI {
     this._renderProgressBar();
 
     const titles = {
-      1: 'Bước 1/6: Thổi Lửa Bễ Lò (Giữ Vùng Mục Tiêu 3s)',
-      2: 'Bước 2/6: Chọn & Bỏ Quặng Vào Nồi Nấu (Tối đa 5 Loại)',
-      3: 'Bước 3/6: Đổ Kim Loại Lỏng Ra Khuôn',
-      4: 'Bước 4/6: Đập Phôi Định Hình (4 Nhát Búa 3D)',
-      5: `Bước 5/6: Hoàn Thiện (${s.template?.category === 'armor' ? 'Đập Canh Nhịp Giáp' : 'Mài Sắc Vũ Khí 10s'})`,
-      6: s.createdItem ? 'Bước 6/6: Thành Phẩm Rèn Hoàn Tất!' : 'Bước 6/6: Kéo Thả Nhúng Nước Tôi Thép',
+      1: 'Bước 1/6: Vuốt Quạt Gió 3D Thổi Lửa Lò (Giữ Vùng Xanh 3s)',
+      2: 'Bước 2/6: Thả Quặng Vào Chậu Nung 3D (Tối đa 5 Loại)',
+      3: 'Bước 3/6: Nghiêng Chậu Đổ Khuôn 3D (Canh Vùng Xanh)',
+      4: 'Bước 4/6: Chạm Trực Tiếp Lên Phôi 3D Đập 4 Búa',
+      5: `Bước 5/6: Hoàn Thiện 3D (${s.template?.category === 'armor' ? 'Đập Canh Nhịp Giáp' : 'Mài Sắc Vũ Khí 10s'})`,
+      6: s.createdItem ? 'Bước 6/6: Thành Phẩm Rèn Hoàn Tất!' : 'Bước 6/6: Kéo Xuống Nhúng Thùng Nước 3D',
     };
     this.stepTitle.textContent = titles[s.step] || 'Lò Rèn 6 Bước';
 
@@ -169,7 +241,7 @@ export class ForgeAndEnhanceUI {
   }
 
   // ============================================================================
-  // BƯỚC 1: THỔI LỬA BỄ LÒ (Thanh nhiệt dọc + Vùng mục tiêu cao + Giữ 3 giây)
+  // BƯỚC 1: VUỐT QUẠT GIÓ 3D TRỰC TIẾP TRONG CẢNH (Giữ nhiệt vùng xanh 3.0s)
   // ============================================================================
   _renderStep1Bellows() {
     const s = this.forgeSession;
@@ -178,49 +250,50 @@ export class ForgeAndEnhanceUI {
     const TARGET_MAX = 94;
     const REQUIRED_HOLD = 3.0;
 
+    this.modal.classList.add('forge-sharpen-mode');
+
     this.body.innerHTML = `
-      <div class="bellows-arena">
-        <div class="v-heat-col">
-          <strong style="font-size:11px;color:#4ADE80">Mục tiêu</strong>
-          <div class="v-heat-track">
-            <div class="v-heat-target" title="Vùng nhiệt 72% - 94%"></div>
-            <div class="v-heat-fill" id="v-heat-fill" style="height:${s.heat}%"></div>
-          </div>
-          <strong id="v-heat-pct" style="font-size:13px;color:#FBBF24">${Math.round(s.heat)}%</strong>
+      <div class="inworld-3d-stage" id="bellows-3d-stage">
+        <div class="inworld-top-pill hud-interact-stop" id="bellows-status">
+          ↕️ Chạm tay cầm <strong>Quạt Gió 3D</strong> bên trái và <strong>VUỐT LÊN / XUỐNG</strong> liên tục!
         </div>
 
-        <div class="bellows-center-pane">
-          <canvas id="bellows-canvas" width="290" height="190" class="mini-canvas"></canvas>
-          <div id="bellows-status" class="muted-text" style="font-weight:700">Thổi đều nhịp để đưa nhiệt lên vùng xanh & giữ 3.0s!</div>
+        <div class="inworld-bellows-left-hint">
+          <div class="swipe-gesture-badge">↕️ VUỐT<br/>LÊN/XUỐNG</div>
         </div>
 
-        <div class="bellows-right-pane">
-          <div style="font-size:12px;display:flex;justify-content:space-between">
-            <span>Giữ trong vùng (3s):</span>
-            <strong id="bellows-hold-txt" style="color:#4ADE80">0.0s / 3.0s</strong>
-          </div>
-          <div class="hold-progress-wrap">
-            <div class="hold-progress-fill" id="bellows-hold-fill"></div>
-          </div>
-
-          <div style="font-size:11px;display:flex;justify-content:space-between;color:#CBD5E1">
-            <span>Thể lực nhịp thổi:</span>
-            <strong id="bellows-stam-txt">100%</strong>
-          </div>
-          <div class="hold-progress-wrap" style="height:12px;border-color:rgba(56,189,248,0.45)">
-            <div class="hold-progress-fill" id="bellows-stam-fill" style="width:100%;background:#38BDF8"></div>
+        <div class="sharpen-left-dock hud-interact-stop" style="left:auto;right:max(10px, env(safe-area-inset-right));gap:10px;">
+          <div class="v-heat-col" style="flex:0 0 50px">
+            <strong style="font-size:10px;color:#4ADE80">Mục tiêu</strong>
+            <div class="v-heat-track" style="height:142px;width:26px">
+              <div class="v-heat-target"></div>
+              <div class="v-heat-fill" id="v-heat-fill" style="height:${s.heat}%"></div>
+            </div>
+            <strong id="v-heat-pct" style="font-size:12px;color:#FBBF24">${Math.round(s.heat)}%</strong>
           </div>
 
-          <button class="bellows-lever-pad" id="bellows-lever-pad">
-            <span style="font-size:20px">💨 BƠM BỄ LÒ</span>
-            <small style="font-weight:600;opacity:0.9">Chạm nhanh hoặc Vuốt xuống đều nhịp</small>
-          </button>
+          <div class="sharpen-side-stats" style="width:138px">
+            <div class="sharpen-stat-chip">
+              <small>Giữ nhiệt (3s)</small>
+              <strong id="bellows-hold-txt" style="color:#4ADE80">0.0s / 3.0s</strong>
+            </div>
+            <div class="hold-progress-wrap" style="height:14px">
+              <div class="hold-progress-fill" id="bellows-hold-fill"></div>
+            </div>
+            <div class="sharpen-stat-chip">
+              <small>Nhịp thổi</small>
+              <strong id="bellows-stam-txt" style="color:#38BDF8">100%</strong>
+            </div>
+            <div class="hold-progress-wrap" style="height:10px;border-color:rgba(56,189,248,0.45)">
+              <div class="hold-progress-fill" id="bellows-stam-fill" style="width:100%;background:#38BDF8"></div>
+            </div>
+            <small class="muted-text" style="font-size:10px;line-height:1.25">Kéo thẳng tay cầm bễ trên màn hình 3D để bơm gió vào lò</small>
+          </div>
         </div>
       </div>
     `;
 
-    const canvas = document.getElementById('bellows-canvas');
-    const ctx = canvas.getContext('2d');
+    const stageEl = document.getElementById('bellows-3d-stage');
     const heatFill = document.getElementById('v-heat-fill');
     const heatPct = document.getElementById('v-heat-pct');
     const statusEl = document.getElementById('bellows-status');
@@ -228,102 +301,50 @@ export class ForgeAndEnhanceUI {
     const holdFill = document.getElementById('bellows-hold-fill');
     const stamTxt = document.getElementById('bellows-stam-txt');
     const stamFill = document.getElementById('bellows-stam-fill');
-    const pad = document.getElementById('bellows-lever-pad');
+
+    this._stopPropagationOnHud(stageEl);
 
     let holdSec = 0;
     let stamina = 100;
-    let lastPumpMs = 0;
-    let bellowsCompress = 0; // 0..1 animation
-    let swipeStartY = null;
-    let swipeTriggered = false;
-    const embers = [];
-    const gusts = [];
+    let lastSoundMs = 0;
+    let lastInhaleMs = 0;
+    let missNoticeTimer = 0;
 
-    const triggerPump = (powerMul = 1, isSwipeBoost = false) => {
-      if (!this.forgeSession || this.forgeSession.step !== 1) return;
-      const now = performance.now();
-      const gap = lastPumpMs > 0 ? now - lastPumpMs : 250;
-      bellowsCompress = 1.0;
-
-      if (isSwipeBoost) {
-        // Reward smooth swipe continuation on the same touch without spam penalty
-        lastPumpMs = now;
-        stamina = Math.min(100, stamina + 4);
-        s.heat = Math.min(100, s.heat + 6.5 * powerMul);
-        sound.playBellows();
-        return;
-      }
-
-      lastPumpMs = now;
-
-      // Rhythm check: < 90ms frantic tapping drains stamina & causes chaotic slip
-      if (gap < 90) {
-        stamina = Math.max(0, stamina - 16);
-        s.heat = Math.max(8, s.heat - 5.0);
-        sound.playBellowsPenalty();
-        statusEl.textContent = '⚠️ Thổi loạn nhịp! Hãy giữ nhịp đều tay!';
-        statusEl.style.color = '#F87171';
-        window.AndroidBridge?.vibrate?.(30, 170);
-        return;
-      }
-
-      if (stamina < 18) {
-        s.heat = Math.max(8, s.heat - 2);
-        sound.playBellowsPenalty();
-        statusEl.textContent = '🥵 Mất sức! Nghỉ nửa giây rồi thổi đều!';
-        statusEl.style.color = '#FBBF24';
-        return;
-      }
-
-      // Optimal rhythm (110..360ms) gives strong boost & minimal stamina drain
-      const inOptimal = gap >= 110 && gap <= 360;
-      const gain = (inOptimal ? 13.0 : 9.6) * powerMul;
-      stamina = Math.max(0, stamina - (inOptimal ? 3.5 : 6.5));
-      s.heat = Math.min(100, s.heat + gain);
-
-      sound.playBellows();
-      window.AndroidBridge?.vibrate?.(14, 95);
-
-      for (let i = 0; i < 4; i++) {
-        gusts.push({ x: 112, y: 128 + (Math.random() - 0.5) * 10, vx: 3.6 + Math.random() * 2, life: 22 });
-      }
-      for (let i = 0; i < 5; i++) {
-        embers.push({
-          x: 185 + Math.random() * 70,
-          y: 138,
-          vx: (Math.random() - 0.5) * 1.8,
-          vy: -1.8 - Math.random() * 2.5,
-          life: 28,
-        });
-      }
-    };
-
-    const onDown = (e) => {
-      e.preventDefault();
-      swipeStartY = e.clientY;
-      swipeTriggered = false;
-      pad.classList.add('pumping');
-      triggerPump(1.0, false);
-    };
-    const onMove = (e) => {
-      if (swipeStartY !== null && !swipeTriggered && Math.abs(e.clientY - swipeStartY) > 28) {
-        swipeTriggered = true;
-        triggerPump(1.0, true);
-      }
-    };
-    const onUp = () => {
-      swipeStartY = null;
-      pad.classList.remove('pumping');
-    };
-
-    pad.addEventListener('pointerdown', onDown);
-    pad.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
-    window.addEventListener('pointercancel', onUp);
-    this._registerCleanup(() => {
-      window.removeEventListener('pointerup', onUp);
-      window.removeEventListener('pointercancel', onUp);
+    this.onStartStep1Bellows3D?.({
+      onSwipeStroke: (amount, dir) => {
+        if (!this.forgeSession || this.forgeSession.step !== 1) return;
+        const now = performance.now();
+        if (dir === 'down') {
+          if (stamina < 10) {
+            statusEl.innerHTML = '🥵 Mất sức nhẹ! Kéo lên hít gió rồi vuốt xuống!';
+            statusEl.style.color = '#FBBF24';
+            return;
+          }
+          const boost = Math.min(18, amount * 48);
+          s.heat = Math.min(100, s.heat + boost);
+          stamina = Math.max(0, stamina - amount * 14);
+          if (now - lastSoundMs > 135) {
+            lastSoundMs = now;
+            sound.playBellows();
+            window.AndroidBridge?.vibrate?.(12, 90);
+          }
+        } else {
+          // Upward stroke opens bellows & recovers rhythm stamina cleanly
+          stamina = Math.min(100, stamina + amount * 28);
+          if (now - lastInhaleMs > 170) {
+            lastInhaleMs = now;
+            sound.playBellowsInhale();
+          }
+        }
+      },
+      onMissTap: () => {
+        missNoticeTimer = 1.6;
+        statusEl.innerHTML = '👆 Hãy chạm trực tiếp vào <strong>Quạt Gió 3D</strong> phát sáng bên trái rồi vuốt!';
+        statusEl.style.color = '#FDE047';
+      },
     });
+
+    this._bind3DPointerStage(stageEl);
 
     let last = performance.now();
     const loop = (now) => {
@@ -331,114 +352,42 @@ export class ForgeAndEnhanceUI {
       const dt = Math.min(0.06, (now - last) / 1000);
       last = now;
 
-      // Rapid heat decay when idle, plus stamina recovery
-      const coolRate = s.heat > 65 ? 27 : 20;
-      s.heat = Math.max(5, s.heat - coolRate * dt);
-      stamina = Math.min(100, stamina + dt * 26);
-      bellowsCompress = Math.max(0, bellowsCompress - dt * 5.2);
+      const coolRate = s.heat > 65 ? 24 : 18;
+      s.heat = Math.max(6, s.heat - coolRate * dt);
+      stamina = Math.min(100, stamina + dt * 24);
+      if (missNoticeTimer > 0) missNoticeTimer -= dt;
 
-      // Overheat soft pushback
+      this.onUpdateBellowsHeat3D?.(s.heat);
+
       if (s.heat > TARGET_MAX) {
-        statusEl.textContent = '🔥 Quá nóng (>94%)! Giảm nhẹ nhịp!';
-        statusEl.style.color = '#FB923C';
-        holdSec = Math.max(0, holdSec - dt * 0.45);
+        holdSec = Math.max(0, holdSec - dt * 0.4);
+        if (missNoticeTimer <= 0) {
+          statusEl.innerHTML = '🔥 Quá nóng (>94%)! Giảm nhẹ nhịp vuốt!';
+          statusEl.style.color = '#FB923C';
+        }
       } else if (s.heat >= TARGET_MIN) {
         holdSec = Math.min(REQUIRED_HOLD, holdSec + dt);
-        statusEl.textContent = '✅ Tuyệt vời! Giữ nguyên nhịp trong vùng xanh!';
-        statusEl.style.color = '#4ADE80';
+        if (missNoticeTimer <= 0) {
+          statusEl.innerHTML = '✅ Chuẩn! Giữ đều nhịp trong vùng xanh!';
+          statusEl.style.color = '#4ADE80';
+        }
       } else {
-        holdSec = Math.max(0, holdSec - dt * 0.65);
-        if (s.heat < 25) {
-          statusEl.textContent = '💨 Lửa sắp tắt! Thổi nhanh & đều nhịp!';
-          statusEl.style.color = '#CBD5E1';
+        holdSec = Math.max(0, holdSec - dt * 0.6);
+        if (missNoticeTimer <= 0) {
+          statusEl.innerHTML =
+            s.heat < 30
+              ? '💨 Vuốt tay cầm Quạt Gió 3D lên / xuống để thổi bùng lửa lò!'
+              : '🔥 Tiếp tục vuốt đều lên vùng xanh (72%-94%)!';
+          statusEl.style.color = '#F8FAFC';
         }
       }
 
-      // DOM sync
       heatFill.style.height = `${s.heat}%`;
       heatPct.textContent = `${Math.round(s.heat)}%`;
       holdTxt.textContent = `${holdSec.toFixed(1)}s / ${REQUIRED_HOLD.toFixed(1)}s`;
       holdFill.style.width = `${(holdSec / REQUIRED_HOLD) * 100}%`;
       stamTxt.textContent = `${Math.round(stamina)}%`;
       stamFill.style.width = `${stamina}%`;
-
-      // Canvas Draw: Bellows Pipe + Coal Hearth + Dynamic Flames
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-
-      // Stone hearth background
-      ctx.fillStyle = '#292524';
-      ctx.fillRect(148, 128, 128, 52);
-      ctx.fillStyle = '#44403C';
-      ctx.fillRect(142, 120, 140, 12);
-
-      // Glowing coals bed
-      const glowAlpha = 0.25 + (s.heat / 100) * 0.75;
-      ctx.fillStyle = `rgba(255, 90, 20, ${glowAlpha})`;
-      ctx.fillRect(156, 124, 112, 18);
-
-      // Animated flames scaled by heat
-      const flameH = 14 + (s.heat / 100) * 92;
-      for (let f = 0; f < 5; f++) {
-        const fx = 168 + f * 22 + Math.sin(now * 0.012 + f) * 4;
-        const fh = flameH * (0.78 + Math.sin(now * 0.018 + f * 1.7) * 0.22);
-        const grad = ctx.createLinearGradient(fx, 128, fx, 128 - fh);
-        grad.addColorStop(0, '#EA580C');
-        grad.addColorStop(0.55, '#FACC15');
-        grad.addColorStop(1, 'rgba(254, 240, 138, 0)');
-        ctx.fillStyle = grad;
-        ctx.beginPath();
-        ctx.moveTo(fx - 13, 128);
-        ctx.quadraticCurveTo(fx - 5, 128 - fh * 0.6, fx, 128 - fh);
-        ctx.quadraticCurveTo(fx + 5, 128 - fh * 0.6, fx + 13, 128);
-        ctx.fill();
-      }
-
-      // Bellows Nozzle & Leather Accordion on Left
-      ctx.fillStyle = '#64748B';
-      ctx.fillRect(92, 126, 62, 10);
-      const compY = bellowsCompress * 16;
-      ctx.fillStyle = '#7C2D12';
-      ctx.beginPath();
-      ctx.moveTo(20, 78 + compY);
-      ctx.lineTo(94, 114);
-      ctx.lineTo(94, 146);
-      ctx.lineTo(20, 154);
-      ctx.closePath();
-      ctx.fill();
-      ctx.strokeStyle = '#D97706';
-      ctx.lineWidth = 3;
-      ctx.stroke();
-
-      // Air gusts
-      for (let i = gusts.length - 1; i >= 0; i--) {
-        const g = gusts[i];
-        g.x += g.vx;
-        g.life -= 1;
-        if (g.life <= 0) {
-          gusts.splice(i, 1);
-          continue;
-        }
-        ctx.strokeStyle = `rgba(186, 230, 253, ${g.life / 22})`;
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.moveTo(g.x, g.y);
-        ctx.lineTo(g.x + 14, g.y);
-        ctx.stroke();
-      }
-
-      // Sparks/Embers
-      for (let i = embers.length - 1; i >= 0; i--) {
-        const em = embers[i];
-        em.x += em.vx;
-        em.y += em.vy;
-        em.life -= 1;
-        if (em.life <= 0) {
-          embers.splice(i, 1);
-          continue;
-        }
-        ctx.fillStyle = `rgba(253, 224, 71, ${em.life / 28})`;
-        ctx.fillRect(em.x, em.y, 4, 4);
-      }
 
       if (holdSec >= REQUIRED_HOLD) {
         sound.playEnhanceSuccess(2);
@@ -454,10 +403,40 @@ export class ForgeAndEnhanceUI {
   }
 
   // ============================================================================
-  // BƯỚC 2: CHỌN & BỎ QUẶNG VÀO NỒI NẤU (Tối đa 5 loại quặng, không giới hạn SL)
+  // BƯỚC 2: BỎ QUẶNG VÀO CHẬU NUNG 3D (Rơi vật lý + Kẹp sắt đưa vào lò)
   // ============================================================================
   _renderStep2Crucible() {
+    this.modal.classList.add('forge-sharpen-mode');
+    this.onStartStep2Crucible3D?.();
+
+    this.body.innerHTML = `
+      <div class="inworld-3d-stage" id="crucible-3d-stage">
+        <div class="crucible-floating-dock hud-interact-stop" id="crucible-floating-dock"></div>
+        <div class="inworld-top-pill" id="crucible-3d-hint" style="right:14px;left:auto;transform:none;">
+          🍲 Nhìn từ trên cao xuống Chậu Nung 3D — Chạm quặng để thả rơi vào chậu!
+        </div>
+      </div>
+    `;
+
+    this._stopPropagationOnHud(document.getElementById('crucible-3d-stage'));
+    this._updateStep2DrawerDOM(false);
+  }
+
+  _updateStep2DrawerDOM(smelting = false) {
     const s = this.forgeSession;
+    const dock = document.getElementById('crucible-floating-dock');
+    const hintEl = document.getElementById('crucible-3d-hint');
+    if (!s || !dock) return;
+
+    if (smelting) {
+      dock.classList.add('smelting-dim');
+      if (hintEl) {
+        hintEl.innerHTML = '🔥 Kẹp sắt 3D đang gắp Chậu Nung đưa vào Lò Than làm tan chảy quặng...';
+        hintEl.style.color = '#FDE047';
+      }
+      return;
+    }
+
     const ownedOres = Object.entries(gameState.state.ores)
       .filter(([id, count]) => count > 0 && Boolean(ORE_MAP[id]))
       .map(([id, count]) => ({ ...ORE_MAP[id], count }));
@@ -469,111 +448,102 @@ export class ForgeAndEnhanceUI {
     const probTable = gameState.getMoldProbabilityTable(s.moldType, Math.max(1, totalOreCount));
     const maxPct = Math.max(...probTable.map((p) => p.pct));
 
-    this.body.innerHTML = `
-      <div class="mold-grid">
-        <div class="mold-panel">
-          <div style="display:flex;justify-content:space-between;align-items:center">
-            <h4>🎒 Túi Quặng</h4>
-            <small class="muted-text">Chạm để thêm vào nồi</small>
-          </div>
-          <div class="ore-picker-list">
-            ${ownedOres
-              .map((o) => {
-                const used = getBatch(o.id)?.count || 0;
-                const avail = o.count - used;
-                const r = RARITIES[o.rarity] || RARITIES.common;
-                const fullTypes = s.oreBatches.length >= 5 && used === 0;
-                return `<button class="ore-chip" data-add-ore="${o.id}" ${avail <= 0 || fullTypes ? 'disabled' : ''} style="border-color:${r.border}">
-                  <span class="dot" style="background:${o.color}"></span>
-                  <span>${o.name}</span>
-                  <small>x${avail}</small>
-                </button>`;
-              })
-              .join('')}
-          </div>
+    dock.innerHTML = `
+      <div class="crucible-dock-section">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <strong style="font-size:12px;color:#FED7AA">🎒 Túi Quặng</strong>
+          <small class="muted-text" style="font-size:10px">Chạm để thả vào chậu 3D</small>
         </div>
-
-        <div class="mold-panel">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">
-            <h4>🍲 Nồi Nấu (${s.oreBatches.length}/5 loại)</h4>
-            <strong style="font-size:12px;color:#FBBF24">Tổng: ${totalOreCount} quặng</strong>
-          </div>
-
-          <div class="crucible-slots">
-            ${[0, 1, 2, 3, 4]
-              .map((idx) => {
-                const batch = s.oreBatches[idx];
-                if (!batch) {
-                  return `<div class="crucible-slot-row"><span class="muted-text">Ô #${idx + 1}: Trống</span></div>`;
-                }
-                const ore = ORE_MAP[batch.oreId];
-                const maxOwned = gameState.state.ores[batch.oreId] || 0;
-                const pctLabel = formatAlloyPct(pctMap[batch.oreId] || 0);
-                return `
-                  <div class="crucible-slot-row filled" style="border-color:${ore.color}">
-                    <span style="display:flex;align-items:center;gap:5px;font-weight:700;color:${ore.color};flex-wrap:wrap">
-                      <span class="dot" style="background:${ore.color}"></span>${ore.name}
-                      <span class="ore-pct-badge">${pctLabel}</span>
-                      <small style="color:#94A3B8">/${maxOwned}</small>
-                    </span>
-                    <div class="qty-controls">
-                      <button class="qty-btn" data-qty-delta="${idx}:-5">-5</button>
-                      <button class="qty-btn" data-qty-delta="${idx}:-1">-</button>
-                      <span class="qty-val">${batch.count}</span>
-                      <button class="qty-btn" data-qty-delta="${idx}:1">+</button>
-                      <button class="qty-btn" data-qty-delta="${idx}:5">+5</button>
-                      <button class="qty-btn danger" data-qty-remove="${idx}">✕</button>
-                    </div>
-                  </div>
-                `;
-              })
-              .join('')}
-          </div>
-
-          ${
-            totalOreCount > 0
-              ? `
-            <div class="alloy-preview-strip">
-              <div class="alloy-swatch" style="background:linear-gradient(135deg,${alloy.primaryColor},${alloy.secondaryColor});box-shadow:0 0 10px ${alloy.emissiveColor}"></div>
-              <div style="flex:1;min-width:0">
-                <div style="font-size:10px;color:#94A3B8">🎨 Hợp Kim Pha Trộn (Bóng ${(alloy.alloyMetalness * 100).toFixed(0)}%)</div>
-                <div style="font-weight:700;color:#F8FAFC;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${alloy.compositionText}</div>
-              </div>
-            </div>
-          `
-              : ''
-          }
-
-          <div class="mold-type-row">
-            <button class="tab-pill ${s.moldType === 'weapon' ? 'active' : ''}" data-mtype="weapon">⚔️ Nhánh Vũ Khí</button>
-            <button class="tab-pill ${s.moldType === 'armor' ? 'active' : ''}" data-mtype="armor">🛡️ Nhánh Giáp</button>
-          </div>
-
-          <div class="prob-corner-box">
-            <div style="display:flex;justify-content:space-between;font-size:11px;color:#FDE68A">
-              <strong>📊 Dự Đoán Tỉ Lệ (%) theo Tổng Quặng</strong>
-              <span>${totalOreCount === 0 ? 'Bỏ quặng vào nồi' : `${totalOreCount} quặng`}</span>
-            </div>
-            <div class="prob-grid">
-              ${probTable
-                .map(
-                  (row) => `<div class="prob-pill ${row.pct === maxPct && totalOreCount > 0 ? 'top' : ''}">
-                    <span>${row.template.name}</span>
-                    <strong>${row.pct}%</strong>
-                  </div>`
-                )
-                .join('')}
-            </div>
-          </div>
-
-          <button class="big-action-btn orange" id="btn-melt-crucible" ${totalOreCount === 0 ? 'disabled' : ''}>
-            🔥 NUNG CHẢY & ĐỔ KHUÔN (${totalOreCount} Quặng)
-          </button>
+        <div class="ore-picker-list compact">
+          ${ownedOres
+            .map((o) => {
+              const used = getBatch(o.id)?.count || 0;
+              const avail = o.count - used;
+              const r = RARITIES[o.rarity] || RARITIES.common;
+              const fullTypes = s.oreBatches.length >= 5 && used === 0;
+              return `<button class="ore-chip" data-add-ore="${o.id}" ${avail <= 0 || fullTypes ? 'disabled' : ''} style="border-color:${r.border}">
+                <span class="dot" style="background:${o.color}"></span>
+                <span>${o.name}</span>
+                <small>x${avail}</small>
+              </button>`;
+            })
+            .join('')}
         </div>
       </div>
+
+      <div class="crucible-dock-section">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <strong style="font-size:12px;color:#FDE68A">🍲 Trong Chậu (${s.oreBatches.length}/5 loại)</strong>
+          <strong style="font-size:11px;color:#FBBF24">Tổng: ${totalOreCount}</strong>
+        </div>
+        <div class="crucible-slots compact">
+          ${
+            s.oreBatches.length === 0
+              ? '<div class="crucible-slot-row"><span class="muted-text">Chậu đang trống — hãy chọn quặng ở trên</span></div>'
+              : s.oreBatches
+                  .map((batch, idx) => {
+                    const ore = ORE_MAP[batch.oreId];
+                    const pctLabel = formatAlloyPct(pctMap[batch.oreId] || 0);
+                    return `
+                      <div class="crucible-slot-row filled" style="border-color:${ore.color}">
+                        <span style="display:flex;align-items:center;gap:4px;font-weight:700;color:${ore.color}">
+                          <span class="dot" style="background:${ore.color}"></span>${ore.name}
+                          <span class="ore-pct-badge">${pctLabel}</span>
+                        </span>
+                        <div class="qty-controls">
+                          <button class="qty-btn" data-qty-delta="${idx}:-5">-5</button>
+                          <button class="qty-btn" data-qty-delta="${idx}:-1">-</button>
+                          <span class="qty-val">${batch.count}</span>
+                          <button class="qty-btn" data-qty-delta="${idx}:1">+</button>
+                          <button class="qty-btn" data-qty-delta="${idx}:5">+5</button>
+                          <button class="qty-btn danger" data-qty-remove="${idx}">✕</button>
+                        </div>
+                      </div>
+                    `;
+                  })
+                  .join('')
+          }
+        </div>
+      </div>
+
+      ${
+        totalOreCount > 0
+          ? `<div class="alloy-preview-strip">
+              <div class="alloy-swatch" style="background:linear-gradient(135deg,${alloy.primaryColor},${alloy.secondaryColor});box-shadow:0 0 8px ${alloy.emissiveColor}"></div>
+              <div style="flex:1;min-width:0;font-size:10px">
+                <div style="color:#94A3B8">🎨 Hợp Kim (Bóng ${(alloy.alloyMetalness * 100).toFixed(0)}%)</div>
+                <div style="font-weight:700;color:#F8FAFC;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${alloy.compositionText}</div>
+              </div>
+            </div>`
+          : ''
+      }
+
+      <div class="mold-type-row">
+        <button class="tab-pill ${s.moldType === 'weapon' ? 'active' : ''}" data-mtype="weapon">⚔️ Vũ Khí</button>
+        <button class="tab-pill ${s.moldType === 'armor' ? 'active' : ''}" data-mtype="armor">🛡️ Giáp</button>
+      </div>
+
+      <div class="prob-corner-box">
+        <div class="prob-grid">
+          ${probTable
+            .map(
+              (row) => `<div class="prob-pill ${row.pct === maxPct && totalOreCount > 0 ? 'top' : ''}">
+                <span>${row.template.name}</span>
+                <strong>${row.pct}%</strong>
+              </div>`
+            )
+            .join('')}
+        </div>
+      </div>
+
+      <button class="big-action-btn orange" id="btn-melt-crucible" ${totalOreCount === 0 ? 'disabled' : ''}>
+        🔥 NUNG CHẢY VÀO LÒ (${totalOreCount} Quặng)
+      </button>
     `;
 
-    this.body.querySelectorAll('[data-add-ore]').forEach((btn) => {
+    this.onSyncCrucibleOres3D?.(s.oreBatches);
+
+    dock.querySelectorAll('[data-add-ore]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const oreId = btn.dataset.addOre;
         const owned = gameState.state.ores[oreId] || 0;
@@ -583,12 +553,11 @@ export class ForgeAndEnhanceUI {
         } else if (s.oreBatches.length < 5 && owned > 0) {
           s.oreBatches.push({ oreId, count: 1 });
         }
-        sound.playCoins();
-        this._renderStep2Crucible();
+        this._updateStep2DrawerDOM(false);
       });
     });
 
-    this.body.querySelectorAll('[data-qty-delta]').forEach((btn) => {
+    dock.querySelectorAll('[data-qty-delta]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const [idxStr, deltaStr] = btn.dataset.qtyDelta.split(':');
         const idx = Number(idxStr);
@@ -597,27 +566,23 @@ export class ForgeAndEnhanceUI {
         if (!batch) return;
         const maxOwned = gameState.state.ores[batch.oreId] || 0;
         const next = Math.min(maxOwned, batch.count + delta);
-        if (next <= 0) {
-          s.oreBatches.splice(idx, 1);
-        } else {
-          batch.count = next;
-        }
-        sound.playCoins();
-        this._renderStep2Crucible();
+        if (next <= 0) s.oreBatches.splice(idx, 1);
+        else batch.count = next;
+        this._updateStep2DrawerDOM(false);
       });
     });
 
-    this.body.querySelectorAll('[data-qty-remove]').forEach((btn) => {
+    dock.querySelectorAll('[data-qty-remove]').forEach((btn) => {
       btn.addEventListener('click', () => {
         s.oreBatches.splice(Number(btn.dataset.qtyRemove), 1);
-        this._renderStep2Crucible();
+        this._updateStep2DrawerDOM(false);
       });
     });
 
-    this.body.querySelectorAll('[data-mtype]').forEach((btn) => {
+    dock.querySelectorAll('[data-mtype]').forEach((btn) => {
       btn.addEventListener('click', () => {
         s.moldType = btn.dataset.mtype;
-        this._renderStep2Crucible();
+        this._updateStep2DrawerDOM(false);
       });
     });
 
@@ -626,75 +591,92 @@ export class ForgeAndEnhanceUI {
       s.template = gameState.rollTemplateFromBranch(s.moldType, totalOreCount);
       sound.playPourMolten();
       window.AndroidBridge?.vibrate?.(35, 130);
-      s.step = 3;
-      this._renderForgeStep();
+      this._updateStep2DrawerDOM(true);
+      this.onSmeltCrucible3D?.(alloy, () => {
+        if (!this.forgeSession || this.forgeSession.step !== 2) return;
+        this.forgeSession.step = 3;
+        this._renderForgeStep();
+      });
     });
   }
 
   // ============================================================================
-  // BƯỚC 3: ĐỔ KIM LOẠI LỎNG RA KHUÔN (Kéo thanh trượt nghiêng nồi sôi)
+  // BƯỚC 3: ĐỔ KHUÔN 3D VỚI VÙNG XANH NGẪU NHIÊN (Tràn khuôn / Nguội dần)
   // ============================================================================
   _renderStep3PourMolten() {
     const s = this.forgeSession;
     const alloy = computeAlloyProfile(s.oreBatches);
-    const moltenColor = alloy.primaryColor || '#FB923C';
-    const moltenAccent = alloy.secondaryColor || '#FACC15';
-    const moltenGlow = alloy.emissiveColor || '#F97316';
+
+    // Random green target tilt zone per forge session (e.g. 34%..58%, width 18%)
+    const greenMin = 0.34 + Math.random() * 0.24;
+    const greenMax = greenMin + 0.18;
+
+    this.modal.classList.add('forge-sharpen-mode');
+    this.onStartStep3Pour3D?.({ template: s.template, alloy, greenMin, greenMax });
 
     this.body.innerHTML = `
-      <div class="landscape-split">
-        <div class="landscape-pane" style="flex:1.25 1 280px">
-          <canvas id="pour-canvas" width="400" height="195" class="mini-canvas"></canvas>
+      <div class="inworld-3d-stage" id="pour-3d-stage">
+        <div class="inworld-top-pill hud-interact-stop" id="pour-hint">
+          🏺 Nghiêng chậu 3D giữ trong <strong>VÙNG XANH</strong> để rót chuẩn vào khuôn <strong>${s.template.name}</strong>!
         </div>
-        <div class="landscape-pane" style="flex:1 1 220px">
-          <div style="font-size:13px">Khuôn mục tiêu: <strong style="color:#FBBF24">${s.template.name}</strong></div>
-          <p class="muted-text" id="pour-hint">Kéo thanh trượt sang phải hoặc giữ nút để nghiêng nồi rót từ từ!</p>
-          <div class="heat-gauge-wrap" style="height:22px">
+
+        <div class="pour-floating-hud hud-interact-stop">
+          <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px">
+            <span>Khuôn: <strong style="color:#FBBF24">${s.template.name}</strong></span>
+            <span>Chất lượng: <strong id="pour-qual-lbl" style="color:#34D399">100%</strong></span>
+          </div>
+
+          <div class="heat-gauge-wrap" style="height:20px;max-width:none">
             <div class="heat-gauge-fill" id="pour-fill-bar" style="width:0%;background:linear-gradient(90deg,#f97316,#facc15)"></div>
             <span class="heat-gauge-label" id="pour-fill-lbl">Độ đầy khuôn: 0%</span>
           </div>
-          <label style="font-size:12px;width:100%">
-            <span>Độ nghiêng nồi: <strong id="pour-tilt-lbl">0°</strong></span>
-            <input type="range" id="pour-tilt-slider" class="pour-slider" min="0" max="100" value="0" />
-          </label>
-          <button class="big-action-btn orange" id="btn-hold-tilt">🏺 GIỮ ĐỂ NGHIÊNG NỒI RÓT</button>
+
+          <div style="font-size:11px;display:flex;justify-content:space-between;color:#CBD5E1">
+            <span>Góc nghiêng chậu 3D: <strong id="pour-tilt-lbl" style="color:#FDE047">0°</strong></span>
+            <span style="color:#4ADE80">Mục tiêu: ${Math.round(greenMin * 81)}°–${Math.round(greenMax * 81)}°</span>
+          </div>
+
+          <div class="pour-tilt-meter">
+            <div class="pour-zone-cool" style="left:16%;width:${(greenMin - 0.16) * 100}%"></div>
+            <div class="pour-zone-green" style="left:${greenMin * 100}%;width:${(greenMax - greenMin) * 100}%"></div>
+            <div class="pour-zone-overflow" style="left:${greenMax * 100}%;width:${(1 - greenMax) * 100}%"></div>
+            <div class="pour-tilt-needle" id="pour-tilt-needle" style="left:0%"></div>
+          </div>
+
+          <input type="range" id="pour-tilt-slider" class="pour-slider" style="max-width:none" min="0" max="100" value="0" />
+          <small class="muted-text" style="font-size:10px;text-align:center">Kéo thanh trượt hoặc vuốt lên/xuống trên màn hình 3D để nghiêng chậu</small>
         </div>
       </div>
     `;
 
-    const canvas = document.getElementById('pour-canvas');
-    const ctx = canvas.getContext('2d');
+    const stageEl = document.getElementById('pour-3d-stage');
     const slider = document.getElementById('pour-tilt-slider');
+    const needle = document.getElementById('pour-tilt-needle');
     const tiltLbl = document.getElementById('pour-tilt-lbl');
     const fillBar = document.getElementById('pour-fill-bar');
     const fillLbl = document.getElementById('pour-fill-lbl');
+    const qualLbl = document.getElementById('pour-qual-lbl');
     const hintEl = document.getElementById('pour-hint');
-    const holdBtn = document.getElementById('btn-hold-tilt');
 
-    let tiltVal = 0; // 0..100
-    let moldFill = 0; // 0..100
-    let cooledDone = false;
-    let coolTimer = 0;
-    let holdingBtn = false;
+    this._stopPropagationOnHud(stageEl);
+
+    let tiltNorm = 0; // 0..1
+    let fillNorm = 0; // 0..1
+    let coolRatio = 0;
+    let overflowPenalty = 0;
+    let coolPenalty = 0;
+    let finishing = false;
     let bubbleAcc = 0;
-    const bubbles = [];
-    const splashes = [];
 
     slider.addEventListener('input', () => {
-      tiltVal = Number(slider.value);
+      if (finishing) return;
+      tiltNorm = Number(slider.value) / 100;
     });
-    holdBtn.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
-      holdingBtn = true;
-    });
-    const stopHold = () => {
-      holdingBtn = false;
-    };
-    window.addEventListener('pointerup', stopHold);
-    window.addEventListener('pointercancel', stopHold);
-    this._registerCleanup(() => {
-      window.removeEventListener('pointerup', stopHold);
-      window.removeEventListener('pointercancel', stopHold);
+
+    this._bind3DPointerStage(stageEl, (deltaNorm) => {
+      if (finishing || typeof deltaNorm !== 'number') return;
+      tiltNorm = Math.max(0, Math.min(1, tiltNorm + deltaNorm));
+      slider.value = Math.round(tiltNorm * 100);
     });
 
     let last = performance.now();
@@ -703,166 +685,66 @@ export class ForgeAndEnhanceUI {
       const dt = Math.min(0.06, (now - last) / 1000);
       last = now;
 
-      if (holdingBtn && moldFill < 100) {
-        tiltVal = Math.min(82, tiltVal + dt * 65);
-        slider.value = Math.round(tiltVal);
-      } else if (!holdingBtn && moldFill >= 100) {
-        tiltVal = Math.max(0, tiltVal - dt * 75);
-        slider.value = Math.round(tiltVal);
-      }
-
-      const angleDeg = Math.round((tiltVal / 100) * 72);
-      tiltLbl.textContent = `${angleDeg}°`;
-
-      // Boiling bubbles in crucible
-      bubbleAcc += dt;
-      if (bubbleAcc > 0.14 && moldFill < 100) {
-        bubbleAcc = 0;
-        bubbles.push({
-          x: -22 + Math.random() * 44,
-          y: -12,
-          r: 3 + Math.random() * 4,
-          life: 24,
-        });
-        if (Math.random() < 0.35) sound.playBubble();
-      }
-
-      // Pouring logic
-      const pouring = tiltVal >= 28 && moldFill < 100;
-      if (pouring) {
-        const rate = tiltVal > 88 ? 42 : 24 + ((tiltVal - 28) / 60) * 14;
-        moldFill = Math.min(100, moldFill + rate * dt);
-        if (tiltVal > 90) {
-          hintEl.textContent = '⚠️ Rót quá dốc! Nghiêng nhẹ tay để tránh văng xỉ!';
-          hintEl.style.color = '#FB923C';
-        } else {
-          hintEl.textContent = '✨ Đang rót dòng kim loại nóng chảy vào khuôn...';
-          hintEl.style.color = '#FDE047';
-        }
-        if (Math.random() < 0.45) {
-          splashes.push({
-            x: 245 + (Math.random() - 0.5) * 18,
-            y: 145 - (moldFill / 100) * 16,
-            vx: (Math.random() - 0.5) * 3.2,
-            vy: -1.5 - Math.random() * 2.5,
-            life: 20,
-          });
+      let zoneState = 'idle';
+      if (!finishing) {
+        if (tiltNorm >= 0.16 && fillNorm < 1) {
+          if (tiltNorm > greenMax) {
+            zoneState = 'overflow';
+            fillNorm = Math.min(1, fillNorm + 0.35 * dt);
+            overflowPenalty = Math.min(42, overflowPenalty + 22 * dt);
+            hintEl.innerHTML = '⚠️ <strong>NGHIÊNG QUÁ DỐC!</strong> Kim loại tràn văng ra khỏi khuôn!';
+            hintEl.style.color = '#FB7185';
+          } else if (tiltNorm >= greenMin) {
+            zoneState = 'green';
+            fillNorm = Math.min(1, fillNorm + 0.29 * dt);
+            coolRatio = Math.max(0, coolRatio - 0.12 * dt);
+            hintEl.innerHTML = '✅ <strong>HOÀN HẢO!</strong> Dòng kim loại nóng chảy rót chuẩn vào khuôn!';
+            hintEl.style.color = '#4ADE80';
+          } else {
+            zoneState = 'cool';
+            fillNorm = Math.min(1, fillNorm + 0.13 * dt);
+            coolRatio = Math.min(1, coolRatio + 0.32 * dt);
+            coolPenalty = Math.min(35, coolPenalty + 14 * dt);
+            hintEl.innerHTML = '❄️ <strong>RÓT QUÁ CHẬM!</strong> Kim loại nguội dần — nghiêng vào vùng xanh!';
+            hintEl.style.color = '#38BDF8';
+          }
+          bubbleAcc += dt;
+          if (bubbleAcc > 0.18) {
+            bubbleAcc = 0;
+            sound.playBubble();
+          }
+        } else if (fillNorm < 1) {
+          hintEl.innerHTML = '🏺 Kéo thanh trượt hoặc vuốt xuống để nghiêng chậu vào <strong>Vùng Xanh</strong>!';
+          hintEl.style.color = '#F8FAFC';
         }
       }
 
-      if (moldFill >= 100 && !cooledDone) {
-        coolTimer += dt;
-        hintEl.textContent = '❄️ Đang nguội bớt thành phôi rắn...';
+      const qual = Math.max(40, Math.round(100 - overflowPenalty - coolPenalty));
+      s.pourQuality = qual;
+
+      this.onUpdatePour3D?.({ tiltNorm, fillNorm, coolRatio, zoneState });
+
+      needle.style.left = `${tiltNorm * 100}%`;
+      tiltLbl.textContent = `${Math.round(tiltNorm * 81)}°`;
+      fillBar.style.width = `${fillNorm * 100}%`;
+      fillLbl.textContent = `Độ đầy khuôn: ${Math.round(fillNorm * 100)}%`;
+      qualLbl.textContent = `${qual}%`;
+      qualLbl.style.color = qual >= 85 ? '#34D399' : qual >= 65 ? '#FBBF24' : '#F87171';
+
+      if (fillNorm >= 1 && !finishing) {
+        finishing = true;
+        tiltNorm = 0;
+        slider.value = 0;
+        slider.disabled = true;
+        hintEl.innerHTML = '❄️ Khuôn đã đầy! Đang làm nguội tạo phôi rắn để đưa lên Đe...';
         hintEl.style.color = '#34D399';
-        if (coolTimer >= 0.9) {
-          cooledDone = true;
+        this.onFinishPour3D?.(() => {
+          if (!this.forgeSession || this.forgeSession.step !== 3) return;
           sound.playAnvilHammer(1);
-          s.step = 4;
+          this.forgeSession.step = 4;
           this._renderForgeStep();
-          return;
-        }
-      }
-
-      fillBar.style.width = `${moldFill}%`;
-      fillLbl.textContent = `Độ đầy khuôn: ${Math.round(moldFill)}%`;
-
-      // Draw scene
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-
-      // Mold trough at bottom right
-      ctx.fillStyle = '#334155';
-      ctx.fillRect(145, 134, 210, 48);
-      ctx.fillStyle = '#1E293B';
-      ctx.fillRect(160, 142, 180, 28);
-
-      // Liquid metal inside mold blending from bright heat to custom alloy material color
-      if (moldFill > 0) {
-        const fillH = (moldFill / 100) * 24;
-        const coolMix = Math.min(1, coolTimer / 0.9);
-        ctx.save();
-        ctx.shadowColor = moltenGlow;
-        ctx.shadowBlur = 10 + alloy.alloyEmissiveIntensity * 25;
-        ctx.fillStyle = coolMix > 0.55 ? moltenColor : '#FACC15';
-        ctx.fillRect(162, 168 - fillH, 176, fillH);
-        ctx.fillStyle = moltenAccent;
-        ctx.globalAlpha = coolMix > 0.55 ? 0.35 : 0.6;
-        ctx.fillRect(162, 168 - fillH, 176, Math.max(4, fillH * 0.35));
-        ctx.restore();
-      }
-
-      // Pour stream using blended alloy colors
-      if (pouring) {
-        const streamW = 6 + (tiltVal / 100) * 8;
-        const grad = ctx.createLinearGradient(152, 66, 245, 165);
-        grad.addColorStop(0, '#FEF08A');
-        grad.addColorStop(0.45, moltenColor);
-        grad.addColorStop(1, moltenAccent);
-        ctx.save();
-        ctx.shadowColor = moltenGlow;
-        ctx.shadowBlur = 12;
-        ctx.strokeStyle = grad;
-        ctx.lineWidth = streamW;
-        ctx.lineCap = 'round';
-        ctx.beginPath();
-        ctx.moveTo(132 + (tiltVal / 100) * 18, 66);
-        ctx.quadraticCurveTo(210, 95, 245, 162 - (moldFill / 100) * 20);
-        ctx.stroke();
-        ctx.restore();
-      }
-
-      // Crucible Pot (top left)
-      ctx.save();
-      ctx.translate(105, 70);
-      ctx.rotate((angleDeg * Math.PI) / 180);
-      // Molten surface inside pot with alloy blend
-      const potGrad = ctx.createLinearGradient(-30, -18, 30, -2);
-      potGrad.addColorStop(0, moltenColor);
-      potGrad.addColorStop(0.5, '#FB923C');
-      potGrad.addColorStop(1, moltenAccent);
-      ctx.fillStyle = potGrad;
-      ctx.fillRect(-30, -18, 60, 16);
-      // Boiling bubbles
-      for (let i = bubbles.length - 1; i >= 0; i--) {
-        const b = bubbles[i];
-        b.y -= 0.4;
-        b.life -= 1;
-        if (b.life <= 0) {
-          bubbles.splice(i, 1);
-          continue;
-        }
-        ctx.fillStyle = '#FEF08A';
-        ctx.beginPath();
-        ctx.arc(b.x, b.y, b.r * (b.life / 24), 0, Math.PI * 2);
-        ctx.fill();
-      }
-      // Pot body
-      ctx.fillStyle = '#475569';
-      ctx.beginPath();
-      ctx.moveTo(-36, -24);
-      ctx.lineTo(36, -24);
-      ctx.lineTo(46, -28); // spout
-      ctx.lineTo(28, 30);
-      ctx.lineTo(-28, 30);
-      ctx.closePath();
-      ctx.fill();
-      ctx.strokeStyle = '#94A3B8';
-      ctx.lineWidth = 3;
-      ctx.stroke();
-      ctx.restore();
-
-      // Splashes
-      for (let i = splashes.length - 1; i >= 0; i--) {
-        const sp = splashes[i];
-        sp.x += sp.vx;
-        sp.y += sp.vy;
-        sp.vy += 0.25;
-        sp.life -= 1;
-        if (sp.life <= 0) {
-          splashes.splice(i, 1);
-          continue;
-        }
-        ctx.fillStyle = `rgba(253, 224, 71, ${sp.life / 20})`;
-        ctx.fillRect(sp.x, sp.y, 4, 4);
+        });
+        return;
       }
 
       this.rafId = requestAnimationFrame(loop);
@@ -871,333 +753,70 @@ export class ForgeAndEnhanceUI {
   }
 
   // ============================================================================
-  // BƯỚC 4: ĐẬP PHÔI ĐỊNH HÌNH 3D (Đúng 4 Lần Đập - Biến Đổi 3D Trực Quan)
+  // BƯỚC 4: ĐẬP PHÔI ĐỊNH HÌNH 3D BẰNG RAYCASTING TRỰC TIẾP TRÊN ĐE
   // ============================================================================
   _renderStep4Anvil3D() {
     const s = this.forgeSession;
     s.shapePoints = [];
     const alloy = computeAlloyProfile(s.oreBatches);
-    const parseHex = (h) => {
-      const v = parseInt((h || '#FB923C').replace('#', ''), 16) || 0xfb923c;
-      return [(v >> 16) & 255, (v >> 8) & 255, v & 255];
-    };
-    const pRgb = parseHex(alloy.primaryColor);
-    const sRgb = parseHex(alloy.secondaryColor);
     const isArmor = s.template?.category === 'armor';
 
+    this.modal.classList.add('forge-sharpen-mode');
+
     this.body.innerHTML = `
-      <div class="forge-center-col">
-        <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;justify-content:center">
-          <span class="muted-text">${isArmor ? 'Chạm vào phôi giáp trên đe để đập búa định hình!' : 'Chạm vào phôi trên đe để đập búa định hình 3D!'}</span>
-          <strong id="anvil-hit-badge" style="color:#FBBF24">Nhát đập: 0 / 4</strong>
-          <span class="lv-badge">Mẫu: ${s.template.name}</span>
+      <div class="inworld-3d-stage" id="anvil-3d-stage">
+        <div class="armor-top-pill hud-interact-stop" style="margin:6px auto;width:fit-content;">
+          <span>Mẫu: <strong style="color:#FBBF24">${s.template.name}</strong></span>
+          <span>Nhát đập: <strong id="anvil-hit-badge" style="color:#4ADE80">0 / 4</strong></span>
+          <span id="anvil-stage-txt" style="color:#FDE68A">👆 Chạm trực tiếp lên khối phôi 3D trên Đe!</span>
         </div>
-        <canvas id="anvil-3d-canvas" width="560" height="180" class="mini-canvas"></canvas>
-        <div class="muted-text" id="anvil-stage-txt">${isArmor ? 'Giai đoạn 0/4: Phôi giáp nóng đỏ trên mặt đe' : 'Giai đoạn 0/4: Phôi thô nóng đỏ vừa ra khuôn'}</div>
       </div>
     `;
 
-    const canvas = document.getElementById('anvil-3d-canvas');
-    const ctx = canvas.getContext('2d');
+    const stageEl = document.getElementById('anvil-3d-stage');
     const badgeEl = document.getElementById('anvil-hit-badge');
     const stageTxt = document.getElementById('anvil-stage-txt');
 
-    const sparks = [];
-    const ripples = [];
-    let hammerAnim = { active: false, t: 0, tx: 280, ty: 90 };
-    let rotY = 0.4;
-    let shake = 0;
-
-    // 3D faceted box helper: returns triangles with local shading
-    const makeBox = (cx, cy, cz, sx, sy, sz, colorTint = 0) => {
-      const hx = sx / 2;
-      const hy = sy / 2;
-      const hz = sz / 2;
-      const v = [
-        [cx - hx, cy - hy, cz - hz],
-        [cx + hx, cy - hy, cz - hz],
-        [cx + hx, cy + hy, cz - hz],
-        [cx - hx, cy + hy, cz - hz],
-        [cx - hx, cy - hy, cz + hz],
-        [cx + hx, cy - hy, cz + hz],
-        [cx + hx, cy + hy, cz + hz],
-        [cx - hx, cy + hy, cz + hz],
-      ];
-      const quads = [
-        [0, 1, 2, 3],
-        [5, 4, 7, 6],
-        [4, 0, 3, 7],
-        [1, 5, 6, 2],
-        [3, 2, 6, 7],
-        [4, 5, 1, 0],
-      ];
-      return quads.map((q) => ({ pts: q.map((idx) => v[idx]), tint: colorTint }));
-    };
-
-    const buildMorphFaces = (hitCount, templateId) => {
-      const faces = [];
-      const armorMode = GEAR_TEMPLATES[templateId]?.category === 'armor';
-      if (hitCount === 0) {
-        faces.push(...makeBox(0, 0, 0, armorMode ? 1.35 : 1.5, armorMode ? 0.65 : 0.55, 0.72));
-      } else if (hitCount === 1) {
-        if (armorMode) {
-          // Tấm phôi giáp dẹt trên đe
-          faces.push(...makeBox(0, 0, 0, 1.45, 0.85, 0.55));
-        } else {
-          faces.push(...makeBox(0, 0, 0, 2.2, 0.36, 0.54));
-        }
-      } else if (hitCount === 2) {
-        if (armorMode) {
-          // Uốn khung thân giáp & vai giáp
-          faces.push(...makeBox(0, 0, 0, 1.3, 1.05, 0.62));
-          faces.push(...makeBox(-0.75, 0.25, 0, 0.36, 0.36, 0.52, 1));
-          faces.push(...makeBox(0.75, 0.25, 0, 0.36, 0.36, 0.52, 1));
-        } else {
-          faces.push(...makeBox(-0.6, 0.04, 0, 1.35, 0.28, 0.44));
-          faces.push(...makeBox(0.65, -0.04, 0, 1.35, 0.24, 0.38));
-        }
-      } else if (hitCount === 3) {
-        if (armorMode) {
-          faces.push(...makeBox(0, 0, 0, 1.4, 0.9, 0.65));
-          faces.push(...makeBox(-0.85, 0.15, 0, 0.45, 0.5, 0.55, 1));
-          faces.push(...makeBox(0.85, 0.15, 0, 0.45, 0.5, 0.55, 1));
-        } else {
-          faces.push(...makeBox(-0.85, 0, 0, 0.7, 0.18, 0.2, 1));
-          faces.push(...makeBox(-0.4, 0, 0, 0.16, 0.65, 0.26, 1));
-          faces.push(...makeBox(0.55, 0, 0, 1.75, 0.3, 0.14));
-        }
-      } else {
-        // 4/4: Hình dáng 3D cuối cùng của đúng món đồ!
-        if (templateId === 'dao_gam') {
-          faces.push(...makeBox(-0.7, 0, 0, 0.55, 0.14, 0.14, 1));
-          faces.push(...makeBox(-0.38, 0, 0, 0.14, 0.45, 0.2, 1));
-          faces.push(...makeBox(0.28, 0, 0, 1.15, 0.24, 0.1));
-          faces.push(...makeBox(1.0, 0, 0, 0.35, 0.12, 0.08));
-        } else if (templateId === 'katana') {
-          faces.push(...makeBox(-1.05, 0.06, 0, 0.7, 0.12, 0.12, 1));
-          faces.push(...makeBox(-0.66, 0.04, 0, 0.1, 0.38, 0.34, 1));
-          faces.push(...makeBox(0.05, 0, 0, 1.35, 0.16, 0.08));
-          faces.push(...makeBox(1.1, -0.14, 0, 0.95, 0.14, 0.07));
-        } else if (templateId === 'dai_dao') {
-          faces.push(...makeBox(-1.15, 0, 0, 0.75, 0.16, 0.16, 1));
-          faces.push(...makeBox(-0.7, 0, 0, 0.16, 0.72, 0.28, 1));
-          faces.push(...makeBox(0.45, 0, 0, 2.1, 0.44, 0.14));
-        } else if (templateId === 'chuy' || templateId === 'bua_chien') {
-          faces.push(...makeBox(-0.55, 0, 0, 1.65, 0.14, 0.14, 1));
-          faces.push(...makeBox(0.62, 0, 0, 0.72, 0.72, 0.72));
-          faces.push(...makeBox(0.62, 0.48, 0, 0.22, 0.24, 0.22, 1));
-          faces.push(...makeBox(0.62, -0.48, 0, 0.22, 0.24, 0.22, 1));
-        } else if (templateId === 'luoi_hai') {
-          faces.push(...makeBox(-0.4, 0, 0, 2.25, 0.13, 0.13, 1));
-          faces.push(...makeBox(0.75, 0.32, 0, 0.34, 0.72, 0.1));
-          faces.push(...makeBox(0.45, 0.76, 0, 0.72, 0.26, 0.09));
-        } else if (templateId === 'mu') {
-          faces.push(...makeBox(0, 0.15, 0, 1.1, 0.75, 1.05));
-          faces.push(...makeBox(0, 0.65, 0, 0.22, 0.34, 1.15, 1));
-          faces.push(...makeBox(0, -0.18, 0.42, 0.95, 0.35, 0.25, 1));
-        } else if (templateId === 'giay' || templateId === 'ung') {
-          faces.push(...makeBox(-0.35, 0.25, 0, 0.55, 0.85, 0.55));
-          faces.push(...makeBox(0.15, -0.18, 0, 1.15, 0.32, 0.6, 1));
-        } else if (templateId === 'quan') {
-          faces.push(...makeBox(0, 0.45, 0, 1.25, 0.32, 0.58, 1));
-          faces.push(...makeBox(-0.38, -0.15, 0, 0.44, 0.92, 0.52));
-          faces.push(...makeBox(0.38, -0.15, 0, 0.44, 0.92, 0.52));
-        } else if (templateId === 'giap_nguc') {
-          faces.push(...makeBox(0, 0, 0, 1.25, 1.25, 0.68));
-          faces.push(...makeBox(-0.82, 0.38, 0, 0.45, 0.45, 0.58, 1));
-          faces.push(...makeBox(0.82, 0.38, 0, 0.45, 0.45, 0.58, 1));
-        } else {
-          // kiem
-          faces.push(...makeBox(-1.05, 0, 0, 0.65, 0.14, 0.14, 1));
-          faces.push(...makeBox(-0.68, 0, 0, 0.15, 0.64, 0.24, 1));
-          faces.push(...makeBox(0.45, 0, 0, 1.95, 0.28, 0.11));
-        }
-      }
-      return faces;
-    };
-
-    const project3D = (pt, ry, rx) => {
-      const [x, y, z] = pt;
-      // Rotate Y
-      const cosY = Math.cos(ry);
-      const sinY = Math.sin(ry);
-      const x1 = x * cosY - z * sinY;
-      const z1 = x * sinY + z * cosY;
-      // Rotate X (tilt slightly toward viewer)
-      const cosX = Math.cos(rx);
-      const sinX = Math.sin(rx);
-      const y2 = y * cosX - z1 * sinX;
-      const z2 = y * sinX + z1 * cosX;
-      const fov = 4.6;
-      const scale = fov / (fov + z2 + 2.2);
-      return {
-        sx: 280 + x1 * 125 * scale,
-        sy: 88 - y2 * 125 * scale,
-        z: z2,
-      };
-    };
+    this._stopPropagationOnHud(stageEl);
 
     const stageLabels = [
-      'Giai đoạn 0/4: Phôi thô nóng đỏ vừa ra khuôn',
-      'Nhát 1/4: Kéo dài và cán mỏng phôi kim loại!',
-      'Nhát 2/4: Uốn sống & vát cạnh sắc bén!',
-      'Nhát 3/4: Mở rộng thân & tạo ngạnh định hình!',
-      'Nhát 4/4: Chốt hạ hình dáng 3D hoàn chỉnh!',
+      '👆 Chạm trực tiếp lên khối phôi 3D trên Đe!',
+      '🔨 Nhát 1/4: Kéo dãn & tán phẳng phôi nóng!',
+      '🔨 Nhát 2/4: Lõm định hình thớ kim loại!',
+      '🔨 Nhát 3/4: Tạo sống & đường nét ' + (isArmor ? 'tấm giáp!' : 'lưỡi vũ khí!'),
+      '✨ Nhát 4/4: Hoàn tất định hình phôi trên Đe!',
     ];
 
-    const draw = () => {
-      if (!this.forgeSession || this.forgeSession.step !== 4) return;
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
+    this.onStartStep4Anvil3D?.({
+      template: s.template,
+      alloy,
+      onBilletHit: ({ nx, ny, hitCount }) => {
+        if (!this.forgeSession || this.forgeSession.step !== 4) return;
+        s.shapePoints.push({ x: nx, y: ny });
+        badgeEl.textContent = `${hitCount} / 4`;
+        stageTxt.textContent = stageLabels[hitCount] || '';
+        stageTxt.style.color = hitCount >= 4 ? '#34D399' : '#FDE047';
 
-      rotY += 0.018;
-      if (shake > 0) shake *= 0.82;
-      const sxOff = (Math.random() - 0.5) * shake;
-      const syOff = (Math.random() - 0.5) * shake;
-
-      ctx.save();
-      ctx.translate(sxOff, syOff);
-
-      // 3D-shaded Anvil base
-      ctx.fillStyle = '#334155';
-      ctx.fillRect(105, 138, 350, 40);
-      ctx.fillStyle = '#475569';
-      ctx.beginPath();
-      ctx.moveTo(75, 122);
-      ctx.lineTo(485, 122);
-      ctx.lineTo(445, 142);
-      ctx.lineTo(115, 142);
-      ctx.closePath();
-      ctx.fill();
-
-      // Render 3D morphed mesh
-      const hitCount = s.shapePoints.length;
-      const rawFaces = buildMorphFaces(hitCount, s.template.id);
-      const projectedFaces = rawFaces
-        .map((f) => {
-          const proj = f.pts.map((p) => project3D(p, rotY, 0.42));
-          const avgZ = proj.reduce((sum, p) => sum + p.z, 0) / proj.length;
-          // Backface & directional shade
-          const ax = proj[1].sx - proj[0].sx;
-          const ay = proj[1].sy - proj[0].sy;
-          const bx = proj[2].sx - proj[0].sx;
-          const by = proj[2].sy - proj[0].sy;
-          const cross = ax * by - ay * bx;
-          const light = Math.max(0.35, Math.min(1.0, 0.68 - avgZ * 0.25));
-          return { proj, avgZ, tint: f.tint, light, visible: cross < 0 };
-        })
-        .sort((a, b) => b.avgZ - a.avgZ);
-
-      const coolBlend = Math.min(0.85, hitCount * 0.21);
-      for (const f of projectedFaces) {
-        const baseRgb = f.tint ? sRgb : pRgb;
-        const hotRgb = f.tint ? [245, 145, 45] : [255, 175, 45];
-        const r = Math.round((hotRgb[0] * (1 - coolBlend) + baseRgb[0] * coolBlend) * f.light);
-        const g = Math.round((hotRgb[1] * (1 - coolBlend) + baseRgb[1] * coolBlend) * f.light);
-        const b = Math.round((hotRgb[2] * (1 - coolBlend) + baseRgb[2] * coolBlend) * f.light);
-        ctx.fillStyle = `rgb(${r}, ${g}, ${b})`;
-        ctx.strokeStyle = 'rgba(254, 240, 138, 0.52)';
-        ctx.lineWidth = 1.2;
-        ctx.beginPath();
-        ctx.moveTo(f.proj[0].sx, f.proj[0].sy);
-        for (let k = 1; k < f.proj.length; k++) ctx.lineTo(f.proj[k].sx, f.proj[k].sy);
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
-      }
-
-      // Shockwave ripples
-      for (let i = ripples.length - 1; i >= 0; i--) {
-        const rp = ripples[i];
-        rp.r += 3.5;
-        rp.alpha -= 0.05;
-        if (rp.alpha <= 0) {
-          ripples.splice(i, 1);
-          continue;
+        if (hitCount >= 4) {
+          setTimeout(() => {
+            if (this.forgeSession && this.forgeSession.step === 4) {
+              this.forgeSession.step = 5;
+              this._renderForgeStep();
+            }
+          }, 760);
         }
-        ctx.strokeStyle = `rgba(253, 224, 71, ${rp.alpha})`;
-        ctx.lineWidth = 2.5;
-        ctx.beginPath();
-        ctx.arc(rp.x, rp.y, rp.r, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-
-      // Animated Hammer Swing
-      if (hammerAnim.active) {
-        hammerAnim.t += 0.14;
-        const swingAng = Math.sin(hammerAnim.t * Math.PI) * -0.9;
-        ctx.save();
-        ctx.translate(hammerAnim.tx + 46, hammerAnim.ty - 36);
-        ctx.rotate(swingAng);
-        ctx.fillStyle = '#78350F';
-        ctx.fillRect(-5, 0, 10, 58);
-        ctx.fillStyle = '#94A3B8';
-        ctx.fillRect(-26, -18, 52, 24);
-        ctx.restore();
-        if (hammerAnim.t >= 1) hammerAnim.active = false;
-      }
-
-      // Sparks
-      for (let i = sparks.length - 1; i >= 0; i--) {
-        const sp = sparks[i];
-        sp.x += sp.vx;
-        sp.y += sp.vy;
-        sp.vy += 0.34;
-        sp.life -= 1;
-        if (sp.life <= 0) {
-          sparks.splice(i, 1);
-          continue;
-        }
-        ctx.fillStyle = `rgba(253, 224, 71, ${sp.life / 24})`;
-        ctx.fillRect(sp.x, sp.y, 4, 4);
-      }
-
-      ctx.restore();
-      this.rafId = requestAnimationFrame(draw);
-    };
-    this.rafId = requestAnimationFrame(draw);
-
-    canvas.addEventListener('pointerdown', (e) => {
-      if (!this.forgeSession || this.forgeSession.step !== 4) return;
-      if (s.shapePoints.length >= 4) return;
-      const rect = canvas.getBoundingClientRect();
-      const nx = (e.clientX - rect.left) / rect.width;
-      const ny = (e.clientY - rect.top) / rect.height;
-      s.shapePoints.push({ x: nx, y: ny });
-
-      const px = nx * canvas.width;
-      const py = ny * canvas.height;
-      hammerAnim = { active: true, t: 0, tx: px, ty: py };
-      shake = 10;
-      ripples.push({ x: px, y: py, r: 8, alpha: 0.95 });
-      for (let i = 0; i < 20; i++) {
-        sparks.push({
-          x: px,
-          y: py,
-          vx: (Math.random() - 0.5) * 10,
-          vy: -2.5 - Math.random() * 6,
-          life: 16 + Math.random() * 10,
-        });
-      }
-
-      const cnt = s.shapePoints.length;
-      sound.playAnvilHammer(cnt);
-      window.AndroidBridge?.vibrate?.(35, 195);
-      badgeEl.textContent = `Nhát đập: ${cnt} / 4`;
-      stageTxt.textContent = stageLabels[cnt] || '';
-
-      if (cnt >= 4) {
-        setTimeout(() => {
-          if (this.forgeSession && this.forgeSession.step === 4) {
-            this.forgeSession.step = 5;
-            this._renderForgeStep();
-          }
-        }, 780);
-      }
+      },
+      onBilletMiss: () => {
+        stageTxt.textContent = '⚠️ Hãy chạm trúng lên khối phôi đỏ nằm trên mặt Đe!';
+        stageTxt.style.color = '#FB923C';
+      },
     });
+
+    this._bind3DPointerStage(stageEl);
   }
 
   // ============================================================================
-  // BƯỚC 5: HOÀN THIỆN ĐỘ HOÀN HẢO (2 MINI-GAME RIÊNG BIỆT)
+  // BƯỚC 5: HOÀN THIỆN ĐỘ HOÀN HẢO (Đá Mài 3D / Đập Canh Nhịp Giáp 3D)
   // ============================================================================
   _renderStep5Perfection() {
     const s = this.forgeSession;
@@ -1208,7 +827,12 @@ export class ForgeAndEnhanceUI {
     }
   }
 
-  // 5A: Vũ Khí — Bánh đá mài 3D xoay tít ở trung tâm + Thanh mài DỌC gọn bên trái (10 giây)
+  _combinePerfectionScore(step5Score) {
+    const pourQual = this.forgeSession?.pourQuality ?? 100;
+    return Math.max(12, Math.min(100, Math.round(pourQual * 0.25 + step5Score * 0.75)));
+  }
+
+  // 5A: Vũ Khí — Bánh đá mài 3D xoay tít + Thanh mài DỌC
   _renderWeaponVerticalSharpen() {
     const s = this.forgeSession;
     const alloy = computeAlloyProfile(s.oreBatches);
@@ -1295,7 +919,6 @@ export class ForgeAndEnhanceUI {
       window.removeEventListener('pointercancel', release);
       sound.stopGrindLoop();
       this.onStopGrind3D?.();
-      this.modal.classList.remove('forge-sharpen-mode');
     });
 
     let last = performance.now();
@@ -1305,7 +928,6 @@ export class ForgeAndEnhanceUI {
       last = now;
       timeLeft = Math.max(0, timeLeft - dt);
 
-      // Vertical fishing-bar physics
       const accel = holding ? 3.1 : -2.65;
       zoneVel += accel * dt;
       zoneVel *= 0.91;
@@ -1319,29 +941,27 @@ export class ForgeAndEnhanceUI {
         zoneVel = -Math.abs(zoneVel) * 0.25;
       }
 
-      // Smooth erratic target movement
       if (Math.abs(bladeTarget - bladePos) < 0.05 || Math.random() < 0.028) {
         bladeTarget = 0.08 + Math.random() * 0.84;
       }
       bladePos += (bladeTarget - bladePos) * dt * 2.55;
 
       const inside = bladePos >= zoneBot && bladePos <= zoneBot + zoneH;
-      if (inside) {
-        onTargetSec += dt;
-      }
+      if (inside) onTargetSec += dt;
 
-      const perf = Math.min(100, Math.round((onTargetSec / 7.5) * 100));
-      s.perfectionScore = perf;
+      const step5Perf = Math.min(100, Math.round((onTargetSec / 7.5) * 100));
+      const combined = this._combinePerfectionScore(step5Perf);
+      s.perfectionScore = combined;
 
       sound.setGrindContact(inside);
-      this.onUpdateGrind3D?.(inside, perf);
+      this.onUpdateGrind3D?.(inside, step5Perf);
 
       zoneEl.style.bottom = `${zoneBot * 100}%`;
       zoneEl.style.height = `${zoneH * 100}%`;
       zoneEl.classList.toggle('matched', inside);
       bladeEl.style.bottom = `${bladePos * 100}%`;
       timeEl.textContent = `${timeLeft.toFixed(1)}s`;
-      perfEl.textContent = `${perf}%`;
+      perfEl.textContent = `${combined}%`;
 
       contactEl.classList.toggle('active', inside);
       contactEl.textContent = inside ? '🔥 ĐANG MÀI — TIA LỬA!' : '⬆️ Đưa vào vùng xanh';
@@ -1349,7 +969,6 @@ export class ForgeAndEnhanceUI {
       if (timeLeft <= 0) {
         sound.stopGrindLoop();
         this.onStopGrind3D?.();
-        this.modal.classList.remove('forge-sharpen-mode');
         s.step = 6;
         this._renderForgeStep();
         return;
@@ -1420,7 +1039,6 @@ export class ForgeAndEnhanceUI {
       syncCanvasSize();
       const w = canvas.width;
       const h = canvas.height;
-      // Keep targets nicely centered around the 3D armor on the anvil!
       const marginX = Math.max(85, w * 0.22);
       const marginY = Math.max(58, h * 0.22);
       currentRing = {
@@ -1435,18 +1053,19 @@ export class ForgeAndEnhanceUI {
     const finishOrNext = (pts, label, col, snd, px, py, triggerHammer = true) => {
       totalScore += pts;
       beatIndex += 1;
-      const avg = Math.round(totalScore / beatIndex);
-      s.perfectionScore = avg;
+      const step5Avg = Math.round(totalScore / beatIndex);
+      const combined = this._combinePerfectionScore(step5Avg);
+      s.perfectionScore = combined;
 
       if (triggerHammer) {
-        this.onHitArmorHammer3D?.(avg, snd);
+        this.onHitArmorHammer3D?.(step5Avg, snd);
       }
       sound.playRhythmHit(snd);
       window.AndroidBridge?.vibrate?.(snd === 'perfect' ? 38 : 24, snd === 'perfect' ? 180 : 140);
 
       gradeEl.textContent = label;
       gradeEl.style.color = col;
-      avgEl.textContent = `${avg}%`;
+      avgEl.textContent = `${combined}%`;
       popups.push({ x: px, y: py, text: label, color: col, life: 36 });
 
       if (beatIndex >= TOTAL_BEATS) {
@@ -1454,7 +1073,6 @@ export class ForgeAndEnhanceUI {
         setTimeout(() => {
           if (this.forgeSession && this.forgeSession.step === 5) {
             this.onStopArmorHammer3D?.();
-            this.modal.classList.remove('forge-sharpen-mode', 'forge-armor-mode');
             this.forgeSession.step = 6;
             this._renderForgeStep();
           }
@@ -1476,7 +1094,6 @@ export class ForgeAndEnhanceUI {
       const py = ((e.clientY - rect.top) / rect.height) * canvas.height;
       const distToCenter = Math.hypot(px - currentRing.x, py - currentRing.y);
 
-      // Generous touch hit radius on mobile (96px), and always strike the 3D hammer on tap!
       if (distToCenter > 96) return;
 
       currentRing.locked = true;
@@ -1496,7 +1113,6 @@ export class ForgeAndEnhanceUI {
     this._registerCleanup(() => {
       window.removeEventListener('resize', syncCanvasSize);
       this.onStopArmorHammer3D?.();
-      this.modal.classList.remove('forge-sharpen-mode', 'forge-armor-mode');
     });
 
     let last = performance.now();
@@ -1539,7 +1155,6 @@ export class ForgeAndEnhanceUI {
         ctx.fillText('🔨', currentRing.x, currentRing.y + 6);
       }
 
-      // Floating grade popups
       for (let i = popups.length - 1; i >= 0; i--) {
         const p = popups[i];
         p.y -= 0.9;
@@ -1565,247 +1180,79 @@ export class ForgeAndEnhanceUI {
   }
 
   // ============================================================================
-  // BƯỚC 6A: KÉO THẢ NHÚNG NƯỚC TÔI THÉP (Khói trắng mù mịt, sôi bọt, xèo xèo)
+  // BƯỚC 6A: NHÚNG NƯỚC TÔI THÉP 3D (Kéo xuống thùng nước -> Khói trắng -> Nhấc lên)
   // ============================================================================
   _renderStep6QuenchDrag() {
     const s = this.forgeSession;
+    const alloy = computeAlloyProfile(s.oreBatches);
+    const previewItem = {
+      templateId: s.template.id,
+      category: s.template.category,
+      primaryColor: alloy.primaryColor,
+      secondaryColor: alloy.secondaryColor,
+      emissiveColor: alloy.emissiveColor,
+      alloyMetalness: alloy.alloyMetalness,
+      alloyRoughness: alloy.alloyRoughness,
+      alloyEmissiveIntensity: alloy.alloyEmissiveIntensity,
+      enhanceLevel: 0,
+      isScrap: false,
+      shapeProfile: { lengthScale: 1, widthScale: 1, thicknessScale: 1 },
+    };
+
+    this.modal.classList.add('forge-sharpen-mode');
+
     this.body.innerHTML = `
-      <div class="forge-center-col">
-        <p class="muted-text" id="quench-drag-hint">🔥 <strong>Kéo thả</strong> món đồ đang đỏ rực từ Đe sang <strong>Thùng Nước Lạnh</strong> bên phải!</p>
-        <canvas id="quench-drag-canvas" width="600" height="190" class="mini-canvas"></canvas>
+      <div class="inworld-3d-stage" id="quench-3d-stage">
+        <div class="inworld-top-pill hud-interact-stop" id="quench-drag-hint">
+          👇 Chạm và <strong>KÉO XUỐNG</strong> để nhúng món đồ rực lửa vào <strong>Thùng Nước 3D</strong>!
+        </div>
+
+        <div class="quench-bottom-pill hud-interact-stop" id="quench-progress-card">
+          <div style="display:flex;justify-content:space-between;font-size:12px">
+            <span id="quench-phase-lbl" style="color:#BAE6FD;font-weight:800">Chờ nhúng nước...</span>
+            <strong id="quench-pct-lbl" style="color:#FDE047">0%</strong>
+          </div>
+          <div class="heat-gauge-wrap" style="height:14px;max-width:none">
+            <div class="heat-gauge-fill" id="quench-prog-bar" style="width:0%;background:linear-gradient(90deg,#0ea5e9,#34d399)"></div>
+          </div>
+        </div>
       </div>
     `;
 
-    const canvas = document.getElementById('quench-drag-canvas');
-    const ctx = canvas.getContext('2d');
+    const stageEl = document.getElementById('quench-3d-stage');
     const hintEl = document.getElementById('quench-drag-hint');
+    const phaseLbl = document.getElementById('quench-phase-lbl');
+    const pctLbl = document.getElementById('quench-pct-lbl');
+    const progBar = document.getElementById('quench-prog-bar');
 
-    let itemPos = { x: 130, y: 92 };
-    let dragging = false;
-    let quenched = false;
-    let quenchAnim = 0; // 0..1
-    const steam = [];
-    const bubbles = [];
-    const splashes = [];
+    this._stopPropagationOnHud(stageEl);
 
-    const trough = { x: 375, y: 96, w: 175, h: 78 };
-
-    const triggerQuench = () => {
-      if (quenched) return;
-      quenched = true;
-      dragging = false;
-      itemPos = { x: trough.x + trough.w / 2, y: trough.y + 32 };
-      sound.playQuenchSizzle();
-      window.AndroidBridge?.vibrate?.(70, 210);
-      hintEl.innerHTML = '💨 <strong>XÈO XÈO!</strong> Đang tôi thép tạo độ cứng tối đa...';
-
-      for (let i = 0; i < 24; i++) {
-        splashes.push({
-          x: itemPos.x + (Math.random() - 0.5) * 40,
-          y: trough.y + 10,
-          vx: (Math.random() - 0.5) * 5.2,
-          vy: -2.4 - Math.random() * 4.2,
-          life: 28,
-        });
-      }
-    };
-
-    const getCanvasPos = (e) => {
-      const rect = canvas.getBoundingClientRect();
-      return {
-        x: ((e.clientX - rect.left) / rect.width) * canvas.width,
-        y: ((e.clientY - rect.top) / rect.height) * canvas.height,
-      };
-    };
-
-    canvas.addEventListener('pointerdown', (e) => {
-      if (quenched) return;
-      const p = getCanvasPos(e);
-      if (Math.hypot(p.x - itemPos.x, p.y - itemPos.y) <= 88) {
-        dragging = true;
-        canvas.setPointerCapture?.(e.pointerId);
-      }
+    this.onStartStep6Quench3D?.({
+      previewItem,
+      onProgress: (prog, phase) => {
+        const pct = Math.round(prog * 100);
+        progBar.style.width = `${pct}%`;
+        pctLbl.textContent = `${pct}%`;
+        if (phase === 'boiling') {
+          phaseLbl.textContent = '💨 XÈO XÈO! Hơi nước bốc nghi ngút...';
+          hintEl.innerHTML = '💨 <strong>XÈO XÈO!</strong> Đang tôi thép tạo độ cứng tối đa...';
+          hintEl.style.color = '#7DD3FC';
+        } else if (phase === 'lifting') {
+          phaseLbl.textContent = '✨ Tự động nhấc thành phẩm lên...';
+          hintEl.innerHTML = '✨ <strong>TUYỆT MỸ!</strong> Món đồ sáng bóng đang được nhấc ra khỏi nước!';
+          hintEl.style.color = '#FDE047';
+        } else if (phase === 'showcase') {
+          phaseLbl.textContent = '🌟 Tôi luyện hoàn tất!';
+        }
+      },
+      onComplete: () => {
+        if (this.forgeSession && this.forgeSession.step === 6 && !this.forgeSession.createdItem) {
+          this._finishForging();
+        }
+      },
     });
 
-    canvas.addEventListener('pointermove', (e) => {
-      if (!dragging || quenched) return;
-      const p = getCanvasPos(e);
-      itemPos.x = Math.max(40, Math.min(canvas.width - 40, p.x));
-      itemPos.y = Math.max(30, Math.min(canvas.height - 30, p.y));
-      // Auto plunge when dragged directly into the water trough
-      if (
-        itemPos.x >= trough.x + 12 &&
-        itemPos.x <= trough.x + trough.w - 12 &&
-        itemPos.y >= trough.y
-      ) {
-        triggerQuench();
-      }
-    });
-
-    const endDrag = () => {
-      if (!dragging || quenched) return;
-      dragging = false;
-      if (
-        itemPos.x >= trough.x - 10 &&
-        itemPos.x <= trough.x + trough.w + 10 &&
-        itemPos.y >= trough.y - 36
-      ) {
-        triggerQuench();
-      } else {
-        // Snap gently back to anvil
-        itemPos = { x: 130, y: 92 };
-      }
-    };
-    window.addEventListener('pointerup', endDrag);
-    window.addEventListener('pointercancel', endDrag);
-    this._registerCleanup(() => {
-      window.removeEventListener('pointerup', endDrag);
-      window.removeEventListener('pointercancel', endDrag);
-    });
-
-    let last = performance.now();
-    const loop = (now) => {
-      if (!this.forgeSession || this.forgeSession.step !== 6 || this.forgeSession.createdItem) return;
-      const dt = Math.min(0.06, (now - last) / 1000);
-      last = now;
-
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-
-      // Left Anvil
-      ctx.fillStyle = '#334155';
-      ctx.fillRect(72, 134, 116, 40);
-      ctx.fillStyle = '#475569';
-      ctx.fillRect(54, 120, 152, 18);
-
-      // Guide arrow
-      if (!quenched) {
-        ctx.strokeStyle = 'rgba(251, 191, 36, 0.55)';
-        ctx.lineWidth = 3;
-        ctx.setLineDash([8, 6]);
-        ctx.beginPath();
-        ctx.moveTo(220, 86);
-        ctx.quadraticCurveTo(295, 50, 365, 86);
-        ctx.stroke();
-        ctx.setLineDash([]);
-        ctx.fillStyle = '#FDE68A';
-        ctx.font = 'bold 12px sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillText('Kéo nhúng vào nước ➔', 292, 56);
-      }
-
-      // Cold Water Trough (Right)
-      ctx.fillStyle = '#5C3A21';
-      ctx.fillRect(trough.x, trough.y, trough.w, trough.h);
-      ctx.fillStyle = '#0284C7';
-      ctx.fillRect(trough.x + 12, trough.y + 10, trough.w - 24, trough.h - 20);
-
-      if (quenched) {
-        quenchAnim = Math.min(1, quenchAnim + dt * 0.62);
-        if (quenchAnim < 0.72) {
-          for (let i = 0; i < 4; i++) {
-            steam.push({
-              x: trough.x + 28 + Math.random() * (trough.w - 56),
-              y: trough.y + 16,
-              vx: (Math.random() - 0.5) * 1.9,
-              vy: -1.6 - Math.random() * 2.4,
-              r: 10 + Math.random() * 14,
-              life: 44,
-            });
-          }
-          if (Math.random() < 0.7) {
-            bubbles.push({
-              x: trough.x + 30 + Math.random() * (trough.w - 60),
-              y: trough.y + 52,
-              r: 3 + Math.random() * 4,
-              life: 24,
-            });
-          }
-        } else {
-          // Rise up glowing!
-          itemPos.y = trough.y + 32 - ((quenchAnim - 0.72) / 0.28) * 48;
-          hintEl.innerHTML = '✨ <strong>HOÀN MỸ!</strong> Món đồ đã được tôi luyện tỏa sáng!';
-        }
-      }
-
-      // Draw item (glowing red -> cooled gleaming steel)
-      const cooled = quenchAnim > 0.45;
-      ctx.save();
-      ctx.translate(itemPos.x, itemPos.y);
-      if (quenchAnim > 0.72) {
-        // Shining light rays
-        ctx.strokeStyle = 'rgba(253, 224, 71, 0.7)';
-        ctx.lineWidth = 3;
-        for (let a = 0; a < 8; a++) {
-          const ang = (a / 8) * Math.PI * 2 + now * 0.002;
-          ctx.beginPath();
-          ctx.moveTo(Math.cos(ang) * 20, Math.sin(ang) * 20);
-          ctx.lineTo(Math.cos(ang) * 44, Math.sin(ang) * 44);
-          ctx.stroke();
-        }
-      }
-      ctx.shadowColor = cooled ? '#38BDF8' : '#FF5A1F';
-      ctx.shadowBlur = cooled ? 18 : 22;
-      ctx.fillStyle = cooled ? '#E2E8F0' : '#FB923C';
-      ctx.fillRect(-38, -12, 76, 24);
-      ctx.fillStyle = cooled ? '#60A5FA' : '#FEF08A';
-      ctx.fillRect(-28, -6, 56, 12);
-      ctx.restore();
-
-      // Boiling bubbles in water
-      for (let i = bubbles.length - 1; i >= 0; i--) {
-        const b = bubbles[i];
-        b.y -= 1.5;
-        b.life -= 1;
-        if (b.life <= 0) {
-          bubbles.splice(i, 1);
-          continue;
-        }
-        ctx.strokeStyle = `rgba(186, 230, 253, ${b.life / 24})`;
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-
-      // Water splashes
-      for (let i = splashes.length - 1; i >= 0; i--) {
-        const sp = splashes[i];
-        sp.x += sp.vx;
-        sp.y += sp.vy;
-        sp.vy += 0.28;
-        sp.life -= 1;
-        if (sp.life <= 0) {
-          splashes.splice(i, 1);
-          continue;
-        }
-        ctx.fillStyle = `rgba(125, 211, 252, ${sp.life / 28})`;
-        ctx.fillRect(sp.x, sp.y, 4, 4);
-      }
-
-      // Dense rising white steam
-      for (let i = steam.length - 1; i >= 0; i--) {
-        const st = steam[i];
-        st.x += st.vx;
-        st.y += st.vy;
-        st.r += 0.35;
-        st.life -= 1;
-        if (st.life <= 0) {
-          steam.splice(i, 1);
-          continue;
-        }
-        ctx.fillStyle = `rgba(241, 245, 249, ${(st.life / 44) * 0.68})`;
-        ctx.beginPath();
-        ctx.arc(st.x, st.y, st.r, 0, Math.PI * 2);
-        ctx.fill();
-      }
-
-      if (quenchAnim >= 1) {
-        this._finishForging();
-        return;
-      }
-      this.rafId = requestAnimationFrame(loop);
-    };
-    this.rafId = requestAnimationFrame(loop);
+    this._bind3DPointerStage(stageEl);
   }
 
   _finishForging() {
@@ -1827,6 +1274,7 @@ export class ForgeAndEnhanceUI {
 
     if (this.onRunTrialCutscene) {
       this.stopAnimations();
+      this.modal.classList.remove('forge-sharpen-mode', 'forge-armor-mode');
       this.modal.classList.add('hidden');
       if (this.trialBanner) {
         this.trialBanner.textContent =
@@ -1845,6 +1293,7 @@ export class ForgeAndEnhanceUI {
       });
     } else {
       sound.playEnhanceSuccess(2);
+      this.onCloseForge3D?.();
       this._renderForgeStep();
     }
   }

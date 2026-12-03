@@ -1771,3 +1771,261 @@ body.modal-open #target-hud {
     grid-template-columns: 1fr;
   }
 }
+
+/* ============================================================================
+   IN-WORLD 3D FORGING STAGES (STEPS 1 - 6 TRANSPARENT HUD OVERLAYS)
+   ============================================================================ */
+#forge-modal.forge-sharpen-mode .modal-body {
+  padding: 6px 10px;
+  touch-action: none;
+  overscroll-behavior: contain;
+}
+
+.inworld-3d-stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  overscroll-behavior: contain;
+}
+
+#crucible-3d-stage {
+  pointer-events: none;
+}
+
+.inworld-top-pill {
+  position: absolute;
+  top: 4px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: min(92%, 520px);
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.82);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  border: 1px solid rgba(251, 191, 36, 0.48);
+  color: #f8fafc;
+  font-size: 12px;
+  font-weight: 700;
+  text-align: center;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.55);
+  pointer-events: none;
+  z-index: 4;
+}
+
+.inworld-bellows-left-hint {
+  position: absolute;
+  left: max(14px, env(safe-area-inset-left));
+  bottom: max(18px, env(safe-area-inset-bottom));
+  pointer-events: none;
+  z-index: 3;
+}
+
+.swipe-gesture-badge {
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px dashed rgba(253, 224, 71, 0.72);
+  color: #fde047;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1.25;
+  text-align: center;
+  box-shadow: 0 0 18px rgba(250, 204, 21, 0.25);
+  animation: swipeBob 1.3s ease-in-out infinite;
+}
+
+@keyframes swipeBob {
+  0%,
+  100% {
+    transform: translateY(-4px);
+  }
+  50% {
+    transform: translateY(5px);
+  }
+}
+
+/* Step 2: Floating Crucible Ore Picker & Probability Dock (Left-Docked so 3D Pot on Right stays clear) */
+.crucible-floating-dock {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: max(4px, env(safe-area-inset-left));
+  width: min(308px, 47%);
+  max-height: 100%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 9px 10px;
+  border-radius: 14px;
+  background: rgba(15, 23, 42, 0.84);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1px solid rgba(251, 146, 60, 0.45);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.65);
+  transition: opacity 0.28s ease;
+  z-index: 5;
+}
+
+.crucible-floating-dock.smelting-dim {
+  opacity: 0.28;
+  pointer-events: none;
+}
+
+.crucible-dock-section {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 10px;
+  padding: 7px 8px;
+}
+
+.ore-picker-list.compact {
+  max-height: 112px;
+  gap: 5px;
+}
+
+.ore-picker-list.compact .ore-chip {
+  padding: 4px 7px;
+  font-size: 11px;
+  min-height: 32px;
+}
+
+.crucible-slots.compact {
+  max-height: 126px;
+  overflow-y: auto;
+  gap: 4px;
+}
+
+/* Step 3: Floating Molten Pour Tilt HUD */
+.pour-floating-hud {
+  position: absolute;
+  left: max(8px, env(safe-area-inset-left));
+  bottom: max(8px, env(safe-area-inset-bottom));
+  width: min(295px, 46%);
+  padding: 9px 11px;
+  border-radius: 14px;
+  background: rgba(15, 23, 42, 0.84);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1px solid rgba(251, 146, 60, 0.5);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.65);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  pointer-events: auto;
+  z-index: 5;
+}
+
+.pour-tilt-meter {
+  position: relative;
+  width: 100%;
+  height: 16px;
+  border-radius: 999px;
+  background: rgba(30, 41, 59, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  overflow: hidden;
+}
+
+.pour-zone-cool {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: rgba(56, 189, 248, 0.36);
+  border-left: 1px dashed #38bdf8;
+}
+
+.pour-zone-green {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: rgba(34, 197, 94, 0.55);
+  border-left: 2px solid #4ade80;
+  border-right: 2px solid #4ade80;
+  box-shadow: inset 0 0 8px rgba(74, 222, 128, 0.65);
+}
+
+.pour-zone-overflow {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: rgba(244, 63, 94, 0.42);
+  border-left: 1px dashed #fb7185;
+}
+
+.pour-tilt-needle {
+  position: absolute;
+  top: -1px;
+  bottom: -1px;
+  width: 5px;
+  transform: translateX(-50%);
+  border-radius: 3px;
+  background: #fde047;
+  box-shadow: 0 0 8px #fde047;
+  pointer-events: none;
+}
+
+/* Step 6: Bottom Water Quench Progress Pill */
+.quench-bottom-pill {
+  position: absolute;
+  right: max(10px, env(safe-area-inset-right));
+  bottom: max(10px, env(safe-area-inset-bottom));
+  width: min(300px, 48%);
+  padding: 9px 12px;
+  border-radius: 14px;
+  background: rgba(15, 23, 42, 0.84);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1px solid rgba(56, 189, 248, 0.5);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.65);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  pointer-events: auto;
+  z-index: 5;
+}
+
+@media (max-height: 440px) {
+  .inworld-top-pill {
+    font-size: 11px;
+    padding: 4px 10px;
+  }
+  .crucible-floating-dock {
+    width: min(268px, 46%);
+    padding: 7px 8px;
+    gap: 5px;
+  }
+  .ore-picker-list.compact {
+    max-height: 82px;
+  }
+  .crucible-slots.compact {
+    max-height: 88px;
+  }
+  .pour-floating-hud {
+    width: min(258px, 45%);
+    padding: 7px 9px;
+    gap: 4px;
+  }
+  .quench-bottom-pill {
+    width: min(258px, 46%);
+    padding: 7px 10px;
+  }
+}
+
+@media (max-width: 620px) {
+  .crucible-floating-dock {
+    width: min(260px, 56%);
+  }
+  .pour-floating-hud,
+  .quench-bottom-pill {
+    width: min(275px, 64%);
+  }
+}
+
