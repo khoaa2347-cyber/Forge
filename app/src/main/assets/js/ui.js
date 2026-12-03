@@ -921,8 +921,8 @@ export class GameUI {
         </div>
 
         <div class="minimap-panel">
-          <strong style="color:#7DD3FC">🗺️ Bản Đồ Tầng ${viewTier} (Seed #${st.worldSeed})</strong>
-          <canvas id="elevator-minimap" width="220" height="220" class="minimap-canvas"></canvas>
+          <strong style="color:#7DD3FC">🗺️ Bản Đồ Tầng ${viewTier} • 120×120 (Seed #${st.worldSeed})</strong>
+          <canvas id="elevator-minimap" width="240" height="240" class="minimap-canvas"></canvas>
           <div class="muted-text" style="text-align:center">
             Khám phá: <strong>${exploredPct}%</strong> • Ổ quặng: <strong>${aliveRocks}/${preview.rocks.length}</strong> (hồi 120s)
           </div>

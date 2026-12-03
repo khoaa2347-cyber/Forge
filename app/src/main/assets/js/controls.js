@@ -189,7 +189,8 @@ export class FPSController {
 
     if (solidHit && solidHit.distance <= 3.5) {
       const plantPos = solidHit.point.clone().addScaledVector(dir, -0.09);
-      plantPos.y = Math.max(0.08, plantPos.y);
+      const localFloorY = this.world.getGroundY(plantPos.x, plantPos.z);
+      plantPos.y = Math.max(localFloorY + 0.08, plantPos.y);
       this.world.spawnGlowstickInWorld(plantPos, null, true);
       this.callbacks.onToast?.('🪄 Đã cắm Gậy Phát Sáng đánh dấu đường!', '#22D3EE');
     } else {
@@ -438,7 +439,7 @@ export class FPSController {
       const dx = (-sin * nf + cos * nr) * speed * dt;
       const dz = (-cos * nf - sin * nr) * speed * dt;
 
-      const resolved = this.world.resolveCollision(this.position.x + dx, this.position.z + dz, 0.42);
+      const resolved = this.world.resolveCollision(this.position.x + dx, this.position.z + dz, 0.42, this.position.y - 1.65);
       this.position.x = resolved.x;
       this.position.z = resolved.z;
 
@@ -453,6 +454,11 @@ export class FPSController {
       this.bobPhase = 0;
       this.stepTimer = Math.min(this.stepTimer, 0.06);
     }
+
+    // Smoothly follow sloped cave ground height (steps up/down 0.8m ledges fluidly)
+    const targetEyeY = (this.elevatorRiding ? 0 : this.world.getGroundY(this.position.x, this.position.z)) + 1.65;
+    const stepRate = targetEyeY > this.position.y ? 14 : 11;
+    this.position.y = THREE.MathUtils.lerp(this.position.y, targetEyeY, Math.min(1, dt * stepRate));
 
     // 2. Elevator Cabin entry trigger & Cave exploration/survival updates
     if (!this.modalOpen && !this.elevatorRiding) {
@@ -474,13 +480,13 @@ export class FPSController {
 
     if (inMine && !this.elevatorRiding) {
       const lanternLit = ex.hasLantern && ex.leftHandItem === 'lantern' && ex.lanternFuelSec > 0;
-      const revealRadius = lanternLit ? 5.8 : ex.leftHandItem === 'glowstick' && ex.glowsticks > 0 ? 4.8 : 4.0;
+      const revealRadius = lanternLit ? 6.4 : ex.leftHandItem === 'glowstick' && ex.glowsticks > 0 ? 5.2 : 4.2;
       if (this.position.z >= 19.6) {
         this.world.revealAroundPlayer(this.position.x, this.position.z, revealRadius);
       }
 
       // Lava hazard check on Tier 5
-      if (this.lavaCooldown <= 0 && this.world.isPlayerTouchingLava(this.position.x, this.position.z)) {
+      if (this.lavaCooldown <= 0 && this.world.isPlayerTouchingLava(this.position.x, this.position.z, this.position.y - 1.65)) {
         this.lavaCooldown = 1.8;
         sound.playLavaBurn();
         window.AndroidBridge?.vibrate?.(120, 240);

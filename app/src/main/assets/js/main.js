@@ -44,7 +44,7 @@ function bootGame() {
     gameState.state.settings.fov || 75,
     window.innerWidth / window.innerHeight,
     0.08,
-    120
+    260
   );
   scene.add(camera);
 

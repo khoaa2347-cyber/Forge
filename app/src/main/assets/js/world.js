@@ -18,10 +18,14 @@ import {
   GRID_NX,
   GRID_NZ,
   ORIGIN_X,
+  ORIGIN_Y,
   ORIGIN_Z,
   VOXEL_SIZE,
+  VOXEL_Y,
   buildCulledCaveMeshes,
   generateVoxelCave,
+  getCaveFloorYAtWorld,
+  getFloorIYAtGrid,
   isLavaAtWorld,
   isVoxelSolidAtWorld,
   worldToGrid,
@@ -614,7 +618,7 @@ export class GameWorld {
     // Amethyst Geode Crystals
     for (const g of caveData.geodes) {
       const cluster = createAmethystClusterMesh();
-      cluster.position.set(g.world.x, 0, g.world.z);
+      cluster.position.set(g.world.x, g.world.y, g.world.z);
       rootGroup.add(cluster);
     }
 
@@ -623,13 +627,13 @@ export class GameWorld {
     for (const ch of caveData.chests) {
       const alreadyOpened = gameState.isChestOpened(tierNum, ch.ix, ch.iz);
       const mesh = createTreasureChestMesh(alreadyOpened);
-      mesh.position.set(ch.world.x, 0, ch.world.z);
+      mesh.position.set(ch.world.x, ch.world.y, ch.world.z);
       rootGroup.add(mesh);
       const chestObj = {
         tier: tierNum,
         ix: ch.ix,
         iz: ch.iz,
-        pos: new THREE.Vector3(ch.world.x, 0.3, ch.world.z),
+        pos: new THREE.Vector3(ch.world.x, ch.world.y + 0.3, ch.world.z),
         mesh,
         opened: alreadyOpened,
       };
@@ -643,11 +647,11 @@ export class GameWorld {
       chests.push(chestObj);
     }
 
-    // Up to 50 Non-Overlapping Ore Nodes (120s Respawn)
+    // Up to 70 Non-Overlapping Ore Nodes (120s Respawn) at local terrain elevation
     const rocks = [];
     caveData.oreSpots.forEach((spot, idx) => {
       const group = createRockMesh(tierCfg, idx + tierNum * 13);
-      group.position.set(spot.x, 0, spot.z);
+      group.position.set(spot.x, spot.y, spot.z);
       rootGroup.add(group);
       const rockObj = {
         index: idx,
@@ -659,7 +663,7 @@ export class GameWorld {
         maxHp: tierCfg.rockHp,
         alive: true,
         respawnTimer: 0,
-        basePos: new THREE.Vector3(spot.x, 0, spot.z),
+        basePos: new THREE.Vector3(spot.x, spot.y, spot.z),
         shakeTime: 0,
       };
       group.traverse((child) => {
@@ -798,7 +802,13 @@ export class GameWorld {
     }
   }
 
-  resolveCollision(nextX, nextZ, r = 0.42) {
+  getGroundY(wx, wz) {
+    if (!this.inMine || wz < ORIGIN_Z - 0.1) return 0;
+    const caveData = this.getActiveCaveData();
+    return getCaveFloorYAtWorld(caveData, wx, wz);
+  }
+
+  resolveCollision(nextX, nextZ, r = 0.42, currentFeetY = 0) {
     let x = nextX;
     let z = nextZ;
 
@@ -838,27 +848,31 @@ export class GameWorld {
       if (z - r < 16.25) z = 16.25 + r;
     }
 
-    // 4. Voxel Cave O(1) Grid Collision when inside cave beyond z >= 19.6
+    // 4. Voxel Cave O(1) Grid + Elevation Slope Collision when inside cave beyond z >= 19.6
     if (this.inMine && z >= ORIGIN_Z - r) {
       const caveData = this.getActiveCaveData();
       if (caveData) {
-        // Resolve against solid voxels around player
-        const { ix, iz } = worldToGrid(x, z);
+        const curGrid = worldToGrid(x, z);
+        const refFloorIY = Math.round((currentFeetY - ORIGIN_Y) / VOXEL_Y);
+
         for (let dz = -1; dz <= 1; dz++) {
           for (let dx = -1; dx <= 1; dx++) {
-            const cx = ix + dx;
-            const cz = iz + dz;
+            const cx = curGrid.ix + dx;
+            const cz = curGrid.iz + dz;
             const minVX = ORIGIN_X + cx * VOXEL_SIZE;
             const maxVX = minVX + VOXEL_SIZE;
             const minVZ = ORIGIN_Z + cz * VOXEL_SIZE;
             const maxVZ = minVZ + VOXEL_SIZE;
 
             // Allow passing into rear elevator cabin at x in [-1.52, 1.52], z < 19.6
-            if (cz < 0) {
-              if (Math.abs(x) < 1.52) continue;
-            }
+            if (cz < 0 && Math.abs(x) < 1.52) continue;
+
             const solid =
-              cx < 0 || cx >= GRID_NX || cz < 0 || cz >= GRID_NZ || isVoxelSolidAtWorld(caveData, minVX + 0.2, minVZ + 0.2);
+              cx < 0 ||
+              cx >= GRID_NX ||
+              cz < 0 ||
+              cz >= GRID_NZ ||
+              isVoxelSolidAtWorld(caveData, minVX + 0.2, minVZ + 0.2, refFloorIY);
 
             if (solid && x + r > minVX && x - r < maxVX && z + r > minVZ && z - r < maxVZ) {
               const pL = Math.abs(x + r - minVX);
@@ -883,10 +897,10 @@ export class GameWorld {
     return Math.abs(wx) <= 1.38 && wz >= 16.75 && wz <= 19.05;
   }
 
-  isPlayerTouchingLava(wx, wz) {
+  isPlayerTouchingLava(wx, wz, playerFeetY = null) {
     if (!this.inMine) return false;
     const cave = this.getActiveCaveData();
-    return isLavaAtWorld(cave, wx, wz);
+    return isLavaAtWorld(cave, wx, wz, playerFeetY);
   }
 
   spawnGlowstickInWorld(origin, velocity, planted = false) {
@@ -1081,24 +1095,29 @@ export class GameWorld {
         }
       }
 
-      // Thrown Glowstick projectile physics & collision
+      // Thrown Glowstick projectile physics & terrain-height collision
       for (const gs of tierState.glowsticks) {
         if (gs.settled) continue;
         gs.vel.y -= 14.5 * dt;
         const nextPos = gs.pos.clone().addScaledVector(gs.vel, dt);
+        const floorY = getCaveFloorYAtWorld(tierState.caveData, nextPos.x, nextPos.z);
 
-        if (nextPos.y <= 0.08) {
-          nextPos.y = 0.08;
+        if (nextPos.y <= floorY + 0.08) {
+          nextPos.y = floorY + 0.08;
           gs.pos.copy(nextPos);
           gs.mesh.rotation.set(Math.PI / 2, Math.random() * Math.PI * 2, 0);
           gs.settled = true;
-        } else if (isVoxelSolidAtWorld(tierState.caveData, nextPos.x, nextPos.z)) {
-          gs.mesh.rotation.set(0.3, Math.random() * Math.PI * 2, 0.3);
-          gs.settled = true;
         } else {
-          gs.pos.copy(nextPos);
-          gs.mesh.rotation.x += dt * 9;
-          gs.mesh.rotation.z += dt * 7;
+          const gCell = worldToGrid(nextPos.x, nextPos.z);
+          const gsFloorIY = getFloorIYAtGrid(tierState.caveData, gCell.ix, gCell.iz);
+          if (isVoxelSolidAtWorld(tierState.caveData, nextPos.x, nextPos.z, gsFloorIY)) {
+            gs.mesh.rotation.set(0.3, Math.random() * Math.PI * 2, 0.3);
+            gs.settled = true;
+          } else {
+            gs.pos.copy(nextPos);
+            gs.mesh.rotation.x += dt * 9;
+            gs.mesh.rotation.z += dt * 7;
+          }
         }
       }
     }
@@ -1127,13 +1146,12 @@ export class GameWorld {
         const featureSpots = [];
         for (const geo of ts.caveData.geodes) {
           featureSpots.push({
-            pos: new THREE.Vector3(geo.world.x, 1.4, geo.world.z),
+            pos: new THREE.Vector3(geo.world.x, geo.world.y + 1.4, geo.world.z),
             color: '#C084FC',
             baseInt: 9.0,
           });
         }
         if (ts.caveData.tier === 5 && ts.caveData.lavaCells.size > 0) {
-          // Sample lava glow anchor near player if within range
           let bestKey = null;
           let bestD = Infinity;
           for (const key of ts.caveData.lavaCells) {
@@ -1147,8 +1165,9 @@ export class GameWorld {
             }
           }
           if (bestKey && bestD < 500) {
+            const ly = getCaveFloorYAtWorld(ts.caveData, bestKey.wx, bestKey.wz);
             featureSpots.push({
-              pos: new THREE.Vector3(bestKey.wx, 1.1, bestKey.wz),
+              pos: new THREE.Vector3(bestKey.wx, ly + 1.1, bestKey.wz),
               color: '#FF5A1F',
               baseInt: 12.0 + Math.sin(elapsed * 6.5) * 2.2,
             });
