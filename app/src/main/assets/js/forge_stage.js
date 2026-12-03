@@ -135,53 +135,26 @@ export class ForgeStage3D {
   }
 
   _buildPermanentGrindStation() {
+    // Anchor aligns directly with GLB GrindingWheelStation at (1.62, 0, -0.35)
     const g = new THREE.Group();
-    g.position.set(2.55, 0, -6.15);
+    const m = new THREE.Matrix4().fromArray([
+      0.814, 0, 0.581, 0,
+      0, 1, 0, 0,
+      -0.581, 0, 0.814, 0,
+      1.62, 0, -0.35, 1,
+    ]);
+    m.decompose(g.position, g.quaternion, g.scale);
 
-    const woodMat = flatMat('#6B3F22', { roughness: 0.85 });
-    const ironMat = flatMat('#334155', { metalness: 0.8, roughness: 0.35 });
-
-    // Wooden stand + water drip trough below wheel
-    const base = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.72, 0.72), woodMat);
-    base.position.y = 0.36;
-    const trough = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.16, 0.56), flatMat('#1E293B', { roughness: 0.6 }));
-    trough.position.set(0, 0.78, 0);
-    const legL = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.48, 0.18), ironMat);
-    legL.position.set(-0.22, 0.96, 0);
-    const legR = legL.clone();
-    legR.position.x = 0.22;
-    const axle = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.58, 10), ironMat);
-    axle.rotation.z = Math.PI / 2;
-    axle.position.y = 1.12;
-
-    // Spinning rough-grey abrasive cylinder stone
-    const { map, bumpMap } = createGrindstoneTextures();
-    const stoneMat = new THREE.MeshStandardMaterial({
-      color: '#9CA3AF',
-      map,
-      bumpMap,
-      bumpScale: 0.025,
-      roughness: 0.92,
-      metalness: 0.08,
-    });
-    this.grindWheel = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.38, 0.24, 28), stoneMat);
-    this.grindWheel.rotation.z = Math.PI / 2;
-    this.grindWheel.position.y = 1.12;
-
-    // Holder positioned above wheel top rim (y = 1.50)
+    // Holder positioned right above GLB GrindstoneWheelPivot top rim (wheel center y=0.82, radius=0.36 -> rim=1.18)
     this.grindWeaponHolder = new THREE.Group();
-    this.grindWeaponHolder.position.set(0, 1.56, 0.02);
+    this.grindWeaponHolder.position.set(0, 1.24, 0.02);
 
-    // Dynamic spark light at contact point
     this.grindLight = new THREE.PointLight('#FBBF24', 0, 5.5, 1.2);
-    this.grindLight.position.set(0, 1.52, 0.12);
+    this.grindLight.position.set(0, 1.22, 0.14);
 
-    g.add(base, trough, legL, legR, axle, this.grindWheel, this.grindWeaponHolder, this.grindLight);
+    g.add(this.grindWeaponHolder, this.grindLight);
     this.scene.add(g);
     this.grindGroup = g;
-
-    // Small collider around grindstone
-    this.world._addCollider(2.0, 3.1, -6.65, -5.65);
   }
 
   _saveCameraAndVM() {
@@ -212,6 +185,7 @@ export class ForgeStage3D {
   enterGrindView(previewItem) {
     this._saveCameraAndVM();
     this.mode = 'grind';
+    this.world.suppressIdleGrindSparks = true;
     this.grindInContact = false;
     this.grindPerf = 0;
     this.grindContactLift = 0.12;
@@ -220,12 +194,10 @@ export class ForgeStage3D {
 
     if (previewItem) {
       const weaponMesh = createForgedItemMesh(previewItem);
-      weaponMesh.scale.setScalar(0.78);
-      // Orient blade horizontally flush across the top wheel rim
+      weaponMesh.scale.setScalar(0.76);
       weaponMesh.rotation.set(0.06, 0.0, -Math.PI / 2 + 0.02);
-      weaponMesh.position.set(-0.36, -0.02, 0);
+      weaponMesh.position.set(-0.34, -0.02, 0);
 
-      // Start blade slightly rougher/dull, then polish shiny as Perfection increases!
       weaponMesh.traverse((obj) => {
         if (obj.isMesh && obj.material && obj.material.userData?.materialRole === 'blade') {
           this.grindBladeMats.push({
@@ -240,9 +212,11 @@ export class ForgeStage3D {
       this.grindWeaponHolder.add(weaponMesh);
     }
 
-    // Frame wheel nicely from slightly right so left dock & forge corner never clutter center
-    this.camera.position.set(2.85, 1.7, -4.72);
-    this.camera.lookAt(2.48, 1.3, -6.15);
+    this.grindGroup.updateMatrixWorld(true);
+    const camPos = this.grindGroup.localToWorld(new THREE.Vector3(0.32, 1.48, 1.42));
+    const lookTarget = this.grindGroup.localToWorld(new THREE.Vector3(-0.04, 1.06, 0));
+    this.camera.position.copy(camPos);
+    this.camera.lookAt(lookTarget);
   }
 
   updateGrindState(inContact, perfPct) {
@@ -288,16 +262,15 @@ export class ForgeStage3D {
   exitGrindView() {
     if (this.mode !== 'grind') return;
     this._clearGrindPreview();
+    this.world.suppressIdleGrindSparks = false;
     this.mode = null;
     this._restoreCameraAndVM();
   }
 
   _spawnTangentGrindSparks(count) {
-    // Wheel at (2.55, 1.12, -6.15), spinning rapidly toward +Z / -Z tangent at top rim (y = 1.50)
-    const origin = new THREE.Vector3(
-      2.55 + (Math.random() - 0.5) * 0.14,
-      1.5,
-      -6.15 + (Math.random() - 0.5) * 0.04
+    this.grindGroup.updateMatrixWorld(true);
+    const origin = this.grindGroup.localToWorld(
+      new THREE.Vector3((Math.random() - 0.5) * 0.12, 1.19, (Math.random() - 0.5) * 0.04)
     );
     for (let i = 0; i < count; i++) {
       const huePick = Math.random();
@@ -312,12 +285,12 @@ export class ForgeStage3D {
       const mesh = new THREE.Mesh(this.grindSparkGeo, mat);
       mesh.position.copy(origin);
 
-      // Shoot forward/sideways along upper tangent of spinning cylinder (+Z toward viewer-right/left spray)
-      const vel = new THREE.Vector3(
+      const localVel = new THREE.Vector3(
         (Math.random() - 0.5) * 2.2,
         0.55 + Math.random() * 1.45,
         2.8 + Math.random() * 2.6
       );
+      const vel = localVel.applyQuaternion(this.grindGroup.quaternion);
       mesh.lookAt(origin.clone().add(vel));
       this.scene.add(mesh);
       this.grindSparks.push({
@@ -336,9 +309,10 @@ export class ForgeStage3D {
     this._saveCameraAndVM();
     this.exitArmorHammerView(true);
     this.mode = 'armor_hammer';
+    this.world.setRestingHammerVisible(false);
 
-    // Forge Anvil Top is at world (-0.9, 0.87, -4.15)
-    const anvilCenter = new THREE.Vector3(-0.9, 0.88, -4.15);
+    // GLB LargeAnvilStation flat steel face is at world (0.04, 1.01, -0.35)
+    const anvilCenter = new THREE.Vector3(0.04, 1.01, -0.35);
     const holder = new THREE.Group();
     holder.position.copy(anvilCenter);
     this.scene.add(holder);
@@ -347,9 +321,8 @@ export class ForgeStage3D {
     const armorMats = [];
     if (previewItem) {
       const armorMesh = createForgedItemMesh(previewItem);
-      armorMesh.scale.setScalar(1.18);
-      // Tilt slightly forward toward viewer so armor silhouette reads heroically on the anvil
-      armorMesh.rotation.set(-0.22, 0.28, 0);
+      armorMesh.scale.setScalar(1.16);
+      armorMesh.rotation.set(-0.22, 0.24, 0);
       armorMesh.traverse((obj) => {
         if (obj.isMesh && obj.material && obj.material.userData?.materialRole === 'blade') {
           armorMats.push({
@@ -365,12 +338,10 @@ export class ForgeStage3D {
     }
     holder.add(armorPivot);
 
-    // 3D Blacksmith Hammer hovering ready to strike right onto the armor
     const hammerPivot = new THREE.Group();
     hammerPivot.position.set(0.36, 0.52, 0.14);
     const hammerMesh = createHammerMesh();
     hammerMesh.scale.setScalar(1.18);
-    // Pivot near handle grip so head arcs down directly onto armor center
     hammerMesh.position.set(0.06, 0.06, 0);
     hammerMesh.rotation.set(0.08, 0.15, 0.58);
     hammerPivot.add(hammerMesh);
@@ -386,7 +357,7 @@ export class ForgeStage3D {
       hammerPivot,
       armorMats,
       impactLight,
-      swingPhase: -1, // -1 idle, 0..1 active hammer strike
+      swingPhase: -1,
       impactTriggered: false,
       hitQuality: 'good',
       perf: 0,
@@ -395,9 +366,8 @@ export class ForgeStage3D {
       rings: [],
     };
 
-    // Frame Forge Anvil & Armor cleanly in center of viewport
-    this.camera.position.set(-0.9, 1.85, -2.55);
-    this.camera.lookAt(-0.9, 1.08, -4.15);
+    this.camera.position.set(0.04, 1.92, 1.18);
+    this.camera.lookAt(0.04, 1.18, -0.35);
   }
 
   triggerArmorHammerHit(perfPct, grade = 'good') {
@@ -408,7 +378,6 @@ export class ForgeStage3D {
     st.hitQuality = grade;
     st.perf = Math.max(0, Math.min(100, perfPct || 0));
 
-    // Progressively polish armor metal sheen with perfection %
     const polish = st.perf / 100;
     for (const entry of st.armorMats) {
       const m = entry.mat;
@@ -442,6 +411,7 @@ export class ForgeStage3D {
       });
       this.armorHammerState = null;
     }
+    this.world.setRestingHammerVisible(true);
     if (!keepMode && this.mode === 'armor_hammer') {
       this.mode = null;
       this._restoreCameraAndVM();
@@ -491,15 +461,15 @@ export class ForgeStage3D {
       }
     };
 
-    // Place camera at Trial Zone next to Forge (x = 3.25) looking toward -Z
-    const camPos = new THREE.Vector3(3.25, 1.6, -2.5);
+    // Place camera at open workshop center (x=0, z=3.4) looking toward -Z Forge background
+    const camPos = new THREE.Vector3(0, 1.58, 3.4);
     this.camera.position.copy(camPos);
-    this.camera.lookAt(3.25, 1.36, -5.2);
+    this.camera.lookAt(0, 1.32, 0.5);
 
     if (item.category === 'weapon') {
-      // 1. Checkered straw/wood pillar dummy at (3.25, 0, -4.25)
+      // 1. Checkered straw/wood pillar dummy at (0, 0, 1.55)
       const dummyGroup = new THREE.Group();
-      dummyGroup.position.set(3.25, 0, -4.25);
+      dummyGroup.position.set(0, 0, 1.55);
       registerTemp(dummyGroup);
 
       const stand = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.5, 0.14, 12), flatMat('#5C3A21'));
@@ -611,7 +581,7 @@ export class ForgeStage3D {
             sound.playDummyChop(isHighPerf);
             window.AndroidBridge?.vibrate?.(isHighPerf ? 75 : 35, isHighPerf ? 230 : 140);
 
-            const hitPos = new THREE.Vector3(3.25, 1.15, -4.25);
+            const hitPos = new THREE.Vector3(0, 1.15, 1.55);
             if (isHighPerf) {
               // Cleave sparks + glowing shockwave + electric lightning bolts!
               spawnBurst(hitPos, item.primaryColor || '#FDE047', 26, 1.35, true);
@@ -725,7 +695,7 @@ export class ForgeStage3D {
       barrierDome.position.y = 0.06;
       shieldNode.add(barrierDome);
 
-      // Flaming arrow flying from deep north (-7.3) toward barrier (-3.35)
+      // Flaming arrow flying from deep north (-1.3) toward barrier (2.48)
       const arrowGroup = new THREE.Group();
       const shaft = new THREE.Mesh(
         new THREE.CylinderGeometry(0.014, 0.014, 0.56, 8),
@@ -750,7 +720,7 @@ export class ForgeStage3D {
       flameCone.rotation.x = -Math.PI / 2;
       flameCone.position.z = -0.12;
       arrowGroup.add(shaft, head, flameCone);
-      arrowGroup.position.set(3.25, 1.54, -7.2);
+      arrowGroup.position.set(0, 1.54, -1.25);
       registerTemp(arrowGroup);
 
       const arrowVel = new THREE.Vector3(0, 0, 8.2);
@@ -780,20 +750,18 @@ export class ForgeStage3D {
 
           if (!this.trialState.impacted) {
             arrowGroup.position.addScaledVector(arrowVel, dt);
-            // Fire embers behind incoming arrow
             if (Math.random() < 0.7) {
               spawnBurst(arrowGroup.position.clone(), '#F97316', 1, 0.25, true);
             }
-            if (arrowGroup.position.z >= -3.45 || t >= 0.54) {
+            if (arrowGroup.position.z >= 2.45 || t >= 0.54) {
               this.trialState.impacted = true;
               sound.playArmorDeflect();
               window.AndroidBridge?.vibrate?.(65, 220);
 
-              const hitWorld = new THREE.Vector3(3.25, 1.52, -3.42);
+              const hitWorld = new THREE.Vector3(0, 1.52, 2.48);
               spawnBurst(hitWorld, '#FEF08A', 22, 1.15, true);
               spawnBurst(hitWorld, item.primaryColor || '#38BDF8', 14, 1.0, true);
 
-              // 3 staggered concentric energy ripple waves across armor barrier
               for (let r = 0; r < 3; r++) {
                 const ring = new THREE.Mesh(
                   new THREE.TorusGeometry(0.18, 0.018, 8, 24),
@@ -809,8 +777,6 @@ export class ForgeStage3D {
                 rippleRings.push({ mesh: ring, delay: r * 0.08, age: 0 });
               }
               barrierMat.opacity = 0.62;
-
-              // Deflect arrow violently up and out to the right
               arrowVel.set(4.8, 3.4, -3.6);
             }
           } else {
@@ -846,10 +812,11 @@ export class ForgeStage3D {
   }
 
   update(dt, elapsed) {
-    // Always spin stone wheel subtly even when idling in workshop, fast in Step 5
-    if (this.grindWheel) {
-      const spinSpeed = this.mode === 'grind' ? (this.grindInContact ? 26 : 16) : 1.8;
-      this.grindWheel.rotation.x -= dt * spinSpeed;
+    // Rotate GLB grind wheel rapidly during Step 5 grinding
+    const glbWheel = this.world?.forgeRefs?.grindWheelPivot;
+    if (glbWheel && this.mode === 'grind') {
+      const extraSpeed = this.grindInContact ? 21 : 11;
+      glbWheel.rotation.x -= dt * extraSpeed;
     }
 
     if (this.mode === 'grind') {
@@ -857,7 +824,7 @@ export class ForgeStage3D {
       this.grindContactLift = THREE.MathUtils.lerp(this.grindContactLift, targetLift, Math.min(1, dt * 14));
       const jitter = this.grindInContact ? (Math.random() - 0.5) * 0.008 : 0;
       const slideX = this.grindInContact ? Math.sin((elapsed || 0) * 3.4) * 0.06 : 0;
-      this.grindWeaponHolder.position.y = 1.5 + this.grindContactLift + jitter;
+      this.grindWeaponHolder.position.y = 1.24 + this.grindContactLift + jitter;
       this.grindWeaponHolder.position.x = slideX + jitter;
 
       if (this.grindInContact) {
@@ -887,9 +854,8 @@ export class ForgeStage3D {
       const idleBob = Math.sin((elapsed || 0) * 3.2) * 0.03;
 
       if (st.swingPhase >= 0) {
-        st.swingPhase += dt * 4.2; // ~0.24s crisp strike + rebound
+        st.swingPhase += dt * 4.2;
         if (st.swingPhase < 0.32) {
-          // Fast downward slam onto the armor
           const p = st.swingPhase / 0.32;
           const ease = p * p;
           st.hammerPivot.position.set(0.36 - ease * 0.34, 0.52 - ease * 0.34, 0.14 - ease * 0.06);
@@ -903,8 +869,7 @@ export class ForgeStage3D {
             st.impactLight.intensity = isCrit ? 9.5 : 5.5;
             st.impactLight.color.set(st.hitQuality === 'perfect' ? '#E879F9' : '#FBBF24');
 
-            // Spawn 3D impact sparks off the armor on the anvil!
-            const impactOrigin = new THREE.Vector3(-0.9, 1.16, -4.1);
+            const impactOrigin = new THREE.Vector3(0.04, 1.28, -0.30);
             const spCount = st.hitQuality === 'perfect' ? 22 : st.hitQuality === 'great' ? 16 : 10;
             for (let i = 0; i < spCount; i++) {
               const col = st.hitQuality === 'perfect' && i % 2 === 0 ? '#E879F9' : i % 3 === 0 ? '#FEF08A' : '#FB923C';
@@ -929,7 +894,6 @@ export class ForgeStage3D {
               st.sparks.push({ mesh: m, vel, life: 0, maxLife: 0.32 + Math.random() * 0.2 });
             }
 
-            // Expanding anvil shockwave ring
             const ringMesh = new THREE.Mesh(
               new THREE.TorusGeometry(0.16, 0.015, 6, 20),
               new THREE.MeshBasicMaterial({
@@ -939,7 +903,7 @@ export class ForgeStage3D {
                 blending: THREE.AdditiveBlending,
               })
             );
-            ringMesh.position.set(-0.9, 1.14, -4.1);
+            ringMesh.position.set(0.04, 1.26, -0.30);
             ringMesh.rotation.x = Math.PI / 2 - 0.2;
             this.scene.add(ringMesh);
             st.rings.push({ mesh: ringMesh, age: 0 });

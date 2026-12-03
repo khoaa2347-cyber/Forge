@@ -1,8 +1,9 @@
 import * as THREE from '../vendor/three.module.min.js';
+import { sound } from './audio.js';
 import { MINE_TIERS } from './data.js';
+import { loadGLB } from './glb_loader.js';
 import {
   createAmethystClusterMesh,
-  createDebtCollectorNPC,
   createForgedItemMesh,
   createGlowstickMesh,
   createNameplateTexture,
@@ -31,6 +32,27 @@ import {
   worldToGrid,
 } from './voxel_cave.js';
 
+function createTiledBoxGeometry(w, h, d, tileScaleX = 1, tileScaleY = 1) {
+  const geo = new THREE.BoxGeometry(w, h, d);
+  const uv = geo.attributes.uv;
+  const norm = geo.attributes.normal;
+  for (let i = 0; i < uv.count; i++) {
+    const nx = Math.abs(norm.getX(i));
+    const ny = Math.abs(norm.getY(i));
+    const u = uv.getX(i);
+    const v = uv.getY(i);
+    if (ny > 0.5) {
+      uv.setXY(i, u * w * tileScaleX, v * d * tileScaleY);
+    } else if (nx > 0.5) {
+      uv.setXY(i, u * d * tileScaleX, v * h * tileScaleY);
+    } else {
+      uv.setXY(i, u * w * tileScaleX, v * h * tileScaleY);
+    }
+  }
+  uv.needsUpdate = true;
+  return geo;
+}
+
 export class GameWorld {
   constructor(scene) {
     this.scene = scene;
@@ -38,7 +60,6 @@ export class GameWorld {
     this.interactables = [];
     this.particles = [];
     this.rackDisplays = [];
-    this.forgeEmbers = [];
     this.debtSignMesh = null;
     this.mineSignMesh = null;
 
@@ -50,6 +71,56 @@ export class GameWorld {
     this.forgeLight = null;
     this.workshopLights = [];
     this.tunnelLight = null;
+
+    // Detailed Workshop GLB root + animated references
+    this.workshopRoot = new THREE.Group();
+    this.scene.add(this.workshopRoot);
+    this.workshopReady = false;
+    this.workshopLoadingPromise = null;
+    this.forgeRefs = {
+      flameGroup: null,
+      flameChildren: [],
+      hearthLight: null,
+      bellowsNode: null,
+      anvilStation: null,
+      restingHammerNode: null,
+      grindStation: null,
+      grindWheelPivot: null,
+      grindPedalNode: null,
+      upgradeSwordGroup: null,
+      astrolabeNodes: [],
+      potionNodes: [],
+      bannerNodes: [],
+      dwarfRoot: null,
+      dwarfTorso: null,
+      dwarfHead: null,
+      dwarfArmL: null,
+      dwarfArmR: null,
+      sconceLights: [],
+    };
+    this.suppressIdleGrindSparks = false;
+
+    // Workshop Ambient & Station VFX particle pools
+    this.vfxEmbers = [];
+    this.vfxDust = [];
+    this.vfxSteam = [];
+    this.vfxGrindSparks = [];
+    this.vfxMagicOrbs = [];
+
+    // Push-to-Open / Auto-Close Double Workshop Exit Doors at Z = 6.52
+    this.workshopDoor = {
+      group: null,
+      leftPivot: null,
+      rightPivot: null,
+      frameMeshes: [],
+      woodMeshes: [],
+      ironMeshes: [],
+      angle: 0,
+      targetAngle: 0,
+      swingDir: 0,
+      soundOpened: false,
+      doorZ: 6.52,
+    };
 
     // Elevator 3D assembly
     this.elevator = {
@@ -64,7 +135,7 @@ export class GameWorld {
       rearTarget: 0,
       cabinLight: null,
       shaftStrips: [],
-      travelDir: 0, // -1 descending, +1 ascending, 0 idle
+      travelDir: 0,
       travelSpeed: 0,
     };
 
@@ -73,8 +144,8 @@ export class GameWorld {
     this.activeTier = gameState.state.activeMineTier || 1;
     this.mineContainer = new THREE.Group();
     this.scene.add(this.mineContainer);
-    this.tierStates = new Map(); // tierNum -> { caveData, rootGroup, lavaMesh, rocks, chests, glowsticks }
-    this.rocks = []; // alias to active tier's rocks for raycast/minimap compat
+    this.tierStates = new Map();
+    this.rocks = [];
 
     // Mobile-friendly pooled PointLights for cave features & placed glowsticks (max 6 lights -> 60 FPS)
     this.glowLightPool = [];
@@ -93,8 +164,12 @@ export class GameWorld {
     }
 
     this._buildLights();
-    this._buildWorkshop();
+    this._buildWorkshopAnchorsAndColliders();
+    this._buildWorkshopDoor();
+    this._initWorkshopVFX();
     this._buildCorridorAndElevator();
+    this._loadWorkshopGLB();
+
     this.refreshDebtSign();
     this.refreshAllWallRacks();
     this.exitToWorkshop();
@@ -106,7 +181,7 @@ export class GameWorld {
 
   _registerInteractable(root, type, label, actionText, extra = {}) {
     root.traverse((obj) => {
-      if (obj.isMesh) {
+      if (obj.isMesh || obj.isInstancedMesh) {
         obj.userData.interactable = { type, label, actionText, ...extra };
       }
     });
@@ -114,308 +189,356 @@ export class GameWorld {
   }
 
   _buildLights() {
-    this.ambientLight = new THREE.AmbientLight('#FFF7ED', 0.45);
+    this.ambientLight = new THREE.AmbientLight('#FFF7ED', 0.44);
     this.scene.add(this.ambientLight);
 
-    this.hemiLight = new THREE.HemisphereLight('#FDE68A', '#334155', 0.55);
+    this.hemiLight = new THREE.HemisphereLight('#FDE68A', '#261810', 0.48);
     this.scene.add(this.hemiLight);
 
-    this.dirLight = new THREE.DirectionalLight('#FFFDF7', 0.82);
-    this.dirLight.position.set(8, 16, 4);
+    this.dirLight = new THREE.DirectionalLight('#FFD9B3', 0.72);
+    this.dirLight.position.set(4.5, 9.5, 4.2);
     this.scene.add(this.dirLight);
 
-    this.fillDir = new THREE.DirectionalLight('#93C5FD', 0.32);
-    this.fillDir.position.set(-10, 10, 12);
+    this.fillDir = new THREE.DirectionalLight('#93C5FD', 0.28);
+    this.fillDir.position.set(-7, 7, 8);
     this.scene.add(this.fillDir);
 
-    this.forgeLight = new THREE.PointLight('#FF8A33', 9.5, 20, 1.15);
-    this.forgeLight.position.set(0, 2.5, -4.4);
+    this.forgeLight = new THREE.PointLight('#FF7A28', 8.5, 17, 1.25);
+    this.forgeLight.position.set(0, 2.05, -1.75);
     this.scene.add(this.forgeLight);
 
-    const workshopCenterLight = new THREE.PointLight('#FDE6C4', 7.2, 24, 1.1);
-    workshopCenterLight.position.set(0, 4.4, 1.5);
+    const workshopCenterLight = new THREE.PointLight('#FFE8C8', 5.2, 20, 1.18);
+    workshopCenterLight.position.set(0, 4.4, 1.4);
     this.scene.add(workshopCenterLight);
 
-    const enhanceLight = new THREE.PointLight('#E879F9', 6.5, 14, 1.15);
-    enhanceLight.position.set(-5.2, 2.6, -4.2);
-    this.scene.add(enhanceLight);
+    const southCornerLight = new THREE.PointLight('#FDBA74', 3.4, 13, 1.25);
+    southCornerLight.position.set(-4.2, 3.3, 4.6);
+    this.scene.add(southCornerLight);
 
-    const upgradeLight = new THREE.PointLight('#38BDF8', 6.5, 14, 1.15);
-    upgradeLight.position.set(5.5, 2.6, -4.2);
-    this.scene.add(upgradeLight);
-
-    this.tunnelLight = new THREE.PointLight('#FDBA74', 5.8, 16, 1.1);
-    this.tunnelLight.position.set(0, 3.6, 12);
+    this.tunnelLight = new THREE.PointLight('#FDBA74', 5.6, 16, 1.15);
+    this.tunnelLight.position.set(0, 3.6, 11.2);
     this.scene.add(this.tunnelLight);
 
     this.workshopLights.push(
-      { light: this.forgeLight, base: 9.5 },
-      { light: workshopCenterLight, base: 7.2 },
-      { light: enhanceLight, base: 6.5 },
-      { light: upgradeLight, base: 6.5 },
-      { light: this.tunnelLight, base: 5.8 }
+      { light: this.forgeLight, base: 8.5 },
+      { light: workshopCenterLight, base: 5.2 },
+      { light: southCornerLight, base: 3.4 },
+      { light: this.tunnelLight, base: 5.6 }
     );
   }
 
-  _buildWorkshop() {
-    const floor = new THREE.Mesh(
-      new THREE.BoxGeometry(18.4, 0.4, 16.4),
-      flatMat('#5C524A', { roughness: 0.88 })
-    );
-    floor.position.set(0, -0.2, 0);
-    this.scene.add(floor);
+  _buildWorkshopAnchorsAndColliders() {
+    // Colliders aligned strictly with the 14m x 13m GLB Classic Workshop (X: -7..+7, Z: -6.5..+6.5)
+    // Perimeter walls (leaving doorway X: -1.06 .. +1.06 at Z = 6.52 open for swinging door)
+    this._addCollider(-7.4, 7.4, -7.0, -6.36);
+    this._addCollider(-7.4, -6.76, -6.9, 6.9);
+    this._addCollider(6.76, 7.4, -6.9, 6.9);
+    this._addCollider(-7.4, -1.08, 6.32, 6.9);
+    this._addCollider(1.08, 7.4, 6.32, 6.9);
 
-    for (let tx = -7; tx <= 7; tx += 2.8) {
-      for (let tz = -6; tz <= 6; tz += 2.8) {
-        const tile = new THREE.Mesh(
-          new THREE.BoxGeometry(2.5, 0.04, 2.5),
-          flatMat(Math.abs(tx + tz) % 2 < 1 ? '#6E6258' : '#61564D', { roughness: 0.92 })
-        );
-        tile.position.set(tx, 0.01, tz);
-        this.scene.add(tile);
-      }
-    }
+    // Furniture & Stations colliders
+    this._addCollider(-1.68, 1.50, -3.55, -1.15); // BlazingForgeHearth
+    this._addCollider(0.90, 2.22, -2.35, -1.08);  // OrePrepAndCrucibleStand
+    this._addCollider(-0.65, 0.65, -0.95, 0.25);  // LargeAnvilStation
+    this._addCollider(-1.68, -0.80, -1.00, -0.15);// Quenching Barrel
+    this._addCollider(1.12, 2.15, -0.88, 0.22);   // GrindingWheelStation
+    this._addCollider(2.25, 4.35, -3.18, -1.52);  // ProductUpgradeTable (Enhance)
+    this._addCollider(-5.40, -3.95, -0.48, 1.65); // StatUpgradeTable (4 Stats)
+    this._addCollider(-6.35, -3.65, -5.80, -3.10);// ClassicWeaponRacks Left
+    this._addCollider(-4.50, -2.15, -6.50, -4.25);// ClassicWeaponRacks Back
+    this._addCollider(4.65, 6.90, -1.90, 1.80);   // DwarfMerchantCorner + Counter
+    this._addCollider(4.70, 6.20, -5.80, -4.80);  // NE Barrels
+    this._addCollider(-6.30, -4.75, 4.50, 5.75);  // SW Barrels
 
-    const ceiling = new THREE.Mesh(
-      new THREE.BoxGeometry(18.6, 0.4, 16.6),
-      flatMat('#463930', { roughness: 0.9 })
-    );
-    ceiling.position.set(0, 5.4, 0);
-    this.scene.add(ceiling);
-
-    for (let bx = -7.5; bx <= 7.5; bx += 5) {
-      const beam = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.45, 16), flatMat('#6B4423'));
-      beam.position.set(bx, 5.0, 0);
-      this.scene.add(beam);
-    }
-
-    const wallMat = flatMat('#72665C', { roughness: 0.86 });
-    const trimMat = flatMat('#7C4D2B', { roughness: 0.82 });
-
-    const northWall = new THREE.Mesh(new THREE.BoxGeometry(18.4, 5.4, 0.5), wallMat);
-    northWall.position.set(0, 2.7, -8.1);
-    this.scene.add(northWall);
-
-    const westWall = new THREE.Mesh(new THREE.BoxGeometry(0.5, 5.4, 16.4), wallMat);
-    westWall.position.set(-9.1, 2.7, 0);
-    this.scene.add(westWall);
-
-    const eastWall = new THREE.Mesh(new THREE.BoxGeometry(0.5, 5.4, 16.4), wallMat);
-    eastWall.position.set(9.1, 2.7, 0);
-    this.scene.add(eastWall);
-
-    const southLeft = new THREE.Mesh(new THREE.BoxGeometry(6.8, 5.4, 0.5), wallMat);
-    southLeft.position.set(-5.8, 2.7, 8.1);
-    const southRight = new THREE.Mesh(new THREE.BoxGeometry(6.8, 5.4, 0.5), wallMat);
-    southRight.position.set(5.8, 2.7, 8.1);
-    const southLintel = new THREE.Mesh(new THREE.BoxGeometry(5.2, 1.8, 0.6), trimMat);
-    southLintel.position.set(0, 4.5, 8.1);
-    this.scene.add(southLeft, southRight, southLintel);
-
-    this._addCollider(-9.5, 9.5, -8.6, -7.8);
-    this._addCollider(-9.5, -8.7, -8.5, 8.5);
-    this._addCollider(8.7, 9.5, -8.5, 8.5);
-    this._addCollider(-9.5, -2.3, 7.8, 8.6);
-    this._addCollider(2.3, 9.5, 7.8, 8.6);
-
-    // 1. LÒ RÈN CHÍNH
-    const forgeGroup = new THREE.Group();
-    forgeGroup.position.set(0, 0, -5.8);
-    const hearth = new THREE.Mesh(new THREE.BoxGeometry(3.2, 1.4, 1.8), flatMat('#57534E'));
-    hearth.position.y = 0.7;
-    const hood = new THREE.Mesh(new THREE.ConeGeometry(1.75, 2.5, 4), flatMat('#292524'));
-    hood.rotation.y = Math.PI / 4;
-    hood.position.y = 3.2;
-    const fireBed = new THREE.Mesh(
-      new THREE.BoxGeometry(1.8, 0.35, 1.0),
-      flatMat('#FF5A1F', { emissive: '#FF4500', emissiveIntensity: 1.5 })
-    );
-    fireBed.position.set(0, 1.32, 0.15);
-    forgeGroup.add(hearth, hood, fireBed);
-
-    for (let i = 0; i < 6; i++) {
-      const ember = new THREE.Mesh(
-        new THREE.OctahedronGeometry(0.11, 0),
-        flatMat('#FBBF24', { emissive: '#FF7700', emissiveIntensity: 1.8 })
-      );
-      ember.position.set((i - 2.5) * 0.28, 1.55, 0.2 + (i % 2) * 0.15);
-      ember.userData.baseY = 1.55;
-      ember.userData.phase = i * 1.1;
-      forgeGroup.add(ember);
-      this.forgeEmbers.push(ember);
-    }
-
-    const anvilBase = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.55, 0.55), flatMat('#334155', { metalness: 0.7 }));
-    anvilBase.position.set(-0.9, 0.28, 1.65);
-    const anvilTop = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.34, 0.48), flatMat('#64748B', { metalness: 0.85 }));
-    anvilTop.position.set(-0.9, 0.7, 1.65);
-    forgeGroup.add(anvilBase, anvilTop);
-
-    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.4, 0.85, 8), flatMat('#6B3F22'));
-    barrel.position.set(1.05, 0.43, 1.6);
-    const water = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.39, 0.39, 0.05, 8),
-      flatMat('#38BDF8', { emissive: '#0284C7', emissiveIntensity: 0.35, roughness: 0.15 })
-    );
-    water.position.set(1.05, 0.84, 1.6);
-    forgeGroup.add(barrel, water);
-
+    // Overhead Workshop Station Signs (clear, compact floating boards above key stations)
     const forgeSign = new THREE.Mesh(
-      new THREE.PlaneGeometry(2.2, 1.0),
+      new THREE.PlaneGeometry(1.75, 0.78),
       new THREE.MeshBasicMaterial({
         map: createSignTexture('LÒ RÈN 6 BƯỚC', 'CHẾ TẠO VŨ KHÍ & GIÁP', '[E] Bắt đầu rèn', '#FB923C'),
       })
     );
-    forgeSign.position.set(0, 2.35, 0.92);
-    forgeGroup.add(forgeSign);
+    forgeSign.position.set(0, 3.05, -1.28);
+    this.workshopRoot.add(forgeSign);
+    this._registerInteractable(forgeSign, 'forge', 'Lò Rèn 6 Bước', 'Mở Lò Rèn & Nấu Quặng');
 
-    this.scene.add(forgeGroup);
-    this._registerInteractable(forgeGroup, 'forge', 'Lò Rèn 6 Bước', 'Mở Lò Rèn & Nấu Quặng');
-    this._addCollider(-1.8, 1.8, -6.9, -3.7);
-
-    // 2. ĐE CƯỜNG HÓA
-    const enhanceGroup = new THREE.Group();
-    enhanceGroup.position.set(-5.2, 0, -4.5);
-    const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 1.15, 0.35, 6), flatMat('#312E81'));
-    ped.position.y = 0.18;
-    const runeAnvil = new THREE.Mesh(
-      new THREE.BoxGeometry(1.1, 0.75, 0.65),
-      flatMat('#1E1B4B', { metalness: 0.75, emissive: '#7E22CE', emissiveIntensity: 0.45 })
-    );
-    runeAnvil.position.y = 0.7;
-    this.enhanceCrystal = new THREE.Mesh(
-      new THREE.OctahedronGeometry(0.24, 0),
-      flatMat('#E879F9', { emissive: '#D946EF', emissiveIntensity: 1.2, roughness: 0.15 })
-    );
-    this.enhanceCrystal.position.y = 1.45;
     const enhSign = new THREE.Mesh(
-      new THREE.PlaneGeometry(1.9, 0.9),
+      new THREE.PlaneGeometry(1.55, 0.72),
       new THREE.MeshBasicMaterial({
         map: createSignTexture('ĐE CƯỜNG HÓA', '+1 ĐẾN +10 MẠO HIỂM', '[E] Đập Cường Hóa', '#E879F9'),
       })
     );
-    enhSign.position.set(0, 2.2, 0);
-    enhSign.rotation.y = 0.45;
-    enhanceGroup.add(ped, runeAnvil, this.enhanceCrystal, enhSign);
-    this.scene.add(enhanceGroup);
-    this._registerInteractable(enhanceGroup, 'enhance', 'Đe Cường Hóa (+10)', 'Đập Cường Hóa Mạo Hiểm');
-    this._addCollider(-6.2, -4.2, -5.5, -3.5);
+    enhSign.position.set(3.30, 2.28, -2.35);
+    enhSign.rotation.y = -0.35;
+    this.workshopRoot.add(enhSign);
+    this._registerInteractable(enhSign, 'enhance', 'Đe Cường Hóa (+10)', 'Đập Cường Hóa Mạo Hiểm');
 
-    // 3. BÀN NÂNG CẤP CHỈ SỐ
-    const upgradeGroup = new THREE.Group();
-    upgradeGroup.position.set(5.5, 0, -4.5);
-    const table = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.9, 1.2), flatMat('#78350F'));
-    table.position.y = 0.45;
-    const matCloth = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.04, 0.85), flatMat('#0284C7'));
-    matCloth.position.y = 0.92;
-    const gemOrb = new THREE.Mesh(
-      new THREE.IcosahedronGeometry(0.22, 0),
-      flatMat('#38BDF8', { emissive: '#0EA5E9', emissiveIntensity: 1.0 })
-    );
-    gemOrb.position.set(-0.45, 1.15, 0);
     const upSign = new THREE.Mesh(
-      new THREE.PlaneGeometry(1.9, 0.9),
+      new THREE.PlaneGeometry(1.55, 0.72),
       new THREE.MeshBasicMaterial({
         map: createSignTexture('BÀN NÂNG CẤP', '4 CHỈ SỐ VĨNH VIỄN', '[E] Nâng Cấp Bản Thân', '#38BDF8'),
       })
     );
-    upSign.position.set(0, 2.0, 0);
-    upSign.rotation.y = -0.45;
-    upgradeGroup.add(table, matCloth, gemOrb, upSign);
-    this.scene.add(upgradeGroup);
-    this._registerInteractable(upgradeGroup, 'upgrade', 'Bàn Nâng Cấp Bản Thân', 'Nâng Cấp 4 Chỉ Số');
-    this._addCollider(4.4, 6.6, -5.3, -3.7);
+    upSign.position.set(-4.65, 2.15, 0.60);
+    upSign.rotation.y = Math.PI / 2 - 0.18;
+    this.workshopRoot.add(upSign);
+    this._registerInteractable(upSign, 'upgrade', 'Bàn Nâng Cấp Bản Thân', 'Nâng Cấp 4 Chỉ Số');
 
-    // 4. QUẦY ÔNG CHỦ NỢ + CỬA HÀNG ĐỒ THÁM HIỂM
-    const debtGroup = new THREE.Group();
-    debtGroup.position.set(-6.8, 0, 2.2);
-    const counter = new THREE.Mesh(new THREE.BoxGeometry(1.2, 1.05, 3.2), flatMat('#5C3A21'));
-    counter.position.set(0.75, 0.52, 0);
-    const npc = createDebtCollectorNPC();
-    npc.position.set(-0.25, 0, 0);
-    npc.rotation.y = Math.PI / 2;
     this.debtSignMesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(2.4, 1.2),
+      new THREE.PlaneGeometry(1.95, 0.92),
       new THREE.MeshBasicMaterial({ color: '#FFFFFF' })
     );
-    this.debtSignMesh.position.set(-0.4, 2.55, 0);
-    this.debtSignMesh.rotation.y = Math.PI / 2;
-    debtGroup.add(counter, npc, this.debtSignMesh);
-    this.scene.add(debtGroup);
-    this._registerInteractable(debtGroup, 'debt', 'Ông Chủ Nợ & Cửa Hàng', 'Bán Đồ, Trả Nợ & Mua Đồ Mỏ');
-    this._addCollider(-8.2, -5.5, 0.4, 4.0);
+    this.debtSignMesh.position.set(4.85, 2.98, 0.25);
+    this.debtSignMesh.rotation.y = -Math.PI / 2;
+    this.workshopRoot.add(this.debtSignMesh);
+    this._registerInteractable(this.debtSignMesh, 'debt', 'Ông Chủ Nợ & Cửa Hàng', 'Bán Đồ, Trả Nợ & Mua Đồ Mỏ');
 
-    // 5. BỨC TƯỜNG 6 GIÁ TREO VŨ KHÍ KỶ NIỆM
-    for (let i = 0; i < 6; i++) {
-      const zPos = -2.2 + i * 1.55;
-      const rackGroup = new THREE.Group();
-      rackGroup.position.set(8.65, 1.45, zPos);
+    // 6 Empty Wall Racks mounted on Front-Left West Wall (0..2) and Front-Left South Wall (3..5)
+    const rackConfigs = [
+      { pos: [-6.72, 1.82, 3.42], rotY: Math.PI / 2, platePos: [-6.86, 0.96, 3.42], plateRotY: Math.PI / 2 },
+      { pos: [-6.72, 1.82, 4.48], rotY: Math.PI / 2, platePos: [-6.86, 0.96, 4.48], plateRotY: Math.PI / 2 },
+      { pos: [-6.72, 1.82, 5.54], rotY: Math.PI / 2, platePos: [-6.86, 0.96, 5.54], plateRotY: Math.PI / 2 },
+      { pos: [-5.35, 1.82, 6.22], rotY: Math.PI, platePos: [-5.35, 0.96, 6.36], plateRotY: Math.PI },
+      { pos: [-4.05, 1.82, 6.22], rotY: Math.PI, platePos: [-4.05, 0.96, 6.36], plateRotY: Math.PI },
+      { pos: [-2.75, 1.82, 6.22], rotY: Math.PI, platePos: [-2.75, 0.96, 6.36], plateRotY: Math.PI },
+    ];
 
-      const board = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.05, 1.15), flatMat('#452715'));
-      const pegTop = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.08, 0.08), flatMat('#D97706', { metalness: 0.8 }));
-      pegTop.position.set(-0.14, 0.2, -0.25);
-      const pegBot = pegTop.clone();
-      pegBot.position.set(-0.14, 0.2, 0.25);
-
-      const plateMesh = new THREE.Mesh(
-        new THREE.PlaneGeometry(1.12, 0.46),
-        new THREE.MeshBasicMaterial({ color: '#FFFFFF' })
-      );
-      plateMesh.position.set(-0.1, -0.68, 0);
-      plateMesh.rotation.y = -Math.PI / 2;
+    rackConfigs.forEach((cfg, i) => {
+      const rackHolder = new THREE.Group();
 
       const mountNode = new THREE.Group();
-      mountNode.position.set(-0.26, 0.05, 0);
-      mountNode.rotation.y = -Math.PI / 2;
+      mountNode.position.set(cfg.pos[0], cfg.pos[1], cfg.pos[2]);
+      mountNode.rotation.y = cfg.rotY;
 
-      rackGroup.add(board, pegTop, pegBot, plateMesh, mountNode);
-      this.scene.add(rackGroup);
+      const plateMesh = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.92, 0.36),
+        new THREE.MeshBasicMaterial({ color: '#FFFFFF' })
+      );
+      plateMesh.position.set(cfg.platePos[0], cfg.platePos[1], cfg.platePos[2]);
+      plateMesh.rotation.y = cfg.plateRotY;
 
-      this.rackDisplays.push({ group: rackGroup, mountNode, plateMesh, index: i });
-      this._registerInteractable(rackGroup, 'rack', `Giá Treo Kỷ Niệm #${i + 1}`, 'Treo / Lấy Vũ Khí', { rackIndex: i });
-    }
+      rackHolder.add(mountNode, plateMesh);
+      this.workshopRoot.add(rackHolder);
 
-    // 6. CỔNG HÀNH LANG HẦM MỎ (Archway at z = 8.1)
-    const archGroup = new THREE.Group();
-    archGroup.position.set(0, 0, 8.1);
-    const pillarL = new THREE.Mesh(new THREE.BoxGeometry(0.65, 3.8, 0.85), flatMat('#57534E'));
-    pillarL.position.set(-2.4, 1.9, 0);
-    const pillarR = pillarL.clone();
-    pillarR.position.set(2.4, 1.9, 0);
-    const lanternL = new THREE.Mesh(
-      new THREE.OctahedronGeometry(0.2, 0),
-      flatMat('#FBBF24', { emissive: '#F59E0B', emissiveIntensity: 1.4 })
-    );
-    lanternL.position.set(-2.4, 3.2, -0.45);
-    const lanternR = lanternL.clone();
-    lanternR.position.set(2.4, 3.2, -0.45);
+      this.rackDisplays.push({
+        group: rackHolder,
+        mountNode,
+        plateMesh,
+        index: i,
+        glbNode: null,
+      });
+      this._registerInteractable(rackHolder, 'rack', `Giá Treo Kỷ Niệm #${i + 1}`, 'Treo / Lấy Vũ Khí & Giáp', { rackIndex: i });
+    });
+  }
 
+  _buildWorkshopDoor() {
+    const doorZ = this.workshopDoor.doorZ;
+    const doorGroup = new THREE.Group();
+    doorGroup.position.set(0, 0, doorZ);
+
+    const frameMat = flatMat('#4A3321', { roughness: 0.88, metalness: 0.08 });
+    const woodMat = flatMat('#5D3A21', { roughness: 0.84, metalness: 0.06 });
+    const ironMat = flatMat('#334155', { roughness: 0.42, metalness: 0.84 });
+    const brassMat = flatMat('#D97706', { roughness: 0.28, metalness: 0.9 });
+
+    // Heavy Timber U-Frame
+    const postL = new THREE.Mesh(new THREE.BoxGeometry(0.22, 3.04, 0.42), frameMat);
+    postL.position.set(-1.17, 1.52, 0);
+    const postR = postL.clone();
+    postR.position.set(1.17, 1.52, 0);
+    const header = new THREE.Mesh(new THREE.BoxGeometry(2.58, 0.24, 0.44), frameMat);
+    header.position.set(0, 3.0, 0);
+    const threshold = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.02, 0.44), ironMat);
+    threshold.position.set(0, 0.01, 0);
+
+    doorGroup.add(postL, postR, header, threshold);
+    this.workshopDoor.frameMeshes.push(postL, postR, header);
+
+    const buildDoorLeaf = (isLeft) => {
+      const pivot = new THREE.Group();
+      pivot.position.set(isLeft ? -1.06 : 1.06, 0, 0);
+      const dir = isLeft ? 1 : -1;
+
+      const leafW = 1.05;
+      const leafH = 2.86;
+      const panel = new THREE.Mesh(new THREE.BoxGeometry(leafW, leafH, 0.09), woodMat);
+      panel.position.set(dir * (leafW * 0.5), leafH * 0.5 + 0.01, 0);
+      pivot.add(panel);
+      this.workshopDoor.woodMeshes.push(panel);
+
+      // Vertical center iron edge trim
+      const stile = new THREE.Mesh(new THREE.BoxGeometry(0.055, leafH, 0.115), ironMat);
+      stile.position.set(dir * (leafW - 0.025), leafH * 0.5 + 0.01, 0);
+      pivot.add(stile);
+      this.workshopDoor.ironMeshes.push(stile);
+
+      // 3 Horizontal wrought-iron straps + rivets
+      for (const strapY of [0.58, 1.44, 2.34]) {
+        const strap = new THREE.Mesh(new THREE.BoxGeometry(leafW * 0.92, 0.075, 0.115), ironMat);
+        strap.position.set(dir * (leafW * 0.48), strapY, 0);
+        pivot.add(strap);
+        this.workshopDoor.ironMeshes.push(strap);
+      }
+
+      // Brass ring pull handles on BOTH inside (-Z) & corridor (+Z) faces
+      for (const faceZ of [-0.07, 0.07]) {
+        const plate = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.22, 0.025), ironMat);
+        plate.position.set(dir * (leafW - 0.16), 1.24, faceZ);
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(0.055, 0.014, 8, 14), brassMat);
+        ring.position.set(dir * (leafW - 0.16), 1.18, faceZ + (faceZ > 0 ? 0.025 : -0.025));
+        pivot.add(plate, ring);
+        this.workshopDoor.ironMeshes.push(plate);
+      }
+
+      return pivot;
+    };
+
+    const leftPivot = buildDoorLeaf(true);
+    const rightPivot = buildDoorLeaf(false);
+    doorGroup.add(leftPivot, rightPivot);
+
+    // Overhead exit sign facing into workshop (-Z)
     this.mineSignMesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(2.8, 1.15),
+      new THREE.PlaneGeometry(2.1, 0.72),
       new THREE.MeshBasicMaterial({
-        map: createSignTexture('HÀNH LANG HẦM MỎ', 'ĐI TỚI THANG MÁY CUỐI ĐƯỜNG', 'Bước vào cabin để chọn tầng', '#34D399'),
+        map: createSignTexture('LỐI RA HẦM MỎ', 'ĐẨY CỬA ĐỂ MỞ', 'Đi thẳng tới Thang Máy Mỏ', '#34D399'),
       })
     );
-    this.mineSignMesh.position.set(0, 3.8, -0.35);
+    this.mineSignMesh.position.set(0, 3.55, -0.22);
     this.mineSignMesh.rotation.y = Math.PI;
-    archGroup.add(pillarL, pillarR, lanternL, lanternR, this.mineSignMesh);
-    this.scene.add(archGroup);
+    doorGroup.add(this.mineSignMesh);
+
+    this.scene.add(doorGroup);
+    this.workshopDoor.group = doorGroup;
+    this.workshopDoor.leftPivot = leftPivot;
+    this.workshopDoor.rightPivot = rightPivot;
+  }
+
+  _initWorkshopVFX() {
+    // 1. Hearth rising glowing ash & spark embers
+    const emberGeo = new THREE.OctahedronGeometry(0.032, 0);
+    for (let i = 0; i < 28; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: i % 3 === 0 ? '#FEF08A' : i % 2 === 0 ? '#FB923C' : '#F97316',
+        transparent: true,
+        opacity: 0.9,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const mesh = new THREE.Mesh(emberGeo, mat);
+      this.workshopRoot.add(mesh);
+      const life = Math.random();
+      this.vfxEmbers.push({
+        mesh,
+        life,
+        maxLife: 0.9 + Math.random() * 0.9,
+        baseX: (Math.random() - 0.5) * 0.72,
+        baseZ: -2.16 + (Math.random() - 0.5) * 0.55,
+        speedY: 0.85 + Math.random() * 0.95,
+        swayPhase: Math.random() * Math.PI * 2,
+      });
+    }
+
+    // 2. Quench Barrel subtle steam wisps (-1.24, 0.78, -0.56)
+    const steamGeo = new THREE.IcosahedronGeometry(0.11, 0);
+    for (let i = 0; i < 10; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: '#E2E8F0',
+        transparent: true,
+        opacity: 0.16,
+        depthWrite: false,
+      });
+      const mesh = new THREE.Mesh(steamGeo, mat);
+      this.workshopRoot.add(mesh);
+      this.vfxSteam.push({
+        mesh,
+        life: i / 10,
+        maxLife: 1.8 + Math.random() * 0.7,
+        baseX: -1.24 + (Math.random() - 0.5) * 0.34,
+        baseZ: -0.56 + (Math.random() - 0.5) * 0.34,
+      });
+    }
+
+    // 3. Ambient Grindstone tangential sparks at (1.62, 1.18, -0.35)
+    const sparkGeo = new THREE.BoxGeometry(0.014, 0.014, 0.055);
+    for (let i = 0; i < 16; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: i % 3 === 0 ? '#FEF08A' : '#F97316',
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const mesh = new THREE.Mesh(sparkGeo, mat);
+      this.workshopRoot.add(mesh);
+      this.vfxGrindSparks.push({
+        mesh,
+        vel: new THREE.Vector3(),
+        life: i * 0.04,
+        maxLife: 0.36 + Math.random() * 0.22,
+      });
+    }
+
+    // 4. Floating Golden/Rune Magic Particles around Upgrade Stations
+    const orbGeo = new THREE.OctahedronGeometry(0.026, 0);
+    for (let i = 0; i < 14; i++) {
+      const isStats = i >= 8;
+      const mat = new THREE.MeshBasicMaterial({
+        color: isStats ? (i % 2 === 0 ? '#38BDF8' : '#A855F7') : (i % 2 === 0 ? '#FDE047' : '#FB923C'),
+        transparent: true,
+        opacity: 0.85,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const mesh = new THREE.Mesh(orbGeo, mat);
+      this.workshopRoot.add(mesh);
+      this.vfxMagicOrbs.push({
+        mesh,
+        center: isStats ? new THREE.Vector3(-4.65, 1.24, 0.56) : new THREE.Vector3(3.30, 1.32, -2.35),
+        radius: isStats ? 0.38 + (i % 3) * 0.08 : 0.32 + (i % 3) * 0.07,
+        speed: (isStats ? 1.35 : 1.75) * (i % 2 === 0 ? 1 : -1),
+        phase: (i / 14) * Math.PI * 2,
+        ampY: 0.18 + (i % 3) * 0.05,
+      });
+    }
+
+    // 5. Floating Warm Workshop Dust Motes
+    const dustGeo = new THREE.BoxGeometry(0.018, 0.018, 0.018);
+    for (let i = 0; i < 34; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: '#FDE68A',
+        transparent: true,
+        opacity: 0.28 + Math.random() * 0.22,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const mesh = new THREE.Mesh(dustGeo, mat);
+      mesh.position.set((Math.random() - 0.5) * 11.5, 0.6 + Math.random() * 3.8, (Math.random() - 0.5) * 10.5);
+      this.workshopRoot.add(mesh);
+      this.vfxDust.push({
+        mesh,
+        baseX: mesh.position.x,
+        baseY: mesh.position.y,
+        baseZ: mesh.position.z,
+        phase: Math.random() * Math.PI * 2,
+        speed: 0.35 + Math.random() * 0.45,
+      });
+    }
   }
 
   _buildCorridorAndElevator() {
-    // Connecting stone corridor from z=8 to z=16.0 (width x in [-2.6, 2.6])
-    const tunnelFloor = new THREE.Mesh(new THREE.BoxGeometry(5.8, 0.4, 8.2), flatMat('#4B525E'));
-    tunnelFloor.position.set(0, -0.2, 12.0);
-    const tunnelCeil = new THREE.Mesh(new THREE.BoxGeometry(6.2, 0.5, 8.2), flatMat('#363B45'));
-    tunnelCeil.position.set(0, 4.4, 12.0);
-    const tWallL = new THREE.Mesh(new THREE.BoxGeometry(0.6, 4.6, 8.2), flatMat('#535B69'));
-    tWallL.position.set(-2.9, 2.2, 12.0);
+    // Connecting stone corridor from z=6.60 to z=16.10 (center z=11.35, length=9.5m, inner width X: -2.4..2.4)
+    const tunnelFloor = new THREE.Mesh(new THREE.BoxGeometry(5.8, 0.4, 9.6), flatMat('#4B525E'));
+    tunnelFloor.position.set(0, -0.2, 11.35);
+    const tunnelCeil = new THREE.Mesh(new THREE.BoxGeometry(6.2, 0.5, 9.6), flatMat('#363B45'));
+    tunnelCeil.position.set(0, 4.4, 11.35);
+    const tWallL = new THREE.Mesh(new THREE.BoxGeometry(0.6, 4.6, 9.6), flatMat('#535B69'));
+    tWallL.position.set(-2.9, 2.2, 11.35);
     const tWallR = tWallL.clone();
-    tWallR.position.set(2.9, 2.2, 12.0);
+    tWallR.position.set(2.9, 2.2, 11.35);
     this.scene.add(tunnelFloor, tunnelCeil, tWallL, tWallR);
 
     // Timber corridor supports
-    for (const tz of [10, 12.5, 15]) {
+    for (const tz of [7.6, 10.2, 12.8, 15.3]) {
       const postL = new THREE.Mesh(new THREE.BoxGeometry(0.28, 4.2, 0.28), flatMat('#6B4423'));
       postL.position.set(-2.35, 2.1, tz);
       const postR = postL.clone();
@@ -425,9 +548,19 @@ export class GameWorld {
       this.scene.add(postL, postR, lintel);
     }
 
-    // Corridor side colliders (keep player inside [-2.4, 2.4] from z=8 to z=16.0)
-    this._addCollider(-3.5, -2.4, 8.2, 16.0);
-    this._addCollider(2.4, 3.5, 8.2, 16.0);
+    // Corridor wall lanterns
+    for (const side of [-2.42, 2.42]) {
+      const torch = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.16, 0),
+        flatMat('#FBBF24', { emissive: '#F97316', emissiveIntensity: 1.5 })
+      );
+      torch.position.set(side, 2.75, 11.2);
+      this.scene.add(torch);
+    }
+
+    // Corridor side colliders (keep player inside [-2.4, 2.4] from z=6.6 to z=16.0)
+    this._addCollider(-3.5, -2.4, 6.6, 16.0);
+    this._addCollider(2.4, 3.5, 6.6, 16.0);
 
     // Corridor end wall framing the Elevator entrance at z=16.0 (door opening x in [-1.5, 1.5])
     const endFrameL = new THREE.Mesh(new THREE.BoxGeometry(1.1, 4.4, 0.4), flatMat('#334155'));
@@ -463,7 +596,6 @@ export class GameWorld {
     cabCeil.position.y = 3.25;
     elev.add(cabFloor, cabCeil);
 
-    // Side grates (glass + steel frame so shaft travel strips are visible during 5s ride!)
     for (const sx of [-1.62, 1.62]) {
       const sideGlass = new THREE.Mesh(new THREE.BoxGeometry(0.08, 3.0, 3.2), glassMat);
       sideGlass.position.set(sx, 1.55, 0);
@@ -471,7 +603,6 @@ export class GameWorld {
       rail.position.set(sx, 1.15, 0);
       elev.add(sideGlass, rail);
     }
-    // 4 Corner steel beams
     for (const cx of [-1.58, 1.58]) {
       for (const cz of [-1.68, 1.68]) {
         const post = new THREE.Mesh(new THREE.BoxGeometry(0.22, 3.3, 0.22), steelMat);
@@ -480,7 +611,6 @@ export class GameWorld {
       }
     }
 
-    // Cabin interior ceiling light
     const lampBulb = new THREE.Mesh(
       new THREE.CylinderGeometry(0.32, 0.38, 0.12, 8),
       flatMat('#FEF08A', { emissive: '#FBBF24', emissiveIntensity: 1.5 })
@@ -492,7 +622,6 @@ export class GameWorld {
     this.elevator.cabinLight.position.set(0, 2.85, 0);
     elev.add(this.elevator.cabinLight);
 
-    // Front double doors (-Z facing workshop corridor at local z = -1.68 -> world z = 16.17)
     const fDoorL = new THREE.Mesh(new THREE.BoxGeometry(1.52, 3.05, 0.12), doorMat);
     const fDoorR = fDoorL.clone();
     fDoorL.position.set(-0.76, 1.52, -1.68);
@@ -501,7 +630,6 @@ export class GameWorld {
     this.elevator.frontDoorL = fDoorL;
     this.elevator.frontDoorR = fDoorR;
 
-    // Rear double doors (+Z facing mine cavern at local z = +1.68 -> world z = 19.53)
     const rDoorL = new THREE.Mesh(new THREE.BoxGeometry(1.52, 3.05, 0.12), doorMat);
     const rDoorR = rDoorL.clone();
     rDoorL.position.set(-0.76, 1.52, 1.68);
@@ -510,7 +638,6 @@ export class GameWorld {
     this.elevator.rearDoorL = rDoorL;
     this.elevator.rearDoorR = rDoorR;
 
-    // Interior control panel (clickable with [E])
     const ctrlBox = new THREE.Group();
     ctrlBox.position.set(1.42, 1.25, 0);
     const panelBody = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.68, 0.44), steelMat);
@@ -523,7 +650,6 @@ export class GameWorld {
     elev.add(ctrlBox);
     this._registerInteractable(ctrlBox, 'mine_gate', 'Bảng Điều Khiển Thang Máy', 'Chọn Tầng / Về Xưởng');
 
-    // Elevator sign above entrance
     const elevSign = new THREE.Mesh(
       new THREE.PlaneGeometry(2.1, 0.78),
       new THREE.MeshBasicMaterial({
@@ -534,7 +660,6 @@ export class GameWorld {
     elevSign.rotation.y = Math.PI;
     elev.add(elevSign);
 
-    // Moving Shaft Light Strips outside glass walls (visible during 5-second ride!)
     const stripGeo = new THREE.BoxGeometry(0.16, 0.35, 2.8);
     const stripMat = flatMat('#FBBF24', { emissive: '#F97316', emissiveIntensity: 1.4 });
     for (let i = 0; i < 8; i++) {
@@ -551,9 +676,202 @@ export class GameWorld {
 
     this.scene.add(elev);
 
-    // Cabin side walls colliders: x in [-1.9, -1.52] and [1.52, 1.9], z in [16.0, 19.6]
     this._addCollider(-2.1, -1.52, 16.0, 19.6);
     this._addCollider(1.52, 2.1, 16.0, 19.6);
+  }
+
+  _loadWorkshopGLB() {
+    this.workshopLoadingPromise = loadGLB('models/forge_workshop.glb')
+      .then(({ scene: glbScene }) => {
+        this._integrateWorkshopGLB(glbScene);
+        this.workshopReady = true;
+      })
+      .catch((err) => {
+        console.error('Failed to load workshop GLB:', err);
+      });
+  }
+
+  _integrateWorkshopGLB(glbScene) {
+    this.workshopRoot.add(glbScene);
+
+    // Map specific GLB node indices & named stations cleanly
+    const byNodeIdx = new Map();
+    glbScene.traverse((obj) => {
+      if (obj.userData?.gltfNodeIdx !== undefined) {
+        byNodeIdx.set(obj.userData.gltfNodeIdx, obj);
+      }
+      if (obj.isLight) {
+        const base = obj.userData.baseIntensity ?? obj.intensity ?? 1.2;
+        this.workshopLights.push({ light: obj, base });
+        if (this.inMine) {
+          obj.intensity = this.activeTier >= 4 ? 0.2 : base * 0.25;
+        }
+      }
+    });
+
+    // 1. Carve South Wall Exit Doorway (nodes 15, 19, 46)
+    const solidSouthWall = byNodeIdx.get(15);
+    if (solidSouthWall && solidSouthWall.isMesh) {
+      const stoneMat = solidSouthWall.material;
+      solidSouthWall.visible = false;
+      const wallZ = 6.66;
+      const leftWall = new THREE.Mesh(createTiledBoxGeometry(5.9, 5.4, 0.32, 0.25, 0.25), stoneMat);
+      leftWall.position.set(-4.05, 2.7, wallZ);
+      const rightWall = new THREE.Mesh(createTiledBoxGeometry(5.9, 5.4, 0.32, 0.25, 0.25), stoneMat);
+      rightWall.position.set(4.05, 2.7, wallZ);
+      const topLintel = new THREE.Mesh(createTiledBoxGeometry(2.2, 2.45, 0.32, 0.25, 0.25), stoneMat);
+      topLintel.position.set(0, 4.175, wallZ);
+      this.workshopRoot.add(leftWall, rightWall, topLintel);
+    }
+
+    const solidSouthBaseboard = byNodeIdx.get(19);
+    if (solidSouthBaseboard && solidSouthBaseboard.isMesh) {
+      const baseMat = solidSouthBaseboard.material;
+      solidSouthBaseboard.visible = false;
+      const bLeft = new THREE.Mesh(new THREE.BoxGeometry(5.9, 0.34, 0.14), baseMat);
+      bLeft.position.set(-4.05, 0.17, 6.43);
+      const bRight = new THREE.Mesh(new THREE.BoxGeometry(5.9, 0.34, 0.14), baseMat);
+      bRight.position.set(4.05, 0.17, 6.43);
+      this.workshopRoot.add(bLeft, bRight);
+    }
+
+    // Extract authentic wood/frame/iron materials from static door [46] and hide it
+    const staticDoorGroup = byNodeIdx.get(46);
+    if (staticDoorGroup) {
+      const frameNode = byNodeIdx.get(47);
+      const woodNode = byNodeIdx.get(48);
+      const ironNode = byNodeIdx.get(50) || byNodeIdx.get(49);
+      if (frameNode?.isMesh) {
+        for (const m of this.workshopDoor.frameMeshes) m.material = frameNode.material;
+      }
+      if (woodNode?.isMesh) {
+        for (const m of this.workshopDoor.woodMeshes) m.material = woodNode.material;
+      }
+      if (ironNode?.isMesh) {
+        for (const m of this.workshopDoor.ironMeshes) m.material = ironNode.material;
+      }
+      staticDoorGroup.visible = false;
+      staticDoorGroup.traverse((o) => {
+        o.visible = false;
+      });
+    }
+
+    // 2. Wire animated station sub-nodes
+    const flameGroup = glbScene.getObjectByName('ForgeFlameTongues');
+    if (flameGroup) {
+      this.forgeRefs.flameGroup = flameGroup;
+      this.forgeRefs.flameChildren = flameGroup.children.map((c, idx) => ({
+        node: c,
+        baseScaleY: c.scale.y || 1,
+        basePosY: c.position.y,
+        phase: idx * 0.85,
+      }));
+    }
+    this.forgeRefs.hearthLight = byNodeIdx.get(151)?.children?.find((c) => c.isLight) || null;
+    this.forgeRefs.bellowsNode = byNodeIdx.get(152) || null;
+    if (this.forgeRefs.bellowsNode) {
+      this.forgeRefs.bellowsNode.userData.baseScaleY = this.forgeRefs.bellowsNode.scale.y || 1;
+      this.forgeRefs.bellowsNode.userData.basePosY = this.forgeRefs.bellowsNode.position.y;
+    }
+
+    this.forgeRefs.anvilStation = glbScene.getObjectByName('LargeAnvilStation') || null;
+    this.forgeRefs.restingHammerNode = byNodeIdx.get(217) || null;
+
+    this.forgeRefs.grindStation = glbScene.getObjectByName('GrindingWheelStation') || null;
+    this.forgeRefs.grindWheelPivot = glbScene.getObjectByName('GrindstoneWheelPivot') || null;
+    this.forgeRefs.grindPedalNode = byNodeIdx.get(237) || null;
+    if (this.forgeRefs.grindPedalNode) {
+      this.forgeRefs.grindPedalNode.userData.baseRotX = this.forgeRefs.grindPedalNode.rotation.x;
+    }
+
+    const upgradeSword = byNodeIdx.get(252);
+    if (upgradeSword) {
+      this.forgeRefs.upgradeSwordGroup = upgradeSword;
+      upgradeSword.userData.baseY = upgradeSword.position.y;
+    }
+
+    for (const astIdx of [274, 275, 276]) {
+      const node = byNodeIdx.get(astIdx);
+      if (node) this.forgeRefs.astrolabeNodes.push(node);
+    }
+    for (const potIdx of [278, 280, 282]) {
+      const node = byNodeIdx.get(potIdx);
+      if (node) {
+        node.userData.baseY = node.position.y;
+        this.forgeRefs.potionNodes.push(node);
+      }
+    }
+    for (const bIdx of [350, 371]) {
+      const bNode = byNodeIdx.get(bIdx);
+      if (bNode) {
+        bNode.userData.baseRotZ = bNode.rotation.z;
+        bNode.userData.baseRotX = bNode.rotation.x;
+        this.forgeRefs.bannerNodes.push(bNode);
+      }
+    }
+
+    const dwarf = glbScene.getObjectByName('DwarfShopkeeper');
+    if (dwarf) {
+      this.forgeRefs.dwarfRoot = dwarf;
+      dwarf.userData.baseY = dwarf.position.y;
+      this.forgeRefs.dwarfTorso = byNodeIdx.get(656) || null;
+      this.forgeRefs.dwarfHead = byNodeIdx.get(661) || null;
+      this.forgeRefs.dwarfArmL = byNodeIdx.get(682) || null;
+      this.forgeRefs.dwarfArmR = byNodeIdx.get(685) || null;
+      if (this.forgeRefs.dwarfHead) this.forgeRefs.dwarfHead.userData.baseRotZ = this.forgeRefs.dwarfHead.rotation.z;
+      if (this.forgeRefs.dwarfArmR) this.forgeRefs.dwarfArmR.userData.baseRotX = this.forgeRefs.dwarfArmR.rotation.x;
+      if (this.forgeRefs.dwarfArmR) this.forgeRefs.dwarfArmR.userData.baseRotZ = this.forgeRefs.dwarfArmR.rotation.z;
+    }
+
+    for (let s = 0; s < 6; s++) {
+      const sconce = glbScene.getObjectByName(`WallSconce_${s}`);
+      if (sconce) {
+        sconce.traverse((o) => {
+          if (o.isLight) this.forgeRefs.sconceLights.push({ light: o, phase: s * 1.4 });
+        });
+      }
+    }
+
+    // 3. Register GLB stations as game interactables
+    for (const name of ['BlazingForgeHearth', 'LargeAnvilStation', 'OrePrepAndCrucibleStand', 'GrindingWheelStation']) {
+      const obj = glbScene.getObjectByName(name);
+      if (obj) this._registerInteractable(obj, 'forge', 'Lò Rèn 6 Bước', 'Mở Lò Rèn & Nấu Quặng');
+    }
+
+    const prodTable = glbScene.getObjectByName('ProductUpgradeTable');
+    if (prodTable) this._registerInteractable(prodTable, 'enhance', 'Đe Cường Hóa (+10)', 'Đập Cường Hóa Mạo Hiểm');
+
+    const statTable = glbScene.getObjectByName('StatUpgradeTable');
+    if (statTable) this._registerInteractable(statTable, 'upgrade', 'Bàn Nâng Cấp Bản Thân', 'Nâng Cấp 4 Chỉ Số');
+
+    const merchantCorner = glbScene.getObjectByName('DwarfMerchantCorner');
+    if (merchantCorner) {
+      this._registerInteractable(merchantCorner, 'debt', 'Ông Chủ Nợ & Cửa Hàng', 'Bán Đồ, Trả Nợ & Mua Đồ Mỏ');
+    }
+
+    for (let i = 0; i < 6; i++) {
+      const rackObj = glbScene.getObjectByName(`EmptyWallWeaponArmorRack_${i + 1}`);
+      if (rackObj) {
+        if (this.rackDisplays[i]) {
+          this.rackDisplays[i].glbNode = rackObj;
+        }
+        this._registerInteractable(rackObj, 'rack', `Giá Treo Kỷ Niệm #${i + 1}`, 'Treo / Lấy Vũ Khí & Giáp', {
+          rackIndex: i,
+        });
+      }
+    }
+
+    // Re-sync workshop visibility cleanly in case player entered mine before load finished
+    this.workshopRoot.visible = !this.inMine;
+    if (this.workshopDoor.group) {
+      this.workshopDoor.group.visible = !this.inMine;
+    }
+  }
+
+  setRestingHammerVisible(visible) {
+    if (this.forgeRefs.restingHammerNode) {
+      this.forgeRefs.restingHammerNode.visible = Boolean(visible);
+    }
   }
 
   setElevatorDoors(frontOpen, rearOpen) {
@@ -564,7 +882,6 @@ export class GameWorld {
   }
 
   setElevatorTravel(dir = 0) {
-    // dir: -1 = descending into cave, +1 = ascending to workshop, 0 = stopped
     this.elevator.travelDir = dir;
     const moving = dir !== 0;
     for (const s of this.elevator.shaftStrips) {
@@ -607,7 +924,6 @@ export class GameWorld {
     });
     rootGroup.add(voxelGroup);
 
-    // Ceiling Stalactites (Tiers 2..5)
     for (const st of caveData.stalactites) {
       const colHex = tierNum >= 4 ? '#333640' : tierNum === 2 ? '#8B7973' : '#636873';
       const cone = createStalactiteMesh(st.len, st.rad, colHex);
@@ -615,14 +931,12 @@ export class GameWorld {
       rootGroup.add(cone);
     }
 
-    // Amethyst Geode Crystals
     for (const g of caveData.geodes) {
       const cluster = createAmethystClusterMesh();
       cluster.position.set(g.world.x, g.world.y, g.world.z);
       rootGroup.add(cluster);
     }
 
-    // Treasure Chests in Abandoned Mineshaft Ruins
     const chests = [];
     for (const ch of caveData.chests) {
       const alreadyOpened = gameState.isChestOpened(tierNum, ch.ix, ch.iz);
@@ -647,7 +961,6 @@ export class GameWorld {
       chests.push(chestObj);
     }
 
-    // Up to 70 Non-Overlapping Ore Nodes (120s Respawn) at local terrain elevation
     const rocks = [];
     caveData.oreSpots.forEach((spot, idx) => {
       const group = createRockMesh(tierCfg, idx + tierNum * 13);
@@ -681,7 +994,7 @@ export class GameWorld {
       lavaMesh,
       rocks,
       chests,
-      glowsticks: [], // { pos, mesh }
+      glowsticks: [],
     };
     this.tierStates.set(tierNum, tierState);
     return tierState;
@@ -717,6 +1030,8 @@ export class GameWorld {
     this.mineContainer.add(tierState.rootGroup);
     this.rocks = tierState.rocks;
     this.inMine = true;
+    this.workshopRoot.visible = false;
+    if (this.workshopDoor.group) this.workshopDoor.group.visible = false;
 
     this._applyCaveLighting(tierNum);
     this.setElevatorDoors(0, 1);
@@ -724,12 +1039,14 @@ export class GameWorld {
 
   exitToWorkshop() {
     this.inMine = false;
+    this.workshopRoot.visible = true;
+    if (this.workshopDoor.group) this.workshopDoor.group.visible = true;
+
     while (this.mineContainer.children.length > 0) {
       this.mineContainer.remove(this.mineContainer.children[0]);
     }
     this.rocks = [];
 
-    // Hide cave pooled lights
     for (const pl of this.glowLightPool) {
       pl.visible = false;
       pl.intensity = 0;
@@ -739,13 +1056,12 @@ export class GameWorld {
       fl.intensity = 0;
     }
 
-    // Restore warm workshop lighting
-    this.scene.background = new THREE.Color('#1B1612');
-    this.scene.fog = new THREE.FogExp2('#1B1612', 0.005);
-    this.ambientLight.intensity = 0.45;
-    this.hemiLight.intensity = 0.55;
-    this.dirLight.intensity = 0.82;
-    this.fillDir.intensity = 0.32;
+    this.scene.background = new THREE.Color('#130F0C');
+    this.scene.fog = new THREE.FogExp2('#130F0C', 0.008);
+    this.ambientLight.intensity = 0.44;
+    this.hemiLight.intensity = 0.48;
+    this.dirLight.intensity = 0.72;
+    this.fillDir.intensity = 0.28;
     for (const wl of this.workshopLights) {
       wl.light.intensity = wl.base;
     }
@@ -761,7 +1077,6 @@ export class GameWorld {
     this.hemiLight.intensity = cfg.hemiIntensity ?? 0.25;
     this.hemiLight.color.set(cfg.lightColor);
 
-    // Directional fill fades to near-zero on pitch-black Tiers 4..5
     const deepScale = tierNum === 1 ? 0.65 : tierNum === 2 ? 0.22 : tierNum === 3 ? 0.08 : 0.015;
     this.dirLight.intensity = 0.82 * deepScale;
     this.fillDir.intensity = 0.32 * deepScale;
@@ -827,7 +1142,15 @@ export class GameWorld {
       }
     }
 
-    // 2. Elevator Door blocking when closed
+    // 2. Push-to-Open Workshop Double Door blocking while closed/opening
+    if (!this.inMine && Math.abs(this.workshopDoor.angle) < 0.45) {
+      const dZ = this.workshopDoor.doorZ;
+      if (z + r > dZ - 0.12 && z - r < dZ + 0.12 && Math.abs(x) < 1.12) {
+        z = z < dZ ? dZ - 0.12 - r : dZ + 0.12 + r;
+      }
+    }
+
+    // 3. Elevator Door blocking when closed
     if (this.elevator.frontOpen < 0.45) {
       const doorZ = 16.17;
       if (z + r > doorZ - 0.14 && z - r < doorZ + 0.14 && Math.abs(x) < 1.65) {
@@ -841,14 +1164,14 @@ export class GameWorld {
       }
     }
 
-    // 3. Keep player safely out of Mine outside zone when in Workshop, or out of Workshop when in Mine
+    // 4. Keep player safely out of Mine outside zone when in Workshop, or out of Workshop when in Mine
     if (!this.inMine) {
       if (z + r > 19.45) z = 19.45 - r;
     } else {
       if (z - r < 16.25) z = 16.25 + r;
     }
 
-    // 4. Voxel Cave O(1) Grid + Elevation Slope Collision when inside cave beyond z >= 19.6
+    // 5. Voxel Cave O(1) Grid + Elevation Slope Collision when inside cave beyond z >= 19.6
     if (this.inMine && z >= ORIGIN_Z - r) {
       const caveData = this.getActiveCaveData();
       if (caveData) {
@@ -864,7 +1187,6 @@ export class GameWorld {
             const minVZ = ORIGIN_Z + cz * VOXEL_SIZE;
             const maxVZ = minVZ + VOXEL_SIZE;
 
-            // Allow passing into rear elevator cabin at x in [-1.52, 1.52], z < 19.6
             if (cz < 0 && Math.abs(x) < 1.52) continue;
 
             const solid =
@@ -972,8 +1294,18 @@ export class GameWorld {
     const item = gameState.state.wallRacks[index];
     if (item) {
       const mesh = createForgedItemMesh(item);
-      mesh.scale.setScalar(0.85);
+      mesh.scale.setScalar(0.84);
       mesh.position.y = -0.22;
+      mesh.traverse((o) => {
+        if (o.isMesh) {
+          o.userData.interactable = {
+            type: 'rack',
+            label: `Giá Treo Kỷ Niệm #${index + 1}`,
+            actionText: 'Treo / Lấy Vũ Khí & Giáp',
+            rackIndex: index,
+          };
+        }
+      });
       disp.mountNode.add(mesh);
     }
     const tex = createNameplateTexture(item, index);
@@ -1012,7 +1344,7 @@ export class GameWorld {
 
     if (rock.hp <= 0) {
       rock.alive = false;
-      rock.respawnTimer = 120.0; // Exact 2-minute (120s) ore node respawn rule!
+      rock.respawnTimer = 120.0;
       rock.group.visible = false;
       this.spawnHitParticles(rock.basePos.clone().add(new THREE.Vector3(0, 0.7, 0)), tierCfg.rockColor, 14);
       const drops = gameState.rollOreDrops(rock.tier);
@@ -1021,27 +1353,207 @@ export class GameWorld {
     return { broken: false };
   }
 
+  _updateWorkshopDoor(dt, playerPos) {
+    const door = this.workshopDoor;
+    if (!door.group || !playerPos || this.inMine) return;
+
+    const dz = playerPos.z - door.doorZ;
+    const absZ = Math.abs(dz);
+    const absX = Math.abs(playerPos.x);
+
+    // Push-to-open zone: player walks up to/pushes into doorway from either side
+    if (absX < 1.38 && absZ < 1.52) {
+      if (door.swingDir === 0) {
+        door.swingDir = dz < 0 ? 1 : -1;
+      }
+      door.targetAngle = door.swingDir * 1.52;
+    } else if (absX >= 1.65 || absZ >= 2.25) {
+      // Auto-close once player clears doorway
+      door.swingDir = 0;
+      door.targetAngle = 0;
+    }
+
+    if (Math.abs(door.targetAngle) > 0.5 && !door.soundOpened) {
+      door.soundOpened = true;
+      sound.playWorkshopDoor(true);
+    } else if (door.targetAngle === 0 && door.soundOpened && Math.abs(door.angle) < 0.14) {
+      door.soundOpened = false;
+      sound.playWorkshopDoor(false);
+    }
+
+    door.angle = THREE.MathUtils.lerp(door.angle, door.targetAngle, Math.min(1, dt * 6.8));
+    if (door.leftPivot && door.rightPivot) {
+      door.leftPivot.rotation.y = -door.angle;
+      door.rightPivot.rotation.y = door.angle;
+    }
+  }
+
+  _updateWorkshopAnimationsAndVFX(dt, elapsed, playerPos) {
+    const refs = this.forgeRefs;
+
+    // 1. Hearth Firelight & 12 Flame Tongues + Bellows Pump
+    const bellowCycle = Math.sin(elapsed * 2.1);
+    const heatBoost = Math.max(0, bellowCycle) * 1.6;
+    if (this.forgeLight) {
+      this.forgeLight.intensity = 8.4 + heatBoost + Math.sin(elapsed * 10.5) * 1.1 + Math.cos(elapsed * 16.4) * 0.55;
+    }
+    if (refs.hearthLight) {
+      refs.hearthLight.intensity = 6.8 + heatBoost * 1.1 + Math.sin(elapsed * 12.2) * 0.9;
+    }
+    for (const f of refs.flameChildren) {
+      const pulse = Math.sin(elapsed * 9.5 + f.phase) * 0.18 + Math.cos(elapsed * 15.0 + f.phase) * 0.08;
+      f.node.scale.y = Math.max(0.55, f.baseScaleY * (0.94 + pulse + heatBoost * 0.08));
+      f.node.rotation.z = Math.sin(elapsed * 6.5 + f.phase) * 0.08;
+      f.node.rotation.x = Math.cos(elapsed * 5.8 + f.phase) * 0.06;
+    }
+    if (refs.bellowsNode) {
+      const pump = 0.88 + Math.sin(elapsed * 2.1) * 0.14;
+      refs.bellowsNode.scale.y = refs.bellowsNode.userData.baseScaleY * pump;
+      refs.bellowsNode.position.y = refs.bellowsNode.userData.basePosY - (1 - pump) * 0.12;
+    }
+
+    // 2. Grindstone Wheel Rotation + Foot Pedal Oscillation
+    if (refs.grindWheelPivot) {
+      refs.grindWheelPivot.rotation.x -= dt * 4.5;
+    }
+    if (refs.grindPedalNode) {
+      refs.grindPedalNode.rotation.x = refs.grindPedalNode.userData.baseRotX + Math.sin(elapsed * 4.5) * 0.16;
+    }
+
+    // 3. ProductUpgradeTable Floating Rune Sword
+    if (refs.upgradeSwordGroup) {
+      refs.upgradeSwordGroup.rotation.y += dt * 1.25;
+      refs.upgradeSwordGroup.position.y = refs.upgradeSwordGroup.userData.baseY + Math.sin(elapsed * 2.6) * 0.065;
+    }
+
+    // 4. StatUpgradeTable Astrolabe Rings + 3 Crystal Potion Flasks
+    if (refs.astrolabeNodes.length >= 3) {
+      refs.astrolabeNodes[0].rotation.y += dt * 1.4;
+      refs.astrolabeNodes[0].rotation.x += dt * 0.6;
+      refs.astrolabeNodes[1].rotation.z -= dt * 1.85;
+      refs.astrolabeNodes[1].rotation.y += dt * 0.85;
+      refs.astrolabeNodes[2].rotation.y += dt * 2.2;
+    }
+    refs.potionNodes.forEach((pNode, idx) => {
+      pNode.rotation.y += dt * (0.9 + idx * 0.25);
+      pNode.position.y = pNode.userData.baseY + Math.sin(elapsed * 2.8 + idx * 1.9) * 0.028;
+    });
+
+    // 5. Swaying Wall Banners / Shields & Flickering Wall Sconces
+    refs.bannerNodes.forEach((bn, idx) => {
+      const sway = Math.sin(elapsed * 1.7 + idx * 1.3) * 0.032;
+      bn.rotation.z = (bn.userData.baseRotZ || 0) + sway;
+    });
+    for (const sc of refs.sconceLights) {
+      const b = sc.light.userData.baseIntensity ?? 1.2;
+      sc.light.intensity = b * (0.9 + Math.sin(elapsed * 11.2 + sc.phase) * 0.12 + Math.cos(elapsed * 17.5 + sc.phase) * 0.06);
+    }
+
+    // 6. Dwarf Merchant Breathing, Nodding & Welcoming Wave
+    if (refs.dwarfRoot) {
+      refs.dwarfRoot.position.y = refs.dwarfRoot.userData.baseY + Math.sin(elapsed * 2.4) * 0.018;
+      if (refs.dwarfHead) {
+        refs.dwarfHead.rotation.z = (refs.dwarfHead.userData.baseRotZ || 0) + Math.sin(elapsed * 1.8) * 0.06;
+      }
+      if (refs.dwarfArmR) {
+        const playerNear = playerPos && playerPos.distanceTo(refs.dwarfRoot.position) < 4.5;
+        const waveAmp = playerNear ? 0.34 : 0.08;
+        const waveFreq = playerNear ? 5.2 : 2.1;
+        refs.dwarfArmR.rotation.x = (refs.dwarfArmR.userData.baseRotX || 0) + Math.sin(elapsed * waveFreq) * waveAmp;
+        refs.dwarfArmR.rotation.z = (refs.dwarfArmR.userData.baseRotZ || 0) + (playerNear ? 0.25 : 0);
+      }
+    }
+
+    // 7. Rising Hearth Embers
+    for (const em of this.vfxEmbers) {
+      em.life += dt;
+      if (em.life >= em.maxLife) {
+        em.life = 0;
+        em.baseX = (Math.random() - 0.5) * 0.72;
+        em.baseZ = -2.16 + (Math.random() - 0.5) * 0.55;
+      }
+      const p = em.life / em.maxLife;
+      em.mesh.position.set(
+        em.baseX + Math.sin(elapsed * 4.2 + em.swayPhase) * 0.14,
+        1.14 + p * em.speedY * 1.55,
+        em.baseZ + Math.cos(elapsed * 3.7 + em.swayPhase) * 0.12
+      );
+      em.mesh.rotation.y += dt * 4.0;
+      em.mesh.scale.setScalar(Math.max(0.05, 1 - p));
+      em.mesh.material.opacity = (1 - p) * 0.92;
+    }
+
+    // 8. Quench Barrel Steam Wisps
+    for (const st of this.vfxSteam) {
+      st.life += dt;
+      if (st.life >= st.maxLife) {
+        st.life = 0;
+      }
+      const p = st.life / st.maxLife;
+      st.mesh.position.set(
+        st.baseX + Math.sin(elapsed * 1.8 + p * 5) * 0.09,
+        0.74 + p * 1.05,
+        st.baseZ + Math.cos(elapsed * 1.4 + p * 4) * 0.08
+      );
+      st.mesh.scale.setScalar(0.55 + p * 1.35);
+      st.mesh.material.opacity = Math.sin(p * Math.PI) * 0.16;
+    }
+
+    // 9. Idle Grindstone Sparks (suppressed during active Step-5 grinding so ForgeStage3D drives full burst)
+    for (const sp of this.vfxGrindSparks) {
+      if (this.suppressIdleGrindSparks) {
+        sp.mesh.visible = false;
+        continue;
+      }
+      sp.mesh.visible = true;
+      sp.life += dt;
+      if (sp.life >= sp.maxLife) {
+        sp.life = 0;
+        sp.mesh.position.set(1.56 + (Math.random() - 0.5) * 0.12, 1.19, -0.35 + (Math.random() - 0.5) * 0.08);
+        sp.vel.set((Math.random() - 0.5) * 1.1, 0.35 + Math.random() * 0.85, 1.3 + Math.random() * 1.2);
+      } else {
+        sp.vel.y -= 6.5 * dt;
+        sp.mesh.position.addScaledVector(sp.vel, dt);
+      }
+      const fade = 1 - sp.life / sp.maxLife;
+      sp.mesh.lookAt(sp.mesh.position.clone().add(sp.vel));
+      sp.mesh.material.opacity = fade * 0.82;
+    }
+
+    // 10. Orbiting Magic Particles at Upgrade Stations
+    for (const orb of this.vfxMagicOrbs) {
+      const ang = elapsed * orb.speed + orb.phase;
+      orb.mesh.position.set(
+        orb.center.x + Math.cos(ang) * orb.radius,
+        orb.center.y + Math.sin(elapsed * 2.5 + orb.phase) * orb.ampY,
+        orb.center.z + Math.sin(ang) * orb.radius
+      );
+      orb.mesh.rotation.y += dt * 3.5;
+    }
+
+    // 11. Floating Room Dust Motes
+    for (const dm of this.vfxDust) {
+      dm.mesh.position.set(
+        dm.baseX + Math.sin(elapsed * dm.speed + dm.phase) * 0.25,
+        dm.baseY + Math.cos(elapsed * dm.speed * 0.8 + dm.phase) * 0.18,
+        dm.baseZ + Math.sin(elapsed * dm.speed * 0.6 + dm.phase * 1.7) * 0.25
+      );
+    }
+
+    // 12. Wall Rack Aura Rings
+    for (const disp of this.rackDisplays) {
+      disp.mountNode.traverse((child) => {
+        if (child.userData.spinAura) {
+          child.rotation.z += dt * 1.8;
+        }
+      });
+    }
+  }
+
   update(dt, elapsed, playerPos = null) {
-    // Animate Workshop forge firelight, embers & crystal
     if (!this.inMine) {
-      if (this.forgeLight) {
-        this.forgeLight.intensity = 9.2 + Math.sin(elapsed * 9.5) * 1.1 + Math.cos(elapsed * 15.2) * 0.6;
-      }
-      for (const ember of this.forgeEmbers) {
-        ember.position.y = ember.userData.baseY + Math.sin(elapsed * 4.5 + ember.userData.phase) * 0.14;
-        ember.rotation.y += dt * 2.2;
-      }
-      if (this.enhanceCrystal) {
-        this.enhanceCrystal.rotation.y += dt * 1.4;
-        this.enhanceCrystal.position.y = 1.45 + Math.sin(elapsed * 2.6) * 0.1;
-      }
-      for (const disp of this.rackDisplays) {
-        disp.mountNode.traverse((child) => {
-          if (child.userData.spinAura) {
-            child.rotation.z += dt * 1.8;
-          }
-        });
-      }
+      this._updateWorkshopDoor(dt, playerPos);
+      this._updateWorkshopAnimationsAndVFX(dt, elapsed, playerPos);
     }
 
     // Animate Elevator sliding double doors & shaft motion strips
@@ -1059,7 +1571,7 @@ export class GameWorld {
       el.rearDoorR.position.x = 0.76 + rSlide;
     }
     if (el.travelDir !== 0) {
-      const speed = el.travelDir < 0 ? 11.5 : -11.5; // strips move +Y when descending, -Y when ascending
+      const speed = el.travelDir < 0 ? 11.5 : -11.5;
       for (const s of el.shaftStrips) {
         s.position.y += speed * dt;
         if (s.position.y > 7.5) s.position.y -= 11.2;
@@ -1095,7 +1607,6 @@ export class GameWorld {
         }
       }
 
-      // Thrown Glowstick projectile physics & terrain-height collision
       for (const gs of tierState.glowsticks) {
         if (gs.settled) continue;
         gs.vel.y -= 14.5 * dt;
@@ -1122,11 +1633,9 @@ export class GameWorld {
       }
     }
 
-    // Update dynamic pooled cave PointLights near player (keeps <= 6 lights for 60 FPS)
     if (this.inMine && playerPos) {
       const ts = this.getActiveTierState();
       if (ts) {
-        // Assign nearest 4 glowsticks
         const sortedGlow = ts.glowsticks
           .map((g) => ({ g, d: g.pos.distanceToSquared(playerPos) }))
           .sort((a, b) => a.d - b.d);
@@ -1142,7 +1651,6 @@ export class GameWorld {
           }
         }
 
-        // Assign nearest 2 Geode / Lava Pool glow lights
         const featureSpots = [];
         for (const geo of ts.caveData.geodes) {
           featureSpots.push({
@@ -1189,7 +1697,6 @@ export class GameWorld {
       }
     }
 
-    // Particles
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
       p.life += dt;

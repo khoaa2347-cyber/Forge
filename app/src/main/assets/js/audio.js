@@ -452,6 +452,20 @@ class SoundEngine {
     this._tone(closing ? 240 : 320, closing ? 180 : 380, 0.12, 'triangle', 0.07, 0.2);
   }
 
+  playWorkshopDoor(opening = true) {
+    if (opening) {
+      // Heavy oak creak + iron latch lift
+      this._noise(0.18, 380, 1.8, 0.11, 'bandpass', 0);
+      this._tone(165, 215, 0.22, 'triangle', 0.09, 0.02);
+      this._tone(320, 410, 0.1, 'sine', 0.05, 0.04);
+    } else {
+      // Solid wooden door thud + iron latch click
+      this._noise(0.14, 240, 1.2, 0.13, 'lowpass', 0.06);
+      this._tone(130, 62, 0.15, 'triangle', 0.14, 0.06);
+      this._tone(520, 340, 0.055, 'square', 0.05, 0.11);
+    }
+  }
+
   playElevatorArrive() {
     this._tone(659.25, 659.25, 0.22, 'sine', 0.16, 0);
     this._tone(880.0, 880.0, 0.45, 'sine', 0.18, 0.12);

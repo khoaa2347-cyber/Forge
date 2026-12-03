@@ -222,6 +222,8 @@ private fun guessMimeType(path: String): String {
     path.endsWith(".png", ignoreCase = true) -> "image/png"
     path.endsWith(".jpg", ignoreCase = true) || path.endsWith(".jpeg", ignoreCase = true) ->
       "image/jpeg"
+    path.endsWith(".glb", ignoreCase = true) -> "model/gltf-binary"
+    path.endsWith(".gltf", ignoreCase = true) -> "model/gltf+json"
     path.endsWith(".woff2", ignoreCase = true) -> "font/woff2"
     path.endsWith(".wav", ignoreCase = true) -> "audio/wav"
     path.endsWith(".mp3", ignoreCase = true) -> "audio/mpeg"

@@ -16,8 +16,8 @@ export class FPSController {
     this.world = world;
     this.callbacks = callbacks;
 
-    this.position = new THREE.Vector3(0, 1.65, 2.2);
-    this.yaw = 0; // 0 looks toward -Z (Forge)
+    this.position = new THREE.Vector3(0, 1.65, 3.6);
+    this.yaw = 0; // 0 looks toward -Z (Forge & Anvil)
     this.pitch = -0.05;
     this.euler = new THREE.Euler(0, 0, 0, 'YXZ');
 
@@ -446,7 +446,7 @@ export class FPSController {
       this.bobPhase += dt * (isSprintKey ? 11.4 : 7.8);
       this.stepTimer -= dt;
       if (this.stepTimer <= 0) {
-        const surface = this.position.z >= 8.1 ? 'cave' : 'wood';
+        const surface = this.position.z >= 6.55 ? 'cave' : 'wood';
         sound.playFootstep(surface);
         this.stepTimer = isSprintKey ? 0.29 : 0.42;
       }
@@ -602,8 +602,18 @@ export class FPSController {
     this.raycaster.setFromCamera({ x: 0, y: 0 }, this.camera);
     const hits = this.raycaster.intersectObjects(this.world.scene.children, true);
     let found = null;
+    const isTreeVisible = (node) => {
+      let cur = node;
+      while (cur) {
+        if (cur.visible === false) return false;
+        cur = cur.parent;
+      }
+      return true;
+    };
+
     for (const h of hits) {
-      if (h.object.isMesh && (h.object.userData.rock || h.object.userData.interactable)) {
+      if (!isTreeVisible(h.object)) continue;
+      if ((h.object.isMesh || h.object.isInstancedMesh) && (h.object.userData.rock || h.object.userData.interactable)) {
         if (h.object.userData.rock && h.object.userData.rock.alive) {
           found = { type: 'rock', rock: h.object.userData.rock, point: h.point, distance: h.distance };
           break;
@@ -613,7 +623,7 @@ export class FPSController {
           break;
         }
       }
-      if (h.object.isMesh && !h.object.parent?.isCamera) {
+      if ((h.object.isMesh || h.object.isInstancedMesh) && !h.object.parent?.isCamera) {
         let isVM = false;
         let p = h.object;
         while (p) {

@@ -153,7 +153,7 @@ export class GameUI {
       const newSeed = gameState.setNewWorldSeed();
       if (this.world.inMine) {
         this.world.exitToWorkshop();
-        this.controller.position.set(0, 1.65, 5.5);
+        this.controller.position.set(0, 1.65, 3.6);
         this.controller.yaw = 0;
         this.controller.refillOxygen();
       }
@@ -169,7 +169,7 @@ export class GameUI {
         gameState.resetAll();
         if (this.world.inMine) {
           this.world.exitToWorkshop();
-          this.controller.position.set(0, 1.65, 5.5);
+          this.controller.position.set(0, 1.65, 3.6);
           this.controller.yaw = 0;
         }
         this.world.resetForNewSeed();
@@ -416,7 +416,7 @@ export class GameUI {
     const lost = gameState.applySuffocationPenalty();
     this.world.exitToWorkshop();
     this.controller.refillOxygen();
-    this.controller.position.set(0, 1.65, 5.5);
+    this.controller.position.set(0, 1.65, 3.6);
     this.controller.yaw = 0;
     this.controller.refreshLeftHandViewmodel();
     this.closeAllModals(true);
