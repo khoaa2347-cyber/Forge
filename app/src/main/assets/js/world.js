@@ -1,39 +1,99 @@
 import * as THREE from '../vendor/three.module.min.js';
 import { MINE_TIERS } from './data.js';
 import {
+  createAmethystClusterMesh,
   createDebtCollectorNPC,
   createForgedItemMesh,
+  createGlowstickMesh,
   createNameplateTexture,
   createRockMesh,
   createSignTexture,
+  createStalactiteMesh,
+  createTreasureChestMesh,
   flatMat,
 } from './meshes.js';
 import { gameState } from './state.js';
+import {
+  BLOCK,
+  GRID_NX,
+  GRID_NZ,
+  ORIGIN_X,
+  ORIGIN_Z,
+  VOXEL_SIZE,
+  buildCulledCaveMeshes,
+  generateVoxelCave,
+  isLavaAtWorld,
+  isVoxelSolidAtWorld,
+  worldToGrid,
+} from './voxel_cave.js';
 
 export class GameWorld {
   constructor(scene) {
     this.scene = scene;
     this.colliders = [];
-    this.interactables = []; // { mesh, type, label, actionText, rackIndex? }
-    this.rocks = []; // { group, hp, maxHp, alive, respawnTimer, tier, basePos, shakeTime }
-    this.particles = []; // { mesh, vel, life, maxLife }
-    this.rackDisplays = []; // { group, mountNode, plateMesh, index }
+    this.interactables = [];
+    this.particles = [];
+    this.rackDisplays = [];
     this.forgeEmbers = [];
-    this.mineCrystalMeshes = [];
-    this.mineLights = [];
     this.debtSignMesh = null;
     this.mineSignMesh = null;
+
+    // Scene lights (stored so cave depth can dim/restore cleanly)
+    this.ambientLight = null;
     this.hemiLight = null;
-    this.minePointLight = null;
+    this.dirLight = null;
+    this.fillDir = null;
     this.forgeLight = null;
-    this.enhanceCrystal = null;
+    this.workshopLights = [];
+    this.tunnelLight = null;
+
+    // Elevator 3D assembly
+    this.elevator = {
+      group: null,
+      frontDoorL: null,
+      frontDoorR: null,
+      rearDoorL: null,
+      rearDoorR: null,
+      frontOpen: 1,
+      rearOpen: 0,
+      frontTarget: 1,
+      rearTarget: 0,
+      cabinLight: null,
+      shaftStrips: [],
+      travelDir: 0, // -1 descending, +1 ascending, 0 idle
+      travelSpeed: 0,
+    };
+
+    // Voxel Cave state
+    this.inMine = false;
+    this.activeTier = gameState.state.activeMineTier || 1;
+    this.mineContainer = new THREE.Group();
+    this.scene.add(this.mineContainer);
+    this.tierStates = new Map(); // tierNum -> { caveData, rootGroup, lavaMesh, rocks, chests, glowsticks }
+    this.rocks = []; // alias to active tier's rocks for raycast/minimap compat
+
+    // Mobile-friendly pooled PointLights for cave features & placed glowsticks (max 6 lights -> 60 FPS)
+    this.glowLightPool = [];
+    this.featureLightPool = [];
+    for (let i = 0; i < 4; i++) {
+      const pl = new THREE.PointLight('#22D3EE', 0, 13.5, 1.3);
+      pl.visible = false;
+      this.scene.add(pl);
+      this.glowLightPool.push(pl);
+    }
+    for (let i = 0; i < 2; i++) {
+      const fl = new THREE.PointLight('#FF6B1A', 0, 18, 1.15);
+      fl.visible = false;
+      this.scene.add(fl);
+      this.featureLightPool.push(fl);
+    }
 
     this._buildLights();
     this._buildWorkshop();
-    this._buildMineCavern();
+    this._buildCorridorAndElevator();
     this.refreshDebtSign();
     this.refreshAllWallRacks();
-    this.applyMineTierVisuals(gameState.state.activeMineTier);
+    this.exitToWorkshop();
   }
 
   _addCollider(minX, maxX, minZ, maxZ) {
@@ -50,21 +110,20 @@ export class GameWorld {
   }
 
   _buildLights() {
-    const ambient = new THREE.AmbientLight('#FFF7ED', 0.45);
-    this.scene.add(ambient);
+    this.ambientLight = new THREE.AmbientLight('#FFF7ED', 0.45);
+    this.scene.add(this.ambientLight);
 
     this.hemiLight = new THREE.HemisphereLight('#FDE68A', '#334155', 0.55);
     this.scene.add(this.hemiLight);
 
-    const dirLight = new THREE.DirectionalLight('#FFFDF7', 0.82);
-    dirLight.position.set(8, 16, 4);
-    this.scene.add(dirLight);
+    this.dirLight = new THREE.DirectionalLight('#FFFDF7', 0.82);
+    this.dirLight.position.set(8, 16, 4);
+    this.scene.add(this.dirLight);
 
-    const fillDir = new THREE.DirectionalLight('#93C5FD', 0.32);
-    fillDir.position.set(-10, 10, 12);
-    this.scene.add(fillDir);
+    this.fillDir = new THREE.DirectionalLight('#93C5FD', 0.32);
+    this.fillDir.position.set(-10, 10, 12);
+    this.scene.add(this.fillDir);
 
-    // Warm Forge & Workshop Chandelier lights (balanced for ACESFilmicToneMapping)
     this.forgeLight = new THREE.PointLight('#FF8A33', 9.5, 20, 1.15);
     this.forgeLight.position.set(0, 2.5, -4.4);
     this.scene.add(this.forgeLight);
@@ -81,21 +140,20 @@ export class GameWorld {
     upgradeLight.position.set(5.5, 2.6, -4.2);
     this.scene.add(upgradeLight);
 
-    const tunnelLight = new THREE.PointLight('#FDBA74', 6.0, 16, 1.05);
-    tunnelLight.position.set(0, 3.6, 12);
-    this.scene.add(tunnelLight);
+    this.tunnelLight = new THREE.PointLight('#FDBA74', 5.8, 16, 1.1);
+    this.tunnelLight.position.set(0, 3.6, 12);
+    this.scene.add(this.tunnelLight);
 
-    this.minePointLight = new THREE.PointLight('#6EE7B7', 15, 42, 0.85);
-    this.minePointLight.position.set(0, 7.2, 25);
-    this.scene.add(this.minePointLight);
-
-    const mineDeepLight = new THREE.PointLight('#E0F2FE', 12, 38, 0.85);
-    mineDeepLight.position.set(0, 7.2, 37);
-    this.scene.add(mineDeepLight);
+    this.workshopLights.push(
+      { light: this.forgeLight, base: 9.5 },
+      { light: workshopCenterLight, base: 7.2 },
+      { light: enhanceLight, base: 6.5 },
+      { light: upgradeLight, base: 6.5 },
+      { light: this.tunnelLight, base: 5.8 }
+    );
   }
 
   _buildWorkshop() {
-    // Workshop Floor (18m x 16m: x in [-9, 9], z in [-8, 8])
     const floor = new THREE.Mesh(
       new THREE.BoxGeometry(18.4, 0.4, 16.4),
       flatMat('#5C524A', { roughness: 0.88 })
@@ -103,19 +161,17 @@ export class GameWorld {
     floor.position.set(0, -0.2, 0);
     this.scene.add(floor);
 
-    // Subtle stone floor tiles pattern
     for (let tx = -7; tx <= 7; tx += 2.8) {
       for (let tz = -6; tz <= 6; tz += 2.8) {
         const tile = new THREE.Mesh(
           new THREE.BoxGeometry(2.5, 0.04, 2.5),
-          flatMat((Math.abs(tx + tz) % 2 < 1) ? '#6E6258' : '#61564D', { roughness: 0.92 })
+          flatMat(Math.abs(tx + tz) % 2 < 1 ? '#6E6258' : '#61564D', { roughness: 0.92 })
         );
         tile.position.set(tx, 0.01, tz);
         this.scene.add(tile);
       }
     }
 
-    // Workshop Ceiling & Beams
     const ceiling = new THREE.Mesh(
       new THREE.BoxGeometry(18.6, 0.4, 16.6),
       flatMat('#463930', { roughness: 0.9 })
@@ -129,7 +185,6 @@ export class GameWorld {
       this.scene.add(beam);
     }
 
-    // Perimeter Walls (North, West, East, and South split around Mine Tunnel x in [-2.4, 2.4])
     const wallMat = flatMat('#72665C', { roughness: 0.86 });
     const trimMat = flatMat('#7C4D2B', { roughness: 0.82 });
 
@@ -145,7 +200,6 @@ export class GameWorld {
     eastWall.position.set(9.1, 2.7, 0);
     this.scene.add(eastWall);
 
-    // South wall with archway opening x in [-2.4, 2.4]
     const southLeft = new THREE.Mesh(new THREE.BoxGeometry(6.8, 5.4, 0.5), wallMat);
     southLeft.position.set(-5.8, 2.7, 8.1);
     const southRight = new THREE.Mesh(new THREE.BoxGeometry(6.8, 5.4, 0.5), wallMat);
@@ -154,14 +208,13 @@ export class GameWorld {
     southLintel.position.set(0, 4.5, 8.1);
     this.scene.add(southLeft, southRight, southLintel);
 
-    // Workshop Outer Colliders
-    this._addCollider(-9.5, 9.5, -8.6, -7.8); // North
-    this._addCollider(-9.5, -8.7, -8.5, 8.5); // West
-    this._addCollider(8.7, 9.5, -8.5, 8.5); // East
-    this._addCollider(-9.5, -2.3, 7.8, 8.6); // South-Left
-    this._addCollider(2.3, 9.5, 7.8, 8.6); // South-Right
+    this._addCollider(-9.5, 9.5, -8.6, -7.8);
+    this._addCollider(-9.5, -8.7, -8.5, 8.5);
+    this._addCollider(8.7, 9.5, -8.5, 8.5);
+    this._addCollider(-9.5, -2.3, 7.8, 8.6);
+    this._addCollider(2.3, 9.5, 7.8, 8.6);
 
-    // 1. LÒ RÈN CHÍNH (Forge Furnace + Anvil + Quench Trough) at (0, 0, -5.8)
+    // 1. LÒ RÈN CHÍNH
     const forgeGroup = new THREE.Group();
     forgeGroup.position.set(0, 0, -5.8);
     const hearth = new THREE.Mesh(new THREE.BoxGeometry(3.2, 1.4, 1.8), flatMat('#57534E'));
@@ -176,7 +229,6 @@ export class GameWorld {
     fireBed.position.set(0, 1.32, 0.15);
     forgeGroup.add(hearth, hood, fireBed);
 
-    // Animated embers
     for (let i = 0; i < 6; i++) {
       const ember = new THREE.Mesh(
         new THREE.OctahedronGeometry(0.11, 0),
@@ -189,14 +241,12 @@ export class GameWorld {
       this.forgeEmbers.push(ember);
     }
 
-    // Shaping Anvil in front of Forge
     const anvilBase = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.55, 0.55), flatMat('#334155', { metalness: 0.7 }));
     anvilBase.position.set(-0.9, 0.28, 1.65);
     const anvilTop = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.34, 0.48), flatMat('#64748B', { metalness: 0.85 }));
     anvilTop.position.set(-0.9, 0.7, 1.65);
     forgeGroup.add(anvilBase, anvilTop);
 
-    // Cold Water Quench Barrel
     const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.4, 0.85, 8), flatMat('#6B3F22'));
     barrel.position.set(1.05, 0.43, 1.6);
     const water = new THREE.Mesh(
@@ -219,7 +269,7 @@ export class GameWorld {
     this._registerInteractable(forgeGroup, 'forge', 'Lò Rèn 6 Bước', 'Mở Lò Rèn & Nấu Quặng');
     this._addCollider(-1.8, 1.8, -6.9, -3.7);
 
-    // 2. ĐE CƯỜNG HÓA (Enhancement Anvil) at (-5.2, 0, -4.5)
+    // 2. ĐE CƯỜNG HÓA
     const enhanceGroup = new THREE.Group();
     enhanceGroup.position.set(-5.2, 0, -4.5);
     const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 1.15, 0.35, 6), flatMat('#312E81'));
@@ -247,7 +297,7 @@ export class GameWorld {
     this._registerInteractable(enhanceGroup, 'enhance', 'Đe Cường Hóa (+10)', 'Đập Cường Hóa Mạo Hiểm');
     this._addCollider(-6.2, -4.2, -5.5, -3.5);
 
-    // 3. BÀN NÂNG CẤP CHỈ SỐ (Player Stat Upgrade Table) at (5.5, 0, -4.5)
+    // 3. BÀN NÂNG CẤP CHỈ SỐ
     const upgradeGroup = new THREE.Group();
     upgradeGroup.position.set(5.5, 0, -4.5);
     const table = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.9, 1.2), flatMat('#78350F'));
@@ -272,7 +322,7 @@ export class GameWorld {
     this._registerInteractable(upgradeGroup, 'upgrade', 'Bàn Nâng Cấp Bản Thân', 'Nâng Cấp 4 Chỉ Số');
     this._addCollider(4.4, 6.6, -5.3, -3.7);
 
-    // 4. QUẦY ÔNG CHỦ NỢ (Debt Collector Counter + Live Debt Board) at (-6.8, 0, 2.2)
+    // 4. QUẦY ÔNG CHỦ NỢ + CỬA HÀNG ĐỒ THÁM HIỂM
     const debtGroup = new THREE.Group();
     debtGroup.position.set(-6.8, 0, 2.2);
     const counter = new THREE.Mesh(new THREE.BoxGeometry(1.2, 1.05, 3.2), flatMat('#5C3A21'));
@@ -288,10 +338,10 @@ export class GameWorld {
     this.debtSignMesh.rotation.y = Math.PI / 2;
     debtGroup.add(counter, npc, this.debtSignMesh);
     this.scene.add(debtGroup);
-    this._registerInteractable(debtGroup, 'debt', 'Ông Chủ Nợ', 'Bán Đồ & Trả Nợ');
+    this._registerInteractable(debtGroup, 'debt', 'Ông Chủ Nợ & Cửa Hàng', 'Bán Đồ, Trả Nợ & Mua Đồ Mỏ');
     this._addCollider(-8.2, -5.5, 0.4, 4.0);
 
-    // 5. BỨC TƯỜNG 6 GIÁ TREO VŨ KHÍ KỶ NIỆM (East Wall x = 8.75)
+    // 5. BỨC TƯỜNG 6 GIÁ TREO VŨ KHÍ KỶ NIỆM
     for (let i = 0; i < 6; i++) {
       const zPos = -2.2 + i * 1.55;
       const rackGroup = new THREE.Group();
@@ -321,7 +371,7 @@ export class GameWorld {
       this._registerInteractable(rackGroup, 'rack', `Giá Treo Kỷ Niệm #${i + 1}`, 'Treo / Lấy Vũ Khí', { rackIndex: i });
     }
 
-    // 6. CỔNG HẦM MỎ (Mine Archway Sign) at (0, 0, 8.0)
+    // 6. CỔNG HÀNH LANG HẦM MỎ (Archway at z = 8.1)
     const archGroup = new THREE.Group();
     archGroup.position.set(0, 0, 8.1);
     const pillarL = new THREE.Mesh(new THREE.BoxGeometry(0.65, 3.8, 0.85), flatMat('#57534E'));
@@ -330,7 +380,7 @@ export class GameWorld {
     pillarR.position.set(2.4, 1.9, 0);
     const lanternL = new THREE.Mesh(
       new THREE.OctahedronGeometry(0.2, 0),
-      flatMat('#FBBF24', { emissive: '#F59E0B', emissiveIntensity: 1.5 })
+      flatMat('#FBBF24', { emissive: '#F59E0B', emissiveIntensity: 1.4 })
     );
     lanternL.position.set(-2.4, 3.2, -0.45);
     const lanternR = lanternL.clone();
@@ -339,126 +389,277 @@ export class GameWorld {
     this.mineSignMesh = new THREE.Mesh(
       new THREE.PlaneGeometry(2.8, 1.15),
       new THREE.MeshBasicMaterial({
-        map: createSignTexture('CỬA HẦM MỎ', '5 TẦNG ĐỘ SÂU', '[E] Chọn / Mở Khóa Tầng', '#34D399'),
+        map: createSignTexture('HÀNH LANG HẦM MỎ', 'ĐI TỚI THANG MÁY CUỐI ĐƯỜNG', 'Bước vào cabin để chọn tầng', '#34D399'),
       })
     );
     this.mineSignMesh.position.set(0, 3.8, -0.35);
     this.mineSignMesh.rotation.y = Math.PI;
     archGroup.add(pillarL, pillarR, lanternL, lanternR, this.mineSignMesh);
     this.scene.add(archGroup);
-    this._registerInteractable(archGroup, 'mine_gate', 'Cổng Hầm Mỏ (5 Tầng)', 'Chọn / Mở Khóa Tầng Mỏ');
   }
 
-  _buildMineCavern() {
-    // Tunnel connecting z=8 to z=15, width x in [-2.6, 2.6]
-    const tunnelFloor = new THREE.Mesh(new THREE.BoxGeometry(5.8, 0.4, 8), flatMat('#4B525E'));
-    tunnelFloor.position.set(0, -0.2, 12);
-    const tunnelCeil = new THREE.Mesh(new THREE.BoxGeometry(6.2, 0.5, 8), flatMat('#363B45'));
-    tunnelCeil.position.set(0, 4.4, 12);
-    const tWallL = new THREE.Mesh(new THREE.BoxGeometry(0.6, 4.6, 8), flatMat('#535B69'));
-    tWallL.position.set(-2.9, 2.2, 12);
+  _buildCorridorAndElevator() {
+    // Connecting stone corridor from z=8 to z=16.0 (width x in [-2.6, 2.6])
+    const tunnelFloor = new THREE.Mesh(new THREE.BoxGeometry(5.8, 0.4, 8.2), flatMat('#4B525E'));
+    tunnelFloor.position.set(0, -0.2, 12.0);
+    const tunnelCeil = new THREE.Mesh(new THREE.BoxGeometry(6.2, 0.5, 8.2), flatMat('#363B45'));
+    tunnelCeil.position.set(0, 4.4, 12.0);
+    const tWallL = new THREE.Mesh(new THREE.BoxGeometry(0.6, 4.6, 8.2), flatMat('#535B69'));
+    tWallL.position.set(-2.9, 2.2, 12.0);
     const tWallR = tWallL.clone();
-    tWallR.position.set(2.9, 2.2, 12);
+    tWallR.position.set(2.9, 2.2, 12.0);
     this.scene.add(tunnelFloor, tunnelCeil, tWallL, tWallR);
 
-    this._addCollider(-3.5, -2.5, 8.2, 15.6);
-    this._addCollider(2.5, 3.5, 8.2, 15.6);
+    // Timber corridor supports
+    for (const tz of [10, 12.5, 15]) {
+      const postL = new THREE.Mesh(new THREE.BoxGeometry(0.28, 4.2, 0.28), flatMat('#6B4423'));
+      postL.position.set(-2.35, 2.1, tz);
+      const postR = postL.clone();
+      postR.position.set(2.35, 2.1, tz);
+      const lintel = new THREE.Mesh(new THREE.BoxGeometry(5.0, 0.3, 0.3), flatMat('#6B4423'));
+      lintel.position.set(0, 4.05, tz);
+      this.scene.add(postL, postR, lintel);
+    }
 
-    // Main Mine Cavern (x in [-16, 16], z in [15.5, 45])
-    const mineFloor = new THREE.Mesh(new THREE.BoxGeometry(34, 0.4, 31), flatMat('#464D59', { roughness: 0.9 }));
-    mineFloor.position.set(0, -0.2, 30.5);
-    const mineCeil = new THREE.Mesh(new THREE.BoxGeometry(35, 0.6, 32), flatMat('#313742'));
-    mineCeil.position.set(0, 9.5, 30.5);
-    this.scene.add(mineFloor, mineCeil);
+    // Corridor side colliders (keep player inside [-2.4, 2.4] from z=8 to z=16.0)
+    this._addCollider(-3.5, -2.4, 8.2, 16.0);
+    this._addCollider(2.4, 3.5, 8.2, 16.0);
 
-    // Mine Perimeter Walls
-    const mWallMat = flatMat('#4F5866', { roughness: 0.9 });
-    const mBack = new THREE.Mesh(new THREE.BoxGeometry(34, 10, 0.8), mWallMat);
-    mBack.position.set(0, 4.8, 45.8);
-    const mLeft = new THREE.Mesh(new THREE.BoxGeometry(0.8, 10, 31), mWallMat);
-    mLeft.position.set(-16.8, 4.8, 30.5);
-    const mRight = mLeft.clone();
-    mRight.position.set(16.8, 4.8, 30.5);
-    const mFrontL = new THREE.Mesh(new THREE.BoxGeometry(14, 10, 0.8), mWallMat);
-    mFrontL.position.set(-9.6, 4.8, 15.4);
-    const mFrontR = mFrontL.clone();
-    mFrontR.position.set(9.6, 4.8, 15.4);
-    this.scene.add(mBack, mLeft, mRight, mFrontL, mFrontR);
+    // Corridor end wall framing the Elevator entrance at z=16.0 (door opening x in [-1.5, 1.5])
+    const endFrameL = new THREE.Mesh(new THREE.BoxGeometry(1.1, 4.4, 0.4), flatMat('#334155'));
+    endFrameL.position.set(-2.05, 2.2, 16.0);
+    const endFrameR = endFrameL.clone();
+    endFrameR.position.set(2.05, 2.2, 16.0);
+    const endFrameTop = new THREE.Mesh(new THREE.BoxGeometry(3.2, 1.4, 0.4), flatMat('#334155'));
+    endFrameTop.position.set(0, 3.7, 16.0);
+    this.scene.add(endFrameL, endFrameR, endFrameTop);
+    this._addCollider(-2.6, -1.55, 15.8, 16.3);
+    this._addCollider(1.55, 2.6, 15.8, 16.3);
 
-    this._addCollider(-17.5, 17.5, 45.0, 46.5);
-    this._addCollider(-17.5, -16.1, 15.0, 46.0);
-    this._addCollider(16.1, 17.5, 15.0, 46.0);
-    this._addCollider(-17.0, -2.5, 14.8, 15.8);
-    this._addCollider(2.5, 17.0, 14.8, 15.8);
+    // 3D ELEVATOR CABIN AT END OF CORRIDOR: x in [-1.7, 1.7], z in [16.1, 19.6]
+    const elev = new THREE.Group();
+    elev.position.set(0, 0, 17.85);
+    this.elevator.group = elev;
 
-    // Depth Lift Terminal inside Mine Entrance at (-3.8, 0, 17.0)
-    const liftGroup = new THREE.Group();
-    liftGroup.position.set(-3.8, 0, 17.0);
-    const liftPed = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.15, 0.8), flatMat('#334155'));
-    liftPed.position.y = 0.58;
-    const liftScreen = new THREE.Mesh(
-      new THREE.PlaneGeometry(1.3, 0.7),
+    const steelMat = flatMat('#334155', { metalness: 0.72, roughness: 0.38 });
+    const trimGold = flatMat('#D97706', { metalness: 0.85, roughness: 0.25 });
+    const floorMat = flatMat('#1E293B', { metalness: 0.65, roughness: 0.45 });
+    const glassMat = new THREE.MeshStandardMaterial({
+      color: '#7DD3FC',
+      transparent: true,
+      opacity: 0.24,
+      roughness: 0.15,
+      metalness: 0.3,
+    });
+    const doorMat = flatMat('#475569', { metalness: 0.78, roughness: 0.32 });
+
+    const cabFloor = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.36, 3.6), floorMat);
+    cabFloor.position.y = -0.18;
+    const cabCeil = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.28, 3.6), steelMat);
+    cabCeil.position.y = 3.25;
+    elev.add(cabFloor, cabCeil);
+
+    // Side grates (glass + steel frame so shaft travel strips are visible during 5s ride!)
+    for (const sx of [-1.62, 1.62]) {
+      const sideGlass = new THREE.Mesh(new THREE.BoxGeometry(0.08, 3.0, 3.2), glassMat);
+      sideGlass.position.set(sx, 1.55, 0);
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.14, 3.3), trimGold);
+      rail.position.set(sx, 1.15, 0);
+      elev.add(sideGlass, rail);
+    }
+    // 4 Corner steel beams
+    for (const cx of [-1.58, 1.58]) {
+      for (const cz of [-1.68, 1.68]) {
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.22, 3.3, 0.22), steelMat);
+        post.position.set(cx, 1.65, cz);
+        elev.add(post);
+      }
+    }
+
+    // Cabin interior ceiling light
+    const lampBulb = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.32, 0.38, 0.12, 8),
+      flatMat('#FEF08A', { emissive: '#FBBF24', emissiveIntensity: 1.5 })
+    );
+    lampBulb.position.y = 3.08;
+    elev.add(lampBulb);
+
+    this.elevator.cabinLight = new THREE.PointLight('#FDE68A', 5.5, 9, 1.2);
+    this.elevator.cabinLight.position.set(0, 2.85, 0);
+    elev.add(this.elevator.cabinLight);
+
+    // Front double doors (-Z facing workshop corridor at local z = -1.68 -> world z = 16.17)
+    const fDoorL = new THREE.Mesh(new THREE.BoxGeometry(1.52, 3.05, 0.12), doorMat);
+    const fDoorR = fDoorL.clone();
+    fDoorL.position.set(-0.76, 1.52, -1.68);
+    fDoorR.position.set(0.76, 1.52, -1.68);
+    elev.add(fDoorL, fDoorR);
+    this.elevator.frontDoorL = fDoorL;
+    this.elevator.frontDoorR = fDoorR;
+
+    // Rear double doors (+Z facing mine cavern at local z = +1.68 -> world z = 19.53)
+    const rDoorL = new THREE.Mesh(new THREE.BoxGeometry(1.52, 3.05, 0.12), doorMat);
+    const rDoorR = rDoorL.clone();
+    rDoorL.position.set(-0.76, 1.52, 1.68);
+    rDoorR.position.set(0.76, 1.52, 1.68);
+    elev.add(rDoorL, rDoorR);
+    this.elevator.rearDoorL = rDoorL;
+    this.elevator.rearDoorR = rDoorR;
+
+    // Interior control panel (clickable with [E])
+    const ctrlBox = new THREE.Group();
+    ctrlBox.position.set(1.42, 1.25, 0);
+    const panelBody = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.68, 0.44), steelMat);
+    const btnGlow = new THREE.Mesh(
+      new THREE.BoxGeometry(0.2, 0.18, 0.18),
+      flatMat('#38BDF8', { emissive: '#0EA5E9', emissiveIntensity: 1.5 })
+    );
+    btnGlow.position.set(-0.02, 0.1, 0);
+    ctrlBox.add(panelBody, btnGlow);
+    elev.add(ctrlBox);
+    this._registerInteractable(ctrlBox, 'mine_gate', 'Bảng Điều Khiển Thang Máy', 'Chọn Tầng / Về Xưởng');
+
+    // Elevator sign above entrance
+    const elevSign = new THREE.Mesh(
+      new THREE.PlaneGeometry(2.1, 0.78),
       new THREE.MeshBasicMaterial({
-        map: createSignTexture('THANG MÁY MỎ', 'ĐỔI TẦNG ĐỘ SÂU', '[E] Mở Bảng Tầng', '#38BDF8'),
+        map: createSignTexture('THANG MÁY MỎ', '5 TẦNG HANG VOXEL', 'Bước vào cabin để đi xuống', '#38BDF8'),
       })
     );
-    liftScreen.position.set(0, 1.65, 0);
-    liftScreen.rotation.y = Math.PI;
-    liftGroup.add(liftPed, liftScreen);
-    this.scene.add(liftGroup);
-    this._registerInteractable(liftGroup, 'mine_gate', 'Thang Máy Hầm Mỏ', 'Đổi / Mở Khóa Tầng Độ Sâu');
-    this._addCollider(-4.5, -3.1, 16.4, 17.6);
+    elevSign.position.set(0, 3.48, -1.86);
+    elevSign.rotation.y = Math.PI;
+    elev.add(elevSign);
 
-    // Decorative glowing crystal pillars
-    const pillarSpots = [
-      [-11, 22], [11, 22], [-13, 32], [13, 32], [-9, 41], [9, 41], [0, 38],
-    ];
-    for (const [px, pz] of pillarSpots) {
-      const col = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.85, 9.5, 6), mWallMat);
-      col.position.set(px, 4.7, pz);
-      this.scene.add(col);
-
-      const crys = new THREE.Mesh(
-        new THREE.OctahedronGeometry(0.55, 0),
-        flatMat('#34D399', { emissive: '#10B981', emissiveIntensity: 1.1, roughness: 0.2 })
-      );
-      crys.position.set(px, 2.6, pz > 30 ? pz - 0.85 : pz + 0.85);
-      this.scene.add(crys);
-      this.mineCrystalMeshes.push(crys);
-      this._addCollider(px - 0.9, px + 0.9, pz - 0.9, pz + 0.9);
+    // Moving Shaft Light Strips outside glass walls (visible during 5-second ride!)
+    const stripGeo = new THREE.BoxGeometry(0.16, 0.35, 2.8);
+    const stripMat = flatMat('#FBBF24', { emissive: '#F97316', emissiveIntensity: 1.4 });
+    for (let i = 0; i < 8; i++) {
+      const sy = -3 + i * 1.4;
+      const sL = new THREE.Mesh(stripGeo, stripMat);
+      sL.position.set(-2.15, sy, 0);
+      const sR = new THREE.Mesh(stripGeo, stripMat);
+      sR.position.set(2.15, sy, 0);
+      sL.visible = false;
+      sR.visible = false;
+      elev.add(sL, sR);
+      this.elevator.shaftStrips.push(sL, sR);
     }
 
-    this._spawnRocksForTier(gameState.state.activeMineTier);
+    this.scene.add(elev);
+
+    // Cabin side walls colliders: x in [-1.9, -1.52] and [1.52, 1.9], z in [16.0, 19.6]
+    this._addCollider(-2.1, -1.52, 16.0, 19.6);
+    this._addCollider(1.52, 2.1, 16.0, 19.6);
   }
 
-  _spawnRocksForTier(tierNum) {
-    // Remove old rock meshes
-    for (const r of this.rocks) {
-      this.scene.remove(r.group);
+  setElevatorDoors(frontOpen, rearOpen) {
+    if (this.elevator.frontTarget !== frontOpen || this.elevator.rearTarget !== rearOpen) {
+      this.elevator.frontTarget = frontOpen;
+      this.elevator.rearTarget = rearOpen;
     }
+  }
+
+  setElevatorTravel(dir = 0) {
+    // dir: -1 = descending into cave, +1 = ascending to workshop, 0 = stopped
+    this.elevator.travelDir = dir;
+    const moving = dir !== 0;
+    for (const s of this.elevator.shaftStrips) {
+      s.visible = moving;
+    }
+  }
+
+  // ============ SEED & 5-TIER VOXEL CAVE MANAGEMENT ============
+  resetForNewSeed() {
+    for (const st of this.tierStates.values()) {
+      this.mineContainer.remove(st.rootGroup);
+      st.rootGroup.traverse((o) => {
+        if (o.geometry) o.geometry.dispose();
+        if (o.material && !o.material.isSharedBlockMat) {
+          if (Array.isArray(o.material)) o.material.forEach((m) => m.dispose());
+          else o.material.dispose();
+        }
+      });
+    }
+    this.tierStates.clear();
     this.rocks = [];
+    if (this.inMine) {
+      this.enterMineTier(this.activeTier);
+    }
+  }
 
+  _getOrBuildTierState(tierNum) {
+    if (this.tierStates.has(tierNum)) {
+      return this.tierStates.get(tierNum);
+    }
+
+    const seed = gameState.state.worldSeed || '123456';
+    const caveData = generateVoxelCave(seed, tierNum);
     const tierCfg = MINE_TIERS[tierNum - 1] || MINE_TIERS[0];
-    const positions = [
-      [-6.5, 20.5], [0, 21.5], [6.5, 20.5],
-      [-9.5, 26.5], [-3.2, 26.0], [3.5, 26.5], [9.8, 26.0],
-      [-6.5, 32.5], [0.5, 31.5], [7.2, 32.5],
-      [-11.5, 38.0], [-4.5, 39.5], [4.5, 39.5], [11.5, 38.0],
-    ];
 
-    positions.forEach(([x, z], idx) => {
-      const group = createRockMesh(tierCfg, idx + tierNum * 7);
-      group.position.set(x, 0, z);
-      this.scene.add(group);
+    const rootGroup = new THREE.Group();
+    const { group: voxelGroup, lavaMesh } = buildCulledCaveMeshes(caveData);
+    voxelGroup.traverse((o) => {
+      if (o.material) o.material.isSharedBlockMat = true;
+    });
+    rootGroup.add(voxelGroup);
+
+    // Ceiling Stalactites (Tiers 2..5)
+    for (const st of caveData.stalactites) {
+      const colHex = tierNum >= 4 ? '#333640' : tierNum === 2 ? '#8B7973' : '#636873';
+      const cone = createStalactiteMesh(st.len, st.rad, colHex);
+      cone.position.set(st.x, st.y, st.z);
+      rootGroup.add(cone);
+    }
+
+    // Amethyst Geode Crystals
+    for (const g of caveData.geodes) {
+      const cluster = createAmethystClusterMesh();
+      cluster.position.set(g.world.x, 0, g.world.z);
+      rootGroup.add(cluster);
+    }
+
+    // Treasure Chests in Abandoned Mineshaft Ruins
+    const chests = [];
+    for (const ch of caveData.chests) {
+      const alreadyOpened = gameState.isChestOpened(tierNum, ch.ix, ch.iz);
+      const mesh = createTreasureChestMesh(alreadyOpened);
+      mesh.position.set(ch.world.x, 0, ch.world.z);
+      rootGroup.add(mesh);
+      const chestObj = {
+        tier: tierNum,
+        ix: ch.ix,
+        iz: ch.iz,
+        pos: new THREE.Vector3(ch.world.x, 0.3, ch.world.z),
+        mesh,
+        opened: alreadyOpened,
+      };
+      this._registerInteractable(
+        mesh,
+        'chest',
+        alreadyOpened ? 'Rương Kho Báu (Đã Mở)' : 'Rương Kho Báu Di Tích',
+        alreadyOpened ? 'Đã nhận kho báu' : 'Mở Rương Kho Báu',
+        { chestObj }
+      );
+      chests.push(chestObj);
+    }
+
+    // Up to 50 Non-Overlapping Ore Nodes (120s Respawn)
+    const rocks = [];
+    caveData.oreSpots.forEach((spot, idx) => {
+      const group = createRockMesh(tierCfg, idx + tierNum * 13);
+      group.position.set(spot.x, 0, spot.z);
+      rootGroup.add(group);
       const rockObj = {
         index: idx,
+        ix: spot.ix,
+        iz: spot.iz,
         group,
         tier: tierNum,
         hp: tierCfg.rockHp,
         maxHp: tierCfg.rockHp,
         alive: true,
         respawnTimer: 0,
-        basePos: new THREE.Vector3(x, 0, z),
+        basePos: new THREE.Vector3(spot.x, 0, spot.z),
         shakeTime: 0,
       };
       group.traverse((child) => {
@@ -466,22 +667,265 @@ export class GameWorld {
           child.userData.rock = rockObj;
         }
       });
-      this.rocks.push(rockObj);
+      rocks.push(rockObj);
     });
+
+    const tierState = {
+      tier: tierNum,
+      caveData,
+      rootGroup,
+      lavaMesh,
+      rocks,
+      chests,
+      glowsticks: [], // { pos, mesh }
+    };
+    this.tierStates.set(tierNum, tierState);
+    return tierState;
+  }
+
+  getActiveTierState() {
+    if (!this.inMine) return null;
+    return this.tierStates.get(this.activeTier) || null;
+  }
+
+  getActiveCaveData() {
+    return this.getActiveTierState()?.caveData || null;
+  }
+
+  getTierCavePreview(tierNum) {
+    const st = this._getOrBuildTierState(tierNum);
+    return {
+      caveData: st.caveData,
+      rocks: st.rocks,
+      glowsticks: st.glowsticks,
+    };
+  }
+
+  enterMineTier(tierNum) {
+    this.activeTier = tierNum;
+    gameState.setActiveMineTier(tierNum);
+
+    while (this.mineContainer.children.length > 0) {
+      this.mineContainer.remove(this.mineContainer.children[0]);
+    }
+
+    const tierState = this._getOrBuildTierState(tierNum);
+    this.mineContainer.add(tierState.rootGroup);
+    this.rocks = tierState.rocks;
+    this.inMine = true;
+
+    this._applyCaveLighting(tierNum);
+    this.setElevatorDoors(0, 1);
+  }
+
+  exitToWorkshop() {
+    this.inMine = false;
+    while (this.mineContainer.children.length > 0) {
+      this.mineContainer.remove(this.mineContainer.children[0]);
+    }
+    this.rocks = [];
+
+    // Hide cave pooled lights
+    for (const pl of this.glowLightPool) {
+      pl.visible = false;
+      pl.intensity = 0;
+    }
+    for (const fl of this.featureLightPool) {
+      fl.visible = false;
+      fl.intensity = 0;
+    }
+
+    // Restore warm workshop lighting
+    this.scene.background = new THREE.Color('#1B1612');
+    this.scene.fog = new THREE.FogExp2('#1B1612', 0.005);
+    this.ambientLight.intensity = 0.45;
+    this.hemiLight.intensity = 0.55;
+    this.dirLight.intensity = 0.82;
+    this.fillDir.intensity = 0.32;
+    for (const wl of this.workshopLights) {
+      wl.light.intensity = wl.base;
+    }
+    this.setElevatorDoors(1, 0);
+  }
+
+  _applyCaveLighting(tierNum) {
+    const cfg = MINE_TIERS[tierNum - 1] || MINE_TIERS[0];
+    this.scene.background = new THREE.Color(cfg.ambientColor);
+    this.scene.fog = new THREE.FogExp2(cfg.ambientColor, cfg.fogDensity ?? 0.025);
+
+    this.ambientLight.intensity = cfg.ambientIntensity ?? 0.25;
+    this.hemiLight.intensity = cfg.hemiIntensity ?? 0.25;
+    this.hemiLight.color.set(cfg.lightColor);
+
+    // Directional fill fades to near-zero on pitch-black Tiers 4..5
+    const deepScale = tierNum === 1 ? 0.65 : tierNum === 2 ? 0.22 : tierNum === 3 ? 0.08 : 0.015;
+    this.dirLight.intensity = 0.82 * deepScale;
+    this.fillDir.intensity = 0.32 * deepScale;
+
+    for (const wl of this.workshopLights) {
+      wl.light.intensity = tierNum >= 4 ? 0.2 : wl.base * 0.25;
+    }
   }
 
   applyMineTierVisuals(tierNum) {
-    const tierCfg = MINE_TIERS[tierNum - 1] || MINE_TIERS[0];
-    this.scene.background = new THREE.Color(tierCfg.ambientColor);
-    this.scene.fog = new THREE.FogExp2(tierCfg.ambientColor, 0.008);
-    if (this.minePointLight) {
-      this.minePointLight.color.set(tierCfg.lightColor);
+    if (this.inMine) {
+      this.enterMineTier(tierNum);
+    } else {
+      this.activeTier = tierNum;
     }
-    for (const crys of this.mineCrystalMeshes) {
-      crys.material.color.set(tierCfg.crystalColor);
-      crys.material.emissive.set(tierCfg.crystalColor);
+  }
+
+  revealAroundPlayer(wx, wz, radiusCells = 4.2) {
+    if (!this.inMine) return;
+    const tierState = this.getActiveTierState();
+    if (!tierState) return;
+    const { ix, iz } = worldToGrid(wx, wz);
+    const rCeil = Math.ceil(radiusCells);
+    let anyNew = false;
+    for (let dz = -rCeil; dz <= rCeil; dz++) {
+      for (let dx = -rCeil; dx <= rCeil; dx++) {
+        if (dx * dx + dz * dz > radiusCells * radiusCells) continue;
+        const cx = ix + dx;
+        const cz = iz + dz;
+        if (cx < 0 || cx >= GRID_NX || cz < 0 || cz >= GRID_NZ) continue;
+        if (gameState.markCellExplored(this.activeTier, cx, cz)) {
+          anyNew = true;
+        }
+      }
     }
-    this._spawnRocksForTier(tierNum);
+    if (anyNew) {
+      gameState.save();
+    }
+  }
+
+  resolveCollision(nextX, nextZ, r = 0.42) {
+    let x = nextX;
+    let z = nextZ;
+
+    // 1. Static Workshop / Corridor / Elevator Side Wall colliders
+    for (const c of this.colliders) {
+      if (x + r > c.minX && x - r < c.maxX && z + r > c.minZ && z - r < c.maxZ) {
+        const penLeft = Math.abs(x + r - c.minX);
+        const penRight = Math.abs(c.maxX - (x - r));
+        const penTop = Math.abs(z + r - c.minZ);
+        const penBot = Math.abs(c.maxZ - (z - r));
+        const minPen = Math.min(penLeft, penRight, penTop, penBot);
+        if (minPen === penLeft) x = c.minX - r;
+        else if (minPen === penRight) x = c.maxX + r;
+        else if (minPen === penTop) z = c.minZ - r;
+        else z = c.maxZ + r;
+      }
+    }
+
+    // 2. Elevator Door blocking when closed
+    if (this.elevator.frontOpen < 0.45) {
+      const doorZ = 16.17;
+      if (z + r > doorZ - 0.14 && z - r < doorZ + 0.14 && Math.abs(x) < 1.65) {
+        z = z < doorZ ? doorZ - 0.14 - r : doorZ + 0.14 + r;
+      }
+    }
+    if (this.elevator.rearOpen < 0.45) {
+      const doorZ = 19.53;
+      if (z + r > doorZ - 0.14 && z - r < doorZ + 0.14 && Math.abs(x) < 1.65) {
+        z = z < doorZ ? doorZ - 0.14 - r : doorZ + 0.14 + r;
+      }
+    }
+
+    // 3. Keep player safely out of Mine outside zone when in Workshop, or out of Workshop when in Mine
+    if (!this.inMine) {
+      if (z + r > 19.45) z = 19.45 - r;
+    } else {
+      if (z - r < 16.25) z = 16.25 + r;
+    }
+
+    // 4. Voxel Cave O(1) Grid Collision when inside cave beyond z >= 19.6
+    if (this.inMine && z >= ORIGIN_Z - r) {
+      const caveData = this.getActiveCaveData();
+      if (caveData) {
+        // Resolve against solid voxels around player
+        const { ix, iz } = worldToGrid(x, z);
+        for (let dz = -1; dz <= 1; dz++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            const cx = ix + dx;
+            const cz = iz + dz;
+            const minVX = ORIGIN_X + cx * VOXEL_SIZE;
+            const maxVX = minVX + VOXEL_SIZE;
+            const minVZ = ORIGIN_Z + cz * VOXEL_SIZE;
+            const maxVZ = minVZ + VOXEL_SIZE;
+
+            // Allow passing into rear elevator cabin at x in [-1.52, 1.52], z < 19.6
+            if (cz < 0) {
+              if (Math.abs(x) < 1.52) continue;
+            }
+            const solid =
+              cx < 0 || cx >= GRID_NX || cz < 0 || cz >= GRID_NZ || isVoxelSolidAtWorld(caveData, minVX + 0.2, minVZ + 0.2);
+
+            if (solid && x + r > minVX && x - r < maxVX && z + r > minVZ && z - r < maxVZ) {
+              const pL = Math.abs(x + r - minVX);
+              const pR = Math.abs(maxVX - (x - r));
+              const pT = Math.abs(z + r - minVZ);
+              const pB = Math.abs(maxVZ - (z - r));
+              const mp = Math.min(pL, pR, pT, pB);
+              if (mp === pL) x = minVX - r;
+              else if (mp === pR) x = maxVX + r;
+              else if (mp === pT) z = minVZ - r;
+              else z = maxVZ + r;
+            }
+          }
+        }
+      }
+    }
+
+    return { x, z };
+  }
+
+  isPlayerInElevatorCabin(wx, wz) {
+    return Math.abs(wx) <= 1.38 && wz >= 16.75 && wz <= 19.05;
+  }
+
+  isPlayerTouchingLava(wx, wz) {
+    if (!this.inMine) return false;
+    const cave = this.getActiveCaveData();
+    return isLavaAtWorld(cave, wx, wz);
+  }
+
+  spawnGlowstickInWorld(origin, velocity, planted = false) {
+    const tierState = this.getActiveTierState();
+    if (!tierState) return;
+    const mesh = createGlowstickMesh();
+    mesh.position.copy(origin);
+    if (planted) {
+      mesh.rotation.set(0.18, Math.random() * Math.PI * 2, 0.14);
+    } else {
+      mesh.rotation.set(Math.random() * 3, Math.random() * 3, Math.random() * 3);
+    }
+    tierState.rootGroup.add(mesh);
+
+    tierState.glowsticks.push({
+      mesh,
+      pos: mesh.position,
+      vel: velocity ? velocity.clone() : new THREE.Vector3(),
+      settled: planted,
+    });
+  }
+
+  openChest(chestObj) {
+    if (!chestObj || chestObj.opened) return null;
+    const reward = gameState.claimTreasureChest(chestObj.tier, chestObj.ix, chestObj.iz);
+    if (!reward) return null;
+    chestObj.opened = true;
+    const pivot = chestObj.mesh.userData.lidPivot;
+    if (pivot) {
+      pivot.rotation.x = -Math.PI * 0.42;
+    }
+    chestObj.mesh.traverse((o) => {
+      if (o.isMesh && o.userData.interactable) {
+        o.userData.interactable.label = 'Rương Kho Báu (Đã Mở)';
+        o.userData.interactable.actionText = 'Đã nhận kho báu';
+      }
+    });
+    this.spawnHitParticles(chestObj.pos.clone().add(new THREE.Vector3(0, 0.4, 0)), '#FBBF24', 18);
+    return reward;
   }
 
   refreshDebtSign() {
@@ -491,7 +935,7 @@ export class GameWorld {
     const tex = createSignTexture(
       'ÔNG CHỦ NỢ',
       `NỢ: ${rem.toLocaleString()} G`,
-      `${ms.title} • [E] Giao dịch`,
+      `${ms.title} • [E] Giao dịch / Shop`,
       '#FBBF24'
     );
     if (this.debtSignMesh.material.map) this.debtSignMesh.material.map.dispose();
@@ -554,7 +998,7 @@ export class GameWorld {
 
     if (rock.hp <= 0) {
       rock.alive = false;
-      rock.respawnTimer = 5.5;
+      rock.respawnTimer = 120.0; // Exact 2-minute (120s) ore node respawn rule!
       rock.group.visible = false;
       this.spawnHitParticles(rock.basePos.clone().add(new THREE.Vector3(0, 0.7, 0)), tierCfg.rockColor, 14);
       const drops = gameState.rollOreDrops(rock.tier);
@@ -563,53 +1007,166 @@ export class GameWorld {
     return { broken: false };
   }
 
-  update(dt, elapsed) {
-    // Animate forge firelight & embers
-    if (this.forgeLight) {
-      this.forgeLight.intensity = 9.2 + Math.sin(elapsed * 9.5) * 1.1 + Math.cos(elapsed * 15.2) * 0.6;
-    }
-    for (const ember of this.forgeEmbers) {
-      ember.position.y = ember.userData.baseY + Math.sin(elapsed * 4.5 + ember.userData.phase) * 0.14;
-      ember.rotation.y += dt * 2.2;
-    }
-    if (this.enhanceCrystal) {
-      this.enhanceCrystal.rotation.y += dt * 1.4;
-      this.enhanceCrystal.position.y = 1.45 + Math.sin(elapsed * 2.6) * 0.1;
+  update(dt, elapsed, playerPos = null) {
+    // Animate Workshop forge firelight, embers & crystal
+    if (!this.inMine) {
+      if (this.forgeLight) {
+        this.forgeLight.intensity = 9.2 + Math.sin(elapsed * 9.5) * 1.1 + Math.cos(elapsed * 15.2) * 0.6;
+      }
+      for (const ember of this.forgeEmbers) {
+        ember.position.y = ember.userData.baseY + Math.sin(elapsed * 4.5 + ember.userData.phase) * 0.14;
+        ember.rotation.y += dt * 2.2;
+      }
+      if (this.enhanceCrystal) {
+        this.enhanceCrystal.rotation.y += dt * 1.4;
+        this.enhanceCrystal.position.y = 1.45 + Math.sin(elapsed * 2.6) * 0.1;
+      }
+      for (const disp of this.rackDisplays) {
+        disp.mountNode.traverse((child) => {
+          if (child.userData.spinAura) {
+            child.rotation.z += dt * 1.8;
+          }
+        });
+      }
     }
 
-    // Spin enhancement rings on mounted trophy wall items
-    for (const disp of this.rackDisplays) {
-      disp.mountNode.traverse((child) => {
-        if (child.userData.spinAura) {
-          child.rotation.z += dt * 1.8;
-        }
-      });
+    // Animate Elevator sliding double doors & shaft motion strips
+    const el = this.elevator;
+    el.frontOpen = THREE.MathUtils.lerp(el.frontOpen, el.frontTarget, Math.min(1, dt * 8));
+    el.rearOpen = THREE.MathUtils.lerp(el.rearOpen, el.rearTarget, Math.min(1, dt * 8));
+    if (el.frontDoorL && el.frontDoorR) {
+      const fSlide = el.frontOpen * 1.42;
+      el.frontDoorL.position.x = -0.76 - fSlide;
+      el.frontDoorR.position.x = 0.76 + fSlide;
+    }
+    if (el.rearDoorL && el.rearDoorR) {
+      const rSlide = el.rearOpen * 1.42;
+      el.rearDoorL.position.x = -0.76 - rSlide;
+      el.rearDoorR.position.x = 0.76 + rSlide;
+    }
+    if (el.travelDir !== 0) {
+      const speed = el.travelDir < 0 ? 11.5 : -11.5; // strips move +Y when descending, -Y when ascending
+      for (const s of el.shaftStrips) {
+        s.position.y += speed * dt;
+        if (s.position.y > 7.5) s.position.y -= 11.2;
+        if (s.position.y < -3.7) s.position.y += 11.2;
+      }
     }
 
-    // Rock shake & respawn
-    for (const r of this.rocks) {
-      if (r.alive) {
-        if (r.shakeTime > 0) {
-          r.shakeTime -= dt;
-          r.group.position.x = r.basePos.x + (Math.random() - 0.5) * 0.12;
-          r.group.position.z = r.basePos.z + (Math.random() - 0.5) * 0.12;
+    // Tick 120s ore respawn & shake across ALL cached cave tiers
+    for (const tierState of this.tierStates.values()) {
+      for (const r of tierState.rocks) {
+        if (r.alive) {
+          if (r.shakeTime > 0) {
+            r.shakeTime -= dt;
+            r.group.position.x = r.basePos.x + (Math.random() - 0.5) * 0.12;
+            r.group.position.z = r.basePos.z + (Math.random() - 0.5) * 0.12;
+          } else {
+            r.group.position.copy(r.basePos);
+          }
+          if (r.group.scale.x < 1) {
+            const s = Math.min(1, r.group.scale.x + dt * 4.0);
+            r.group.scale.setScalar(s);
+          }
         } else {
-          r.group.position.copy(r.basePos);
-        }
-      } else {
-        r.respawnTimer -= dt;
-        if (r.respawnTimer <= 0) {
-          const tierCfg = MINE_TIERS[r.tier - 1] || MINE_TIERS[0];
-          r.hp = tierCfg.rockHp;
-          r.maxHp = tierCfg.rockHp;
-          r.alive = true;
-          r.group.visible = true;
-          r.group.scale.setScalar(0.2);
+          r.respawnTimer -= dt;
+          if (r.respawnTimer <= 0) {
+            const tierCfg = MINE_TIERS[r.tier - 1] || MINE_TIERS[0];
+            r.hp = tierCfg.rockHp;
+            r.maxHp = tierCfg.rockHp;
+            r.alive = true;
+            r.group.visible = true;
+            r.group.scale.setScalar(0.2);
+          }
         }
       }
-      if (r.alive && r.group.scale.x < 1) {
-        const s = Math.min(1, r.group.scale.x + dt * 4.0);
-        r.group.scale.setScalar(s);
+
+      // Thrown Glowstick projectile physics & collision
+      for (const gs of tierState.glowsticks) {
+        if (gs.settled) continue;
+        gs.vel.y -= 14.5 * dt;
+        const nextPos = gs.pos.clone().addScaledVector(gs.vel, dt);
+
+        if (nextPos.y <= 0.08) {
+          nextPos.y = 0.08;
+          gs.pos.copy(nextPos);
+          gs.mesh.rotation.set(Math.PI / 2, Math.random() * Math.PI * 2, 0);
+          gs.settled = true;
+        } else if (isVoxelSolidAtWorld(tierState.caveData, nextPos.x, nextPos.z)) {
+          gs.mesh.rotation.set(0.3, Math.random() * Math.PI * 2, 0.3);
+          gs.settled = true;
+        } else {
+          gs.pos.copy(nextPos);
+          gs.mesh.rotation.x += dt * 9;
+          gs.mesh.rotation.z += dt * 7;
+        }
+      }
+    }
+
+    // Update dynamic pooled cave PointLights near player (keeps <= 6 lights for 60 FPS)
+    if (this.inMine && playerPos) {
+      const ts = this.getActiveTierState();
+      if (ts) {
+        // Assign nearest 4 glowsticks
+        const sortedGlow = ts.glowsticks
+          .map((g) => ({ g, d: g.pos.distanceToSquared(playerPos) }))
+          .sort((a, b) => a.d - b.d);
+        for (let i = 0; i < this.glowLightPool.length; i++) {
+          const pl = this.glowLightPool[i];
+          if (i < sortedGlow.length && sortedGlow[i].d < 625) {
+            pl.visible = true;
+            pl.position.copy(sortedGlow[i].g.pos).add(new THREE.Vector3(0, 0.25, 0));
+            pl.intensity = 7.2;
+          } else {
+            pl.visible = false;
+            pl.intensity = 0;
+          }
+        }
+
+        // Assign nearest 2 Geode / Lava Pool glow lights
+        const featureSpots = [];
+        for (const geo of ts.caveData.geodes) {
+          featureSpots.push({
+            pos: new THREE.Vector3(geo.world.x, 1.4, geo.world.z),
+            color: '#C084FC',
+            baseInt: 9.0,
+          });
+        }
+        if (ts.caveData.tier === 5 && ts.caveData.lavaCells.size > 0) {
+          // Sample lava glow anchor near player if within range
+          let bestKey = null;
+          let bestD = Infinity;
+          for (const key of ts.caveData.lavaCells) {
+            const [lx, lz] = key.split(',').map(Number);
+            const wx = ORIGIN_X + (lx + 0.5) * VOXEL_SIZE;
+            const wz = ORIGIN_Z + (lz + 0.5) * VOXEL_SIZE;
+            const d = (wx - playerPos.x) ** 2 + (wz - playerPos.z) ** 2;
+            if (d < bestD) {
+              bestD = d;
+              bestKey = { wx, wz };
+            }
+          }
+          if (bestKey && bestD < 500) {
+            featureSpots.push({
+              pos: new THREE.Vector3(bestKey.wx, 1.1, bestKey.wz),
+              color: '#FF5A1F',
+              baseInt: 12.0 + Math.sin(elapsed * 6.5) * 2.2,
+            });
+          }
+        }
+        featureSpots.sort((a, b) => a.pos.distanceToSquared(playerPos) - b.pos.distanceToSquared(playerPos));
+        for (let i = 0; i < this.featureLightPool.length; i++) {
+          const fl = this.featureLightPool[i];
+          if (i < featureSpots.length) {
+            fl.visible = true;
+            fl.position.copy(featureSpots[i].pos);
+            fl.color.set(featureSpots[i].color);
+            fl.intensity = featureSpots[i].baseInt;
+          } else {
+            fl.visible = false;
+            fl.intensity = 0;
+          }
+        }
       }
     }
 

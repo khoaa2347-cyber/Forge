@@ -445,6 +445,43 @@ class SoundEngine {
     }
     this._noise(0.045, 280, 1.2, 0.045, 'lowpass');
   }
+
+  playElevatorDoor(closing = true) {
+    this._noise(0.32, closing ? 320 : 440, 1.4, 0.16, 'bandpass');
+    this._tone(closing ? 160 : 120, closing ? 95 : 195, 0.28, 'sawtooth', 0.11);
+    this._tone(closing ? 240 : 320, closing ? 180 : 380, 0.12, 'triangle', 0.07, 0.2);
+  }
+
+  playElevatorArrive() {
+    this._tone(659.25, 659.25, 0.22, 'sine', 0.16, 0);
+    this._tone(880.0, 880.0, 0.45, 'sine', 0.18, 0.12);
+  }
+
+  playChestOpen() {
+    this._noise(0.14, 520, 1.0, 0.12, 'lowpass');
+    this._tone(523.25, 523.25, 0.18, 'triangle', 0.16, 0.04);
+    this._tone(659.25, 659.25, 0.2, 'triangle', 0.16, 0.11);
+    this._tone(783.99, 783.99, 0.24, 'sine', 0.18, 0.18);
+    this._tone(1046.5, 1046.5, 0.42, 'sine', 0.2, 0.25);
+  }
+
+  playGlowstickThrow() {
+    this._tone(1250, 1650, 0.06, 'triangle', 0.12, 0);
+    this._noise(0.12, 920, 0.85, 0.11, 'bandpass', 0.02);
+  }
+
+  playLavaBurn() {
+    this._noise(0.52, 1950, 0.85, 0.24, 'bandpass');
+    this._tone(160, 72, 0.36, 'sawtooth', 0.2);
+  }
+
+  playOxygenWarn() {
+    this._tone(880, 740, 0.11, 'sine', 0.14, 0);
+  }
+
+  playLanternClick() {
+    this._tone(480, 660, 0.07, 'triangle', 0.11);
+  }
 }
 
 export const sound = new SoundEngine();

@@ -18,6 +18,7 @@
       <div class="hud-pill gold">💰 <span id="hud-gold">150 G</span></div>
       <div class="hud-pill debt">📜 <span id="hud-debt">Nợ: 10,000 G</span></div>
       <div class="hud-pill zone"><span id="hud-zone">🔥 Xưởng Rèn</span></div>
+      <div class="hud-pill seed">🌱 <span id="hud-seed">#000000</span></div>
     </div>
     <div class="hud-group">
       <div class="hud-pill"><span id="hud-tool-label">⛏️ Cuốc Đào</span></div>
@@ -25,6 +26,27 @@
       <button class="hud-btn" id="btn-open-settings" aria-label="Mở Cài Đặt">⚙️ Cài Đặt</button>
     </div>
   </header>
+
+  <!-- Survival & Left-Hand HUD (Oxygen + Lantern + Glowstick) -->
+  <div id="survival-hud" class="hidden">
+    <div class="surv-pill oxygen" id="oxy-pill">
+      <span id="oxy-icon">🫁</span>
+      <div class="oxy-bar-wrap">
+        <div class="oxy-bar-fill" id="oxy-bar-fill" style="width:100%"></div>
+      </div>
+      <span id="oxy-text">Không khí sạch</span>
+    </div>
+    <div class="surv-pill lantern hidden" id="lantern-pill">
+      <span>🏮</span>
+      <div class="oxy-bar-wrap lantern-wrap">
+        <div class="oxy-bar-fill lantern-fill" id="lantern-bar-fill" style="width:100%"></div>
+      </div>
+      <span id="lantern-text">05:00</span>
+    </div>
+    <div class="surv-pill lefthand hidden" id="lefthand-pill">
+      <span id="lefthand-text">🤛 Tay trái: Trống</span>
+    </div>
+  </div>
 
   <!-- Center Crosshair & Target Info -->
   <div id="crosshair"></div>
@@ -40,6 +62,17 @@
   <div id="floating-popups"></div>
   <div id="toast-banner" class="hidden"></div>
 
+  <!-- 5s Elevator Travel Overlay -->
+  <div id="elevator-ride-overlay" class="elevator-ride-overlay hidden">
+    <div class="elevator-ride-card">
+      <div class="elev-ride-title" id="elev-ride-title">🛗 THANG MÁY ĐANG DI CHUYỂN...</div>
+      <div class="elev-ride-sub" id="elev-ride-sub">Độ sâu: -50m • 5.0s</div>
+      <div class="heat-gauge-wrap" style="height:14px;max-width:280px">
+        <div class="heat-gauge-fill" id="elev-ride-bar" style="width:0%;background:linear-gradient(90deg,#38bdf8,#34d399)"></div>
+      </div>
+    </div>
+  </div>
+
   <!-- Mobile Touch Controls -->
   <div id="touch-controls">
     <div id="touch-joy-zone">
@@ -49,6 +82,8 @@
     </div>
     <div id="touch-look-zone"></div>
     <div id="action-pad">
+      <button class="act-btn hidden" id="btn-swap-left" aria-label="Đổi tay trái">🤛<span>Đổi Trái</span></button>
+      <button class="act-btn cyan-btn hidden" id="btn-use-left" aria-label="Cắm hoặc ném gậy sáng">🪄<span>Ném Gậy</span></button>
       <button class="act-btn" id="btn-swap-tool" aria-label="Đổi công cụ">🔄<span>Đổi Tay</span></button>
       <button class="act-btn interact" id="btn-interact" aria-label="Tương tác">✋<span>[E] Dùng</span></button>
       <button class="act-btn" id="btn-sprint" aria-label="Chạy nhanh">⚡<span>Chạy</span></button>
@@ -84,7 +119,7 @@
     </div>
   </div>
 
-  <!-- Generic Modal (Debt, Upgrades, Wall Rack, Mine Gate, Bag) -->
+  <!-- Generic Modal (Debt & Exploration Shop, Upgrades, Wall Rack, Elevator Map, Bag) -->
   <div id="generic-modal" class="modal-backdrop hidden">
     <div class="modal-card">
       <div class="modal-header">
@@ -112,6 +147,10 @@
             <div class="settings-row">
               <label for="set-sens">Độ Nhạy Xoay Camera: <span id="set-sens-val">1.0x</span></label>
               <input type="range" id="set-sens" min="0.3" max="3.0" step="0.1" value="1.0" />
+            </div>
+            <div class="settings-row">
+              <div>🌱 World Seed: <strong id="set-seed-val" style="color:#6ee7b7">#000000</strong></div>
+              <button class="small-btn green" id="btn-new-seed">🎲 Tạo Mỏ Mới (New Seed)</button>
             </div>
           </div>
           <div class="settings-col">

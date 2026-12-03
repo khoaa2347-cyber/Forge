@@ -1,6 +1,14 @@
 import { sound } from './audio.js';
-import { MINE_TIERS, ORES, ORE_MAP, RARITIES, UPGRADE_DEFS } from './data.js';
+import { EXPLORATION_SHOP, MINE_TIERS, ORES, ORE_MAP, RARITIES, UPGRADE_DEFS } from './data.js';
 import { gameState } from './state.js';
+import { renderCaveMinimap } from './voxel_cave.js';
+
+function formatMmSs(sec) {
+  const s = Math.max(0, Math.ceil(sec || 0));
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+}
 
 export class GameUI {
   constructor({ world, controller, forgeUI, onFovChange, onMineTierChanged }) {
@@ -13,7 +21,31 @@ export class GameUI {
     this.goldEl = document.getElementById('hud-gold');
     this.debtEl = document.getElementById('hud-debt');
     this.zoneEl = document.getElementById('hud-zone');
+    this.seedEl = document.getElementById('hud-seed');
     this.toolEl = document.getElementById('hud-tool-label');
+
+    // Survival HUD elements
+    this.survivalHud = document.getElementById('survival-hud');
+    this.oxyPill = document.getElementById('oxy-pill');
+    this.oxyBarFill = document.getElementById('oxy-bar-fill');
+    this.oxyText = document.getElementById('oxy-text');
+    this.lanternPill = document.getElementById('lantern-pill');
+    this.lanternBarFill = document.getElementById('lantern-bar-fill');
+    this.lanternText = document.getElementById('lantern-text');
+    this.leftHandPill = document.getElementById('lefthand-pill');
+    this.leftHandText = document.getElementById('lefthand-text');
+
+    // Mobile action pad extra buttons
+    this.swapLeftBtn = document.getElementById('btn-swap-left');
+    this.useLeftBtn = document.getElementById('btn-use-left');
+
+    // 5-second Elevator Transit overlay
+    this.elevOverlay = document.getElementById('elevator-ride-overlay');
+    this.elevTitle = document.getElementById('elev-ride-title');
+    this.elevSub = document.getElementById('elev-ride-sub');
+    this.elevBar = document.getElementById('elev-ride-bar');
+    this.elevatorTransitInterval = null;
+    this.isElevatorTraveling = false;
 
     this.crosshair = document.getElementById('crosshair');
     this.targetBox = document.getElementById('target-hud');
@@ -69,6 +101,15 @@ export class GameUI {
       this.refreshHUD();
     });
 
+    this.swapLeftBtn?.addEventListener('click', () => {
+      this.controller.swapLeftHand();
+    });
+
+    this.useLeftBtn?.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      this.controller.useLeftHand();
+    });
+
     // Settings controls
     const fovSlider = document.getElementById('set-fov');
     const fovVal = document.getElementById('set-fov-val');
@@ -108,13 +149,36 @@ export class GameUI {
       this.refreshTouchVisibility();
     });
 
+    document.getElementById('btn-new-seed')?.addEventListener('click', () => {
+      const newSeed = gameState.setNewWorldSeed();
+      if (this.world.inMine) {
+        this.world.exitToWorkshop();
+        this.controller.position.set(0, 1.65, 5.5);
+        this.controller.yaw = 0;
+        this.controller.refillOxygen();
+      }
+      this.world.resetForNewSeed();
+      this._syncSettingsUI();
+      this.refreshHUD();
+      this.closeAllModals();
+      this.showToast(`🌱 Đã tạo Hạt Giống Mỏ Mới: #${newSeed}!`, '#34D399');
+    });
+
     document.getElementById('btn-reset-data')?.addEventListener('click', () => {
       if (window.confirm('Bạn có chắc muốn xóa toàn bộ dữ liệu (Vàng, Nợ, Quặng, Vũ khí, Nâng cấp) và chơi lại từ đầu?')) {
         gameState.resetAll();
+        if (this.world.inMine) {
+          this.world.exitToWorkshop();
+          this.controller.position.set(0, 1.65, 5.5);
+          this.controller.yaw = 0;
+        }
+        this.world.resetForNewSeed();
         this.world.refreshDebtSign();
         this.world.refreshAllWallRacks();
         this.world.applyMineTierVisuals(1);
+        this.controller.refillOxygen();
         this.controller.refreshViewmodel();
+        this.controller.refreshLeftHandViewmodel();
         this.onFovChange?.(gameState.state.settings.fov);
         this.closeAllModals();
         this.showToast('Đã đặt lại toàn bộ dữ liệu!', '#60A5FA');
@@ -152,6 +216,9 @@ export class GameUI {
     if (sensSlider) sensSlider.value = s.sensitivity;
     if (sensVal) sensVal.textContent = `${Number(s.sensitivity).toFixed(1)}x`;
 
+    const seedSpan = document.getElementById('set-seed-val');
+    if (seedSpan) seedSpan.textContent = `#${gameState.state.worldSeed}`;
+
     const fsBtn = document.getElementById('btn-toggle-fullscreen');
     if (fsBtn) fsBtn.textContent = s.fullscreen ? '📺 Toàn Màn Hình: BẬT' : '📺 Toàn Màn Hình: TẮT';
 
@@ -173,6 +240,7 @@ export class GameUI {
     const ms = gameState.getCurrentDebtMilestone();
     if (this.goldEl) this.goldEl.textContent = `${st.gold.toLocaleString()} G`;
     if (this.debtEl) this.debtEl.textContent = `Nợ: ${st.debtRemaining.toLocaleString()} / ${ms.amount.toLocaleString()} G`;
+    if (this.seedEl) this.seedEl.textContent = `#${st.worldSeed}`;
 
     const toolNames = {
       pickaxe: '⛏️ Cuốc Đào',
@@ -180,10 +248,75 @@ export class GameUI {
       weapon: '⚔️ Trang Bị',
     };
     if (this.toolEl) this.toolEl.textContent = toolNames[st.heldTool] || '⛏️ Cuốc Đào';
+
+    // Mobile left-hand buttons
+    const ex = st.exploration || {};
+    const hasAnyLeft = Boolean(ex.hasLantern || ex.glowsticks > 0);
+    if (this.swapLeftBtn) {
+      this.swapLeftBtn.classList.toggle('hidden', !hasAnyLeft);
+    }
+    if (this.useLeftBtn) {
+      const canThrow = ex.leftHandItem === 'glowstick' && ex.glowsticks > 0;
+      this.useLeftBtn.classList.toggle('hidden', !canThrow);
+      this.useLeftBtn.innerHTML = `🪄<span>Gậy (${ex.glowsticks || 0})</span>`;
+    }
+
+    this.updateSurvivalHUD();
+  }
+
+  updateSurvivalHUD() {
+    if (!this.survivalHud) return;
+    const st = gameState.state;
+    const ex = st.exploration || {};
+    const inMine = this.world.inMine;
+    const showHud = inMine || ex.hasLantern || (ex.glowsticks || 0) > 0;
+    this.survivalHud.classList.toggle('hidden', !showHud);
+    if (!showHud) return;
+
+    // Oxygen pill
+    const maxO2 = gameState.getMaxOxygenSec();
+    const curO2 = this.controller ? this.controller.oxygenRemaining : maxO2;
+    const needsO2 = inMine && this.world.activeTier >= 2;
+    const o2Pct = needsO2 ? Math.max(0, Math.min(100, (curO2 / maxO2) * 100)) : 100;
+    if (this.oxyBarFill) this.oxyBarFill.style.width = `${o2Pct.toFixed(1)}%`;
+    if (this.oxyText) {
+      this.oxyText.textContent = needsO2 ? `Oxy ${formatMmSs(curO2)}` : 'Không khí sạch';
+    }
+    if (this.oxyPill) {
+      const isLow = needsO2 && (curO2 <= 20 || o2Pct <= 20);
+      this.oxyPill.classList.toggle('low', isLow);
+    }
+
+    // Lantern fuel pill
+    if (this.lanternPill) {
+      this.lanternPill.classList.toggle('hidden', !ex.hasLantern);
+      if (ex.hasLantern) {
+        const fuelPct = Math.max(0, Math.min(100, (ex.lanternFuelSec / EXPLORATION_SHOP.LANTERN_MAX_SEC) * 100));
+        if (this.lanternBarFill) this.lanternBarFill.style.width = `${fuelPct.toFixed(1)}%`;
+        if (this.lanternText) {
+          this.lanternText.textContent = ex.lanternFuelSec > 0 ? formatMmSs(ex.lanternFuelSec) : 'Hết dầu!';
+        }
+      }
+    }
+
+    // Left hand pill
+    if (this.leftHandPill && this.leftHandText) {
+      const hasAny = Boolean(ex.hasLantern || ex.glowsticks > 0);
+      this.leftHandPill.classList.toggle('hidden', !hasAny);
+      if (hasAny) {
+        if (ex.leftHandItem === 'lantern' && ex.hasLantern) {
+          this.leftHandText.textContent = `🤛 Tay trái: 🏮 Đèn Dầu [F đổi]`;
+        } else if (ex.leftHandItem === 'glowstick' && ex.glowsticks > 0) {
+          this.leftHandText.textContent = `🤛 Tay trái: 🪄 Gậy Sáng (x${ex.glowsticks}) [G ném]`;
+        } else {
+          this.leftHandText.textContent = `🤛 Tay trái: Trống`;
+        }
+      }
+    }
   }
 
   updateTargetHUD(target, inMine) {
-    const tierCfg = MINE_TIERS[gameState.state.activeMineTier - 1];
+    const tierCfg = MINE_TIERS[(this.world.activeTier || gameState.state.activeMineTier) - 1] || MINE_TIERS[0];
     if (this.zoneEl) {
       this.zoneEl.textContent = inMine ? `⛏️ ${tierCfg.name}` : '🔥 Xưởng Rèn';
     }
@@ -200,11 +333,11 @@ export class GameUI {
 
     if (target.type === 'rock') {
       const r = target.rock;
-      this.targetTitle.textContent = `🪨 Tảng Đá Tầng ${r.tier}`;
+      this.targetTitle.textContent = `🪨 Ổ Quặng Tầng ${r.tier}`;
       this.targetHpWrap.classList.remove('hidden');
       const pct = Math.max(0, Math.min(100, (r.hp / r.maxHp) * 100));
       this.targetHpFill.style.width = `${pct}%`;
-      this.targetHint.textContent = `HP: ${Math.ceil(r.hp)} / ${r.maxHp} • Chạm [Đào]`;
+      this.targetHint.textContent = `HP: ${Math.ceil(r.hp)} / ${r.maxHp} • Chạm [ĐẬP]`;
       this.interactBtn?.classList.remove('pulse');
     } else if (target.type === 'interactable') {
       const inter = target.interactable;
@@ -246,7 +379,7 @@ export class GameUI {
     clearTimeout(this.toastTimer);
     this.toastTimer = setTimeout(() => {
       this.toastEl.classList.add('hidden');
-    }, 2600);
+    }, 2800);
   }
 
   isAnyModalOpen() {
@@ -258,7 +391,12 @@ export class GameUI {
     );
   }
 
-  closeAllModals() {
+  isElevatorLocked() {
+    return this.isElevatorTraveling;
+  }
+
+  closeAllModals(skipDoorReopen = false) {
+    const wasElevator = this.activeModalName === 'mine_gate';
     this.genericModal.classList.add('hidden');
     this.settingsModal.classList.add('hidden');
     this.forgeUI.stopAnimations();
@@ -266,10 +404,53 @@ export class GameUI {
     document.getElementById('enhance-modal').classList.add('hidden');
     this.activeModalName = null;
     this.controller.setModalOpen(false);
+
+    if (wasElevator && !skipDoorReopen && !this.isElevatorTraveling) {
+      this.world.setElevatorDoors(this.world.inMine ? 0 : 1, this.world.inMine ? 1 : 0);
+      sound.playElevatorDoor(false);
+    }
+  }
+
+  handleSuffocation() {
+    if (this.isElevatorTraveling) return;
+    const lost = gameState.applySuffocationPenalty();
+    this.world.exitToWorkshop();
+    this.controller.refillOxygen();
+    this.controller.position.set(0, 1.65, 5.5);
+    this.controller.yaw = 0;
+    this.controller.refreshLeftHandViewmodel();
+    this.closeAllModals(true);
+    sound.playLavaBurn();
+    window.AndroidBridge?.vibrate?.(180, 255);
+    const lostText =
+      lost.length > 0
+        ? `Rơi mất: ${lost.map((l) => `${l.count} ${l.ore?.name || ''}`).join(', ')}`
+        : 'Hãy nâng cấp Bình Oxy ở quầy Ông Chủ Nợ!';
+    this.showToast(`💀 HẾT OXY! Được đưa khẩn cấp về Xưởng Rèn! (${lostText})`, '#EF4444');
+    this.refreshHUD();
   }
 
   handleStationInteract(inter) {
-    if (!inter) return;
+    if (!inter || this.isElevatorTraveling) return;
+    if (inter.type === 'chest') {
+      const chest = inter.chestObj;
+      if (!chest || chest.opened) {
+        this.showToast('Rương kho báu này đã được mở rồi!', '#94A3B8');
+        return;
+      }
+      const reward = this.world.openChest(chest);
+      if (reward) {
+        sound.playChestOpen();
+        window.AndroidBridge?.vibrate?.(45, 210);
+        if (reward.ores?.length) {
+          this.spawnOrePopups(reward.ores);
+        }
+        this.showToast(`🗝️ MỞ RƯƠNG DI TÍCH! Nhận +${reward.goldBonus.toLocaleString()} G & ${reward.ores.length} quặng quý!`, '#FBBF24');
+        this.refreshHUD();
+      }
+      return;
+    }
+
     this.controller.setModalOpen(true);
     if (inter.type === 'forge') {
       if (!this.forgeUI.openForge()) {
@@ -295,10 +476,11 @@ export class GameUI {
     this.settingsModal.classList.remove('hidden');
   }
 
-  // ============ ÔNG CHỦ NỢ (DEBT COLLECTOR) ============
-  openDebtCollector(highlightId = null) {
+  // ============ ÔNG CHỦ NỢ & CỬA HÀNG ĐỒ THÁM HIỂM ============
+  openDebtCollector(highlightId = null, tab = 'debt') {
     this.controller.setModalOpen(true);
-    this.genericTitle.textContent = '💰 Quầy Giao Dịch — Ông Chủ Nợ';
+    this.activeModalName = 'debt';
+    this.genericTitle.textContent = '💰 Quầy Ông Chủ Nợ & Đồ Thám Hiểm Mỏ';
     this.genericModal.classList.remove('hidden');
 
     const st = gameState.state;
@@ -306,7 +488,152 @@ export class GameUI {
     const paidInTier = Math.max(0, ms.amount - st.debtRemaining);
     const pct = Math.min(100, Math.round((paidInTier / ms.amount) * 100));
 
+    const tabsHtml = `
+      <div class="rack-tabs" style="margin-bottom:8px">
+        <button class="tab-pill ${tab === 'debt' ? 'active' : ''}" id="tab-owner-debt">💰 Trả Nợ & Bán Đồ</button>
+        <button class="tab-pill ${tab === 'shop' ? 'active' : ''}" id="tab-owner-shop">🧭 Đồ Thám Hiểm Mỏ</button>
+      </div>
+    `;
+
+    if (tab === 'shop') {
+      const ex = st.exploration;
+      const oilCost = gameState.getOilRefillCost();
+      const glowCost = gameState.getGlowstickCost();
+      const nextO2 = gameState.getNextOxygenUpgrade();
+      const maxO2Min = Math.round(gameState.getMaxOxygenSec() / 60);
+      const oilFull = ex.lanternFuelSec >= EXPLORATION_SHOP.LANTERN_MAX_SEC - 1;
+
+      this.genericBody.innerHTML = `
+        ${tabsHtml}
+        <div class="debt-header-card">
+          <div>
+            <div class="muted-text">Vàng hiện có: <strong style="color:#FBBF24">${st.gold.toLocaleString()} G</strong></div>
+            <div class="muted-text">Oxy hiện tại: <strong style="color:#34D399">${maxO2Min} phút / lần lặn (Tầng 2-5)</strong></div>
+          </div>
+          <div class="muted-text" style="text-align:right">
+            Phím <strong>[F]</strong> đổi tay trái • Phím <strong>[G]</strong> / Chuột phải ném Gậy Sáng
+          </div>
+        </div>
+
+        <div class="shop-grid">
+          <div class="shop-card">
+            <div>
+              <strong>🏮 Đèn Dầu Thám Hiểm</strong>
+              <div class="muted-text">Tự động cầm tay trái khi xuống mỏ. Tỏa ánh sáng ấm áp, tối đa 5 phút (300s).</div>
+              <div class="up-bonus">${ex.hasLantern ? `Đã sở hữu • Dầu: ${formatMmSs(ex.lanternFuelSec)} / 05:00` : 'Chưa sở hữu • Giá cố định: 6,000 G'}</div>
+            </div>
+            ${
+              ex.hasLantern
+                ? `<button class="small-btn cyan" id="btn-equip-lantern">${ex.leftHandItem === 'lantern' ? '✓ Đang Cầm Tay Trái' : 'Cầm Lên Tay Trái'}</button>`
+                : `<button class="small-btn ${st.gold >= EXPLORATION_SHOP.LANTERN_COST ? 'amber' : ''}" id="btn-buy-lantern" ${
+                    st.gold < EXPLORATION_SHOP.LANTERN_COST ? 'disabled' : ''
+                  }>Mua Đèn Dầu (${EXPLORATION_SHOP.LANTERN_COST.toLocaleString()} G)</button>`
+            }
+          </div>
+
+          <div class="shop-card">
+            <div>
+              <strong>🛢️ Bình Dầu Hồi Năng Lượng</strong>
+              <div class="muted-text">Hồi +3 phút (180s) đốt Đèn Dầu (tối đa 5 phút). Giá tăng +300 G mỗi lần mua.</div>
+              <div class="up-bonus">Đã mua ${ex.oilRefillCount} lần • Giá hiện tại: ${oilCost.toLocaleString()} G</div>
+            </div>
+            <button class="small-btn ${ex.hasLantern && !oilFull && st.gold >= oilCost ? 'green' : ''}" id="btn-buy-oil" ${
+              !ex.hasLantern || oilFull || st.gold < oilCost ? 'disabled' : ''
+            }>${!ex.hasLantern ? 'Cần Mua Đèn Dầu Trước' : oilFull ? 'Bình Đèn Đã Đầy' : `Châm Dầu (+3p • ${oilCost.toLocaleString()} G)`}</button>
+          </div>
+
+          <div class="shop-card">
+            <div>
+              <strong>🪄 Gậy Phát Sáng (Glowstick)</strong>
+              <div class="muted-text">Cắm lên vách gần hoặc ném xa để chiếu sáng & đánh dấu đường vĩnh viễn. Giá tăng +200 G/lần.</div>
+              <div class="up-bonus">Trong túi: <strong>x${ex.glowsticks} gậy</strong> • Giá tiếp: ${glowCost.toLocaleString()} G</div>
+            </div>
+            <button class="small-btn ${st.gold >= glowCost ? 'cyan' : ''}" id="btn-buy-glow" ${
+              st.gold < glowCost ? 'disabled' : ''
+            }>Mua 1 Gậy Sáng (${glowCost.toLocaleString()} G)</button>
+          </div>
+
+          <div class="shop-card">
+            <div>
+              <strong>🫁 Nâng Cấp Bình Oxy</strong>
+              <div class="muted-text">Tăng thời gian chịu đựng thiếu khí ở Tầng 2 đến Tầng 5 (Mặc định: 2 phút).</div>
+              <div class="up-bonus">
+                Cấp hiện tại: <strong>${ex.oxygenLevel}/4 (${maxO2Min} phút)</strong>
+                <div style="font-size:11px;color:#94a3b8;margin-top:2px">
+                  Lv1: 5p (3,000) • Lv2: 10p (45,000) • Lv3: 15p (150,000) • Lv4: 20p (500,000)
+                </div>
+              </div>
+            </div>
+            <button class="small-btn ${nextO2 && st.gold >= nextO2.cost ? 'amber' : ''}" id="btn-buy-o2" ${
+              !nextO2 || st.gold < nextO2.cost ? 'disabled' : ''
+            }>${nextO2 ? `Nâng ${nextO2.label} (${nextO2.cost.toLocaleString()} G)` : '✓ ĐÃ ĐẠT CẤP 4 TỐI ĐA'}</button>
+          </div>
+        </div>
+      `;
+
+      document.getElementById('tab-owner-debt')?.addEventListener('click', () => this.openDebtCollector(highlightId, 'debt'));
+      document.getElementById('tab-owner-shop')?.addEventListener('click', () => this.openDebtCollector(highlightId, 'shop'));
+
+      document.getElementById('btn-buy-lantern')?.addEventListener('click', () => {
+        const res = gameState.buyOilLantern();
+        if (res.ok) {
+          sound.playCoins();
+          this.controller.refreshLeftHandViewmodel();
+          this.showToast('🏮 Đã mua Đèn Dầu! Tự động thắp sáng khi xuống hầm mỏ!', '#FBBF24');
+          this.openDebtCollector(highlightId, 'shop');
+        } else {
+          this.showToast(res.reason, '#F87171');
+        }
+      });
+
+      document.getElementById('btn-equip-lantern')?.addEventListener('click', () => {
+        gameState.state.exploration.leftHandItem = 'lantern';
+        gameState.save();
+        this.controller.refreshLeftHandViewmodel();
+        this.refreshHUD();
+        this.openDebtCollector(highlightId, 'shop');
+      });
+
+      document.getElementById('btn-buy-oil')?.addEventListener('click', () => {
+        const res = gameState.buyOilRefill();
+        if (res.ok) {
+          sound.playLanternClick();
+          this.controller.refreshLeftHandViewmodel();
+          this.showToast(`🛢️ Đã châm dầu! Thời lượng đèn: ${formatMmSs(res.fuel)}`, '#34D399');
+          this.openDebtCollector(highlightId, 'shop');
+        } else {
+          this.showToast(res.reason, '#F87171');
+        }
+      });
+
+      document.getElementById('btn-buy-glow')?.addEventListener('click', () => {
+        const res = gameState.buyGlowstick();
+        if (res.ok) {
+          sound.playCoins();
+          this.controller.refreshLeftHandViewmodel();
+          this.showToast(`🪄 Đã mua Gậy Phát Sáng (hiện có ${res.count})!`, '#22D3EE');
+          this.openDebtCollector(highlightId, 'shop');
+        } else {
+          this.showToast(res.reason, '#F87171');
+        }
+      });
+
+      document.getElementById('btn-buy-o2')?.addEventListener('click', () => {
+        const res = gameState.buyOxygenUpgrade();
+        if (res.ok) {
+          sound.playEnhanceSuccess(3);
+          this.controller.refillOxygen();
+          this.showToast(`🫁 Đã nâng cấp lên ${res.upgrade.label}!`, '#34D399');
+          this.openDebtCollector(highlightId, 'shop');
+        } else {
+          this.showToast(res.reason, '#F87171');
+        }
+      });
+      return;
+    }
+
     this.genericBody.innerHTML = `
+      ${tabsHtml}
       <div class="debt-header-card">
         <div>
           <div class="muted-text">${ms.title}</div>
@@ -350,6 +677,9 @@ export class GameUI {
       </div>
     `;
 
+    document.getElementById('tab-owner-debt')?.addEventListener('click', () => this.openDebtCollector(highlightId, 'debt'));
+    document.getElementById('tab-owner-shop')?.addEventListener('click', () => this.openDebtCollector(highlightId, 'shop'));
+
     document.getElementById('btn-pay-cash')?.addEventListener('click', () => {
       const toPay = Math.min(gameState.state.gold, gameState.state.debtRemaining);
       const res = gameState.payDebtWithGold(toPay);
@@ -362,7 +692,7 @@ export class GameUI {
         } else {
           this.showToast(`Đã trả ${res.paid.toLocaleString()} G tiền nợ!`, '#34D399');
         }
-        this.openDebtCollector();
+        this.openDebtCollector(null, 'debt');
       }
     });
 
@@ -379,7 +709,7 @@ export class GameUI {
               : `Đã trừ ${res.value.toLocaleString()} G vào tiền nợ!`,
             '#34D399'
           );
-          this.openDebtCollector();
+          this.openDebtCollector(null, 'debt');
         }
       });
     });
@@ -391,7 +721,7 @@ export class GameUI {
           sound.playCoins();
           this.controller.refreshViewmodel();
           this.showToast(`Nhận được +${res.value.toLocaleString()} G!`, '#FBBF24');
-          this.openDebtCollector();
+          this.openDebtCollector(null, 'debt');
         }
       });
     });
@@ -399,6 +729,7 @@ export class GameUI {
 
   // ============ BÀN NÂNG CẤP 4 CHỈ SỐ ============
   openUpgradeTable() {
+    this.activeModalName = 'upgrade';
     this.genericTitle.textContent = '⚒️ Bàn Nâng Cấp Chỉ Số Bản Thân';
     this.genericModal.classList.remove('hidden');
 
@@ -449,6 +780,7 @@ export class GameUI {
 
   openWallRack(rackIndex, highlightId = null) {
     this.controller.setModalOpen(true);
+    this.activeModalName = 'rack';
     this.genericTitle.textContent = `🏆 Giá Treo Vũ Khí Kỷ Niệm #${rackIndex + 1}`;
     this.genericModal.classList.remove('hidden');
 
@@ -522,50 +854,119 @@ export class GameUI {
     });
   }
 
-  // ============ CỔNG HẦM MỎ (5 TẦNG ĐỘ SÂU) ============
-  openMineGate() {
-    this.genericTitle.textContent = '⛏️ Hầm Mỏ 5 Tầng Độ Sâu';
+  // ============ THANG MÁY HẦM MỎ & BẢN ĐỒ MINIMAP ============
+  openMineGate(previewTier = null) {
+    if (this.isElevatorTraveling) return;
+    this.controller.setModalOpen(true);
+    this.activeModalName = 'mine_gate';
+    this.genericTitle.textContent = '🛗 Thang Máy Hầm Mỏ & Bản Đồ 5 Tầng';
     this.genericModal.classList.remove('hidden');
 
     const st = gameState.state;
+    const currentFloor = this.world.inMine ? this.world.activeTier : 0;
+    const viewTier = previewTier || (this.world.inMine ? this.world.activeTier : st.activeMineTier || 1);
+    const preview = this.world.getTierCavePreview(viewTier);
+
+    const openCellCount = preview.caveData.floorMask.reduce((acc, v) => acc + (v === 1 ? 1 : 0), 0);
+    const exploredArr = st.exploredMap?.[viewTier] || [];
+    const exploredOpenCount = exploredArr.filter((k) => {
+      const [ix, iz] = k.split(',').map(Number);
+      return preview.caveData.floorMask[iz * preview.caveData.nx + ix] === 1;
+    }).length;
+    const exploredPct = openCellCount > 0 ? Math.min(100, Math.round((exploredOpenCount / openCellCount) * 100)) : 0;
+    const aliveRocks = preview.rocks.filter((r) => r.alive).length;
+
     this.genericBody.innerHTML = `
-      <div class="cards-list">
-        ${MINE_TIERS.map((t) => {
-          const unlocked = t.tier <= st.unlockedMineTier;
-          const active = t.tier === st.activeMineTier;
-          const canUnlock = t.tier === st.unlockedMineTier + 1 && st.gold >= t.unlockCost;
-          return `
-            <div class="item-row ${active ? 'active-row' : ''}">
-              <div>
-                <strong style="color:${t.crystalColor}">${t.name}</strong>
-                <div class="muted-text">${t.subtitle} • Máu đá: ${t.rockHp}</div>
-                <div class="muted-text">Tỉ lệ rơi: Phổ thông ${t.rarityWeights.common}% | Khá ${t.rarityWeights.uncommon}% | Hiếm ${t.rarityWeights.rare}% | Thần thoại ${t.rarityWeights.mythic}%</div>
+      <div class="elevator-grid">
+        <div class="cards-list">
+          ${
+            this.world.inMine
+              ? `<div class="item-row active-row" style="border-color:#F59E0B">
+                  <div>
+                    <strong style="color:#FBBF24">🔥 Xưởng Rèn Mặt Đất</strong>
+                    <div class="muted-text">Quay về Lò Rèn để nấu quặng, bán đồ trả nợ & nạp đầy Oxy.</div>
+                  </div>
+                  <button class="small-btn amber" id="btn-elev-workshop">⬆️ Về Lò Rèn (5s)</button>
+                </div>`
+              : ''
+          }
+          ${MINE_TIERS.map((t) => {
+            const unlocked = t.tier <= st.unlockedMineTier;
+            const isHere = this.world.inMine && t.tier === currentFloor;
+            const canUnlock = t.tier === st.unlockedMineTier + 1 && st.gold >= t.unlockCost;
+            return `
+              <div class="item-row ${viewTier === t.tier ? 'active-row' : ''}">
+                <div>
+                  <strong style="color:${t.crystalColor}">${t.name}</strong>
+                  <div class="muted-text">${t.subtitle} • Máu đá: ${t.rockHp}</div>
+                  <div class="muted-text">Hiếm ${t.rarityWeights.rare}% | Thần thoại ${t.rarityWeights.mythic}%</div>
+                </div>
+                <div class="row-actions">
+                  <button class="small-btn" data-preview-tier="${t.tier}">🗺️ Bản Đồ</button>
+                  ${
+                    isHere
+                      ? '<span class="lv-badge">ĐANG Ở ĐÂY</span>'
+                      : unlocked
+                      ? `<button class="small-btn green" data-select-tier="${t.tier}">${
+                          this.world.inMine ? `Chuyển Tầng ${t.tier}` : `Xuống Tầng ${t.tier}`
+                        } (5s)</button>`
+                      : `<button class="small-btn ${canUnlock ? 'amber' : ''}" data-unlock-tier="${t.tier}" ${
+                          t.tier > st.unlockedMineTier + 1 ? 'disabled' : ''
+                        }>Mở Khóa (${t.unlockCost.toLocaleString()} G)</button>`
+                  }
+                </div>
               </div>
-              <div>
-                ${
-                  active
-                    ? '<span class="lv-badge">ĐANG Ở TẦNG NÀY</span>'
-                    : unlocked
-                    ? `<button class="small-btn green" data-select-tier="${t.tier}">Chuyển Tới</button>`
-                    : `<button class="small-btn ${canUnlock ? 'amber' : ''}" data-unlock-tier="${t.tier}" ${
-                        t.tier > st.unlockedMineTier + 1 ? 'disabled' : ''
-                      }>Mở Khóa (${t.unlockCost.toLocaleString()} G)</button>`
-                }
-              </div>
-            </div>
-          `;
-        }).join('')}
+            `;
+          }).join('')}
+        </div>
+
+        <div class="minimap-panel">
+          <strong style="color:#7DD3FC">🗺️ Bản Đồ Tầng ${viewTier} (Seed #${st.worldSeed})</strong>
+          <canvas id="elevator-minimap" width="220" height="220" class="minimap-canvas"></canvas>
+          <div class="muted-text" style="text-align:center">
+            Khám phá: <strong>${exploredPct}%</strong> • Ổ quặng: <strong>${aliveRocks}/${preview.rocks.length}</strong> (hồi 120s)
+          </div>
+          <div class="muted-text" style="text-align:center">
+            Hốc Tím: <strong>${preview.caveData.geodes.length}</strong> • Rương Di Tích: <strong>${preview.caveData.chests.length}</strong>
+          </div>
+          <div class="minimap-legend">
+            <span>🟦 Thang máy</span>
+            <span>🟨 Bạn</span>
+            <span>🟩 Quặng</span>
+            <span>🟪 Hốc Tím</span>
+            <span>🟨 Rương</span>
+            <span>🩵 Gậy sáng</span>
+            ${viewTier === 5 ? '<span>🟧 Lava</span>' : ''}
+          </div>
+        </div>
       </div>
     `;
+
+    const minimapCanvas = document.getElementById('elevator-minimap');
+    renderCaveMinimap(
+      minimapCanvas,
+      preview.caveData,
+      exploredArr,
+      this.world.inMine && currentFloor === viewTier ? this.controller.position : null,
+      preview.glowsticks,
+      preview.rocks
+    );
+
+    document.getElementById('btn-elev-workshop')?.addEventListener('click', () => {
+      this.startElevatorTravel('workshop');
+    });
+
+    this.genericBody.querySelectorAll('[data-preview-tier]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.openMineGate(Number(btn.dataset.previewTier));
+      });
+    });
 
     this.genericBody.querySelectorAll('[data-select-tier]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const tier = Number(btn.dataset.selectTier);
         if (gameState.setActiveMineTier(tier)) {
-          this.world.applyMineTierVisuals(tier);
-          this.onMineTierChanged?.(tier);
-          this.showToast(`Đã xuống Tầng ${tier}!`, '#34D399');
-          this.closeAllModals();
+          this.startElevatorTravel(tier);
         }
       });
     });
@@ -576,10 +977,8 @@ export class GameUI {
         const res = gameState.unlockMineTier(tier);
         if (res.ok) {
           sound.playEnhanceSuccess(3);
-          this.world.applyMineTierVisuals(tier);
-          this.onMineTierChanged?.(tier);
-          this.showToast(`🎉 Đã mở khóa Tầng ${tier}!`, '#34D399');
-          this.openMineGate();
+          this.showToast(`🎉 Đã mở khóa Tầng ${tier}! Bấm Xuống Tầng để đi xuống!`, '#34D399');
+          this.openMineGate(tier);
         } else {
           this.showToast(res.reason, '#F87171');
         }
@@ -587,10 +986,94 @@ export class GameUI {
     });
   }
 
+  startElevatorTravel(destination) {
+    if (this.isElevatorTraveling) return;
+    this.isElevatorTraveling = true;
+    clearInterval(this.elevatorTransitInterval);
+
+    const isToWorkshop = destination === 'workshop';
+    const targetTier = isToWorkshop ? 0 : Number(destination);
+    const currentFloor = this.world.inMine ? this.world.activeTier : 0;
+    const travelDir = isToWorkshop || targetTier < currentFloor ? 1 : -1;
+
+    this.closeAllModals(true);
+    this.controller.setElevatorRiding(true);
+    this.world.setElevatorDoors(0, 0);
+    this.world.setElevatorTravel(travelDir);
+    sound.playElevatorDoor(true);
+
+    // Position player calmly inside closed elevator cabin
+    this.controller.position.set(0, 1.65, 17.85);
+    this.controller.yaw = travelDir < 0 ? Math.PI : 0;
+
+    if (this.elevOverlay) this.elevOverlay.classList.remove('hidden');
+    if (this.elevTitle) {
+      this.elevTitle.textContent = isToWorkshop
+        ? '🛗 THANG MÁY ĐANG ĐI LÊN XƯỞNG RÈN...'
+        : `🛗 THANG MÁY ĐANG XUỐNG TẦNG ${targetTier}...`;
+    }
+    if (this.elevBar) this.elevBar.style.width = '0%';
+
+    const totalMs = 5000;
+    const started = performance.now();
+    this.elevatorTransitInterval = setInterval(() => {
+      const elapsedMs = performance.now() - started;
+      const pct = Math.min(100, (elapsedMs / totalMs) * 100);
+      const remSec = Math.max(0, (totalMs - elapsedMs) / 1000);
+
+      if (this.elevBar) this.elevBar.style.width = `${pct.toFixed(1)}%`;
+      if (this.elevSub) {
+        const depthM = isToWorkshop
+          ? Math.round(currentFloor * 60 * (1 - pct / 100))
+          : Math.round((currentFloor + (targetTier - currentFloor) * (pct / 100)) * 60);
+        this.elevSub.textContent = `Độ sâu: -${depthM}m • Còn ${remSec.toFixed(1)}s`;
+      }
+
+      if (elapsedMs >= totalMs) {
+        clearInterval(this.elevatorTransitInterval);
+        this.elevatorTransitInterval = null;
+        this.world.setElevatorTravel(0);
+        if (this.elevOverlay) this.elevOverlay.classList.add('hidden');
+
+        if (isToWorkshop) {
+          this.world.exitToWorkshop();
+          gameState.clearSessionMined();
+          this.controller.refillOxygen();
+          this.controller.position.set(0, 1.65, 17.6);
+          this.controller.yaw = 0; // facing -Z toward workshop corridor
+          this.controller.refreshLeftHandViewmodel();
+          sound.playElevatorArrive();
+          sound.playElevatorDoor(false);
+          this.showToast('🔥 Đã lên tới Xưởng Rèn! Bình Oxy đã nạp đầy.', '#34D399');
+        } else {
+          this.world.enterMineTier(targetTier);
+          this.controller.position.set(0, 1.65, 18.2);
+          this.controller.yaw = Math.PI; // facing +Z directly into the Voxel Cave entrance!
+          if (targetTier === 1) this.controller.refillOxygen();
+
+          const ex = gameState.state.exploration;
+          if (ex.hasLantern) {
+            ex.leftHandItem = 'lantern';
+            gameState.save();
+          }
+          this.controller.refreshLeftHandViewmodel();
+          sound.playElevatorArrive();
+          sound.playElevatorDoor(false);
+          this.onMineTierChanged?.(targetTier);
+        }
+
+        this.isElevatorTraveling = false;
+        this.controller.setElevatorRiding(false);
+        this.refreshHUD();
+      }
+    }, 50);
+  }
+
   // ============ TÚI ĐỒ & KHO QUẶNG ============
   openInventory(tab = 'ores') {
     this.closeAllModals();
     this.controller.setModalOpen(true);
+    this.activeModalName = 'inventory';
     this.genericTitle.textContent = '🎒 Túi Đồ Thợ Rèn';
     this.genericModal.classList.remove('hidden');
 

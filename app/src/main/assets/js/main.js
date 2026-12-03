@@ -85,6 +85,11 @@ function bootGame() {
     },
     onInteract: (inter) => gameUI?.handleStationInteract(inter),
     onToolChanged: () => gameUI?.refreshHUD(),
+    onEnterElevator: () => gameUI?.openMineGate(),
+    onLavaBurn: () => gameUI?.showToast('🔥 BỊ BỎNG DUNG NHAM! Đã đẩy về cửa tầng!', '#EF4444'),
+    onSuffocate: () => gameUI?.handleSuffocation(),
+    onLeftHandChanged: () => gameUI?.refreshHUD(),
+    onToast: (msg, color) => gameUI?.showToast(msg, color),
   });
 
   forgeStage = new ForgeStage3D(scene, camera, world, controller);
@@ -98,11 +103,7 @@ function bootGame() {
       camera.updateProjectionMatrix();
     },
     onMineTierChanged: (tier) => {
-      // Gently move player inside mine entrance if they used the lift or gate
-      if (controller.position.z > 10) {
-        controller.position.set(0, 1.65, 16.5);
-      }
-      gameUI.showToast(`Đang ở Hầm Mỏ Tầng ${tier}`, '#34D399');
+      gameUI.showToast(`⛏️ Đã tới Hầm Mỏ Tầng ${tier}!`, '#34D399');
     },
   });
 
@@ -114,7 +115,7 @@ function bootGame() {
   // Expose Android lifecycle hooks
   window.saveGameNow = () => gameState.save();
   window.handleAndroidBack = () => {
-    if (forgeStage.isLockedCutscene()) return;
+    if (forgeStage.isLockedCutscene() || gameUI.isElevatorLocked()) return;
     if (gameUI.isAnyModalOpen()) {
       gameUI.closeAllModals();
     } else {
@@ -143,7 +144,8 @@ function bootGame() {
       controller.update(dt);
     }
     forgeStage.update(dt, elapsed);
-    world.update(dt, elapsed);
+    world.update(dt, elapsed, controller.position);
+    gameUI.updateSurvivalHUD();
     renderer.render(scene, camera);
   }
   requestAnimationFrame(animate);

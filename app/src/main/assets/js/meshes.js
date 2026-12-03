@@ -534,3 +534,116 @@ export function createNameplateTexture(item, slotIdx) {
   tex.needsUpdate = true;
   return tex;
 }
+
+export function createOilLanternMesh() {
+  const g = new THREE.Group();
+  const brassMat = flatMat('#B45309', { metalness: 0.84, roughness: 0.32 });
+  const darkMetal = flatMat('#334155', { metalness: 0.78, roughness: 0.42 });
+
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.098, 0.055, 8), darkMetal);
+  base.position.y = 0.02;
+  const glass = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.068, 0.068, 0.145, 8),
+    flatMat('#FEF08A', { emissive: '#FF9800', emissiveIntensity: 1.5, roughness: 0.15, transparent: true, opacity: 0.92 })
+  );
+  glass.position.y = 0.12;
+  glass.userData.isLanternFlame = true;
+
+  const core = new THREE.Mesh(
+    new THREE.OctahedronGeometry(0.032, 0),
+    new THREE.MeshBasicMaterial({ color: '#FFFBEB' })
+  );
+  core.position.y = 0.11;
+  core.userData.isLanternCore = true;
+
+  const cap = new THREE.Mesh(new THREE.ConeGeometry(0.095, 0.065, 8), brassMat);
+  cap.position.y = 0.22;
+  const handleRing = new THREE.Mesh(new THREE.TorusGeometry(0.045, 0.009, 6, 12), brassMat);
+  handleRing.position.y = 0.27;
+
+  g.add(base, glass, core, cap, handleRing);
+  for (let i = 0; i < 4; i++) {
+    const ang = (i / 4) * Math.PI * 2 + Math.PI / 4;
+    const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.16, 4), darkMetal);
+    strut.position.set(Math.cos(ang) * 0.078, 0.12, Math.sin(ang) * 0.078);
+    g.add(strut);
+  }
+  return g;
+}
+
+export function createGlowstickMesh() {
+  const g = new THREE.Group();
+  const tubeMat = flatMat('#22D3EE', {
+    emissive: '#10B981',
+    emissiveIntensity: 1.65,
+    roughness: 0.18,
+    metalness: 0.15,
+  });
+  const capMat = flatMat('#1E293B', { roughness: 0.7 });
+  const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.28, 8), tubeMat);
+  const capTop = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.024, 0.035, 8), capMat);
+  capTop.position.y = 0.15;
+  const capBot = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.026, 0.035, 8), capMat);
+  capBot.position.y = -0.15;
+  g.add(rod, capTop, capBot);
+  return g;
+}
+
+export function createTreasureChestMesh(isOpen = false) {
+  const g = new THREE.Group();
+  const woodMat = flatMat('#7C4724', { roughness: 0.82 });
+  const ironMat = flatMat('#475569', { metalness: 0.85, roughness: 0.35 });
+  const goldMat = flatMat('#FBBF24', { metalness: 0.9, roughness: 0.22, emissive: '#D97706', emissiveIntensity: 0.35 });
+
+  const base = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.44, 0.58), woodMat);
+  base.position.y = 0.22;
+  const bandL = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.46, 0.6), ironMat);
+  bandL.position.set(-0.28, 0.22, 0);
+  const bandR = bandL.clone();
+  bandR.position.x = 0.28;
+  g.add(base, bandL, bandR);
+
+  const lidPivot = new THREE.Group();
+  lidPivot.position.set(0, 0.44, -0.28);
+  const lid = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.18, 0.6), woodMat);
+  lid.position.set(0, 0.09, 0.28);
+  const lock = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.16, 0.08), goldMat);
+  lock.position.set(0, 0.02, 0.59);
+  lidPivot.add(lid, lock);
+  if (isOpen) {
+    lidPivot.rotation.x = -Math.PI * 0.42;
+  }
+  g.add(lidPivot);
+  g.userData.lidPivot = lidPivot;
+  return g;
+}
+
+export function createAmethystClusterMesh() {
+  const g = new THREE.Group();
+  const mat = flatMat('#C084FC', {
+    roughness: 0.16,
+    metalness: 0.38,
+    emissive: '#9333EA',
+    emissiveIntensity: 0.95,
+  });
+  for (let i = 0; i < 5; i++) {
+    const ang = (i / 5) * Math.PI * 2;
+    const h = 0.45 + (i % 3) * 0.18;
+    const sp = createCrystalSpire(0.095, h, mat);
+    sp.position.set(Math.cos(ang) * 0.22, 0, Math.sin(ang) * 0.22);
+    sp.rotation.set(Math.sin(ang) * 0.28, ang, -Math.cos(ang) * 0.28);
+    g.add(sp);
+  }
+  const center = createCrystalSpire(0.13, 0.72, mat);
+  g.add(center);
+  return g;
+}
+
+export function createStalactiteMesh(len = 0.7, rad = 0.16, colorHex = '#64748B') {
+  const mat = flatMat(colorHex, { roughness: 0.9, metalness: 0.08 });
+  const cone = new THREE.Mesh(new THREE.ConeGeometry(rad, len, 5), mat);
+  cone.rotation.x = Math.PI;
+  cone.position.y = -len * 0.5;
+  return cone;
+}
+

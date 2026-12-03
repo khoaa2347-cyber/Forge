@@ -2,6 +2,7 @@ import {
   ARMOR_BRANCH,
   DEBT_MILESTONES,
   ENHANCE_TABLE,
+  EXPLORATION_SHOP,
   GEAR_TEMPLATES,
   MINE_TIERS,
   ORES,
@@ -12,6 +13,10 @@ import {
 } from './data.js';
 
 const STORAGE_KEY = 'tho_ren_ham_mo_3d_save_v1';
+
+export function generateRandomWorldSeed() {
+  return String(Math.floor(100000 + Math.random() * 900000));
+}
 
 function createDefaultState() {
   const ores = {};
@@ -47,6 +52,18 @@ function createDefaultState() {
       soundEnabled: true,
       alwaysShowTouch: true,
     },
+    worldSeed: generateRandomWorldSeed(),
+    exploredMap: { 1: [], 2: [], 3: [], 4: [], 5: [] },
+    openedChests: {},
+    exploration: {
+      hasLantern: false,
+      lanternFuelSec: 0,
+      oilRefillCount: 0,
+      glowsticks: 0,
+      glowstickBuyCount: 0,
+      oxygenLevel: 0,
+      leftHandItem: 'lantern', // 'lantern' | 'glowstick' | 'none'
+    },
     lifetimeStats: {
       rocksBroken: 0,
       itemsForged: 0,
@@ -59,6 +76,7 @@ class GameStateManager {
   constructor() {
     this.state = createDefaultState();
     this.listeners = new Set();
+    this.sessionMinedOres = {}; // Ores gathered during the current underground dive
     this.load();
   }
 
@@ -82,6 +100,10 @@ class GameStateManager {
       this.state = {
         ...def,
         ...parsed,
+        worldSeed: parsed.worldSeed ? String(parsed.worldSeed) : def.worldSeed,
+        exploredMap: { ...def.exploredMap, ...(parsed.exploredMap || {}) },
+        openedChests: parsed.openedChests && typeof parsed.openedChests === 'object' ? parsed.openedChests : {},
+        exploration: { ...def.exploration, ...(parsed.exploration || {}) },
         stats: { ...def.stats, ...(parsed.stats || {}) },
         ores: { ...def.ores, ...(parsed.ores || {}) },
         settings: { ...def.settings, ...(parsed.settings || {}) },
@@ -231,6 +253,7 @@ class GameStateManager {
       }
       const chosen = weightedPool[Math.floor(Math.random() * weightedPool.length)];
       this.state.ores[chosen.id] = (this.state.ores[chosen.id] || 0) + 1;
+      this.sessionMinedOres[chosen.id] = (this.sessionMinedOres[chosen.id] || 0) + 1;
       results.push(chosen);
     }
 
@@ -238,6 +261,199 @@ class GameStateManager {
     this.save();
     this.emit();
     return results;
+  }
+
+  // ============ SEED, OXYGEN & EXPLORATION GEAR ============
+  setNewWorldSeed(customSeed = null) {
+    this.state.worldSeed = customSeed ? String(customSeed) : generateRandomWorldSeed();
+    this.state.exploredMap = { 1: [], 2: [], 3: [], 4: [], 5: [] };
+    this.state.openedChests = {};
+    this.save();
+    this.emit();
+    return this.state.worldSeed;
+  }
+
+  markCellExplored(tier, ix, iz) {
+    const key = `${ix},${iz}`;
+    if (!this.state.exploredMap) this.state.exploredMap = { 1: [], 2: [], 3: [], 4: [], 5: [] };
+    const arr = this.state.exploredMap[tier] || (this.state.exploredMap[tier] = []);
+    if (!arr.includes(key)) {
+      arr.push(key);
+      return true;
+    }
+    return false;
+  }
+
+  isChestOpened(tier, ix, iz) {
+    const key = `${this.state.worldSeed}_${tier}_${ix}_${iz}`;
+    return Boolean(this.state.openedChests?.[key]);
+  }
+
+  claimTreasureChest(tier, ix, iz) {
+    const key = `${this.state.worldSeed}_${tier}_${ix}_${iz}`;
+    if (!this.state.openedChests) this.state.openedChests = {};
+    if (this.state.openedChests[key]) return null;
+    this.state.openedChests[key] = true;
+
+    const goldBonus = 180 + tier * 240 + Math.floor(Math.random() * (140 * tier));
+    this.state.gold += goldBonus;
+
+    const pool = ORES.filter((o) => (o.rarity === 'rare' || o.rarity === 'mythic' || o.rarity === 'uncommon') && o.minTier <= tier);
+    const pickCount = 2 + Math.floor(Math.random() * 2) + (tier >= 4 ? 1 : 0);
+    const ores = [];
+    for (let i = 0; i < pickCount; i++) {
+      const ore = pool[Math.floor(Math.random() * pool.length)] || ORES[10];
+      this.state.ores[ore.id] = (this.state.ores[ore.id] || 0) + 1;
+      this.sessionMinedOres[ore.id] = (this.sessionMinedOres[ore.id] || 0) + 1;
+      ores.push(ore);
+    }
+    this.save();
+    this.emit();
+    return { goldBonus, ores };
+  }
+
+  clearSessionMined() {
+    this.sessionMinedOres = {};
+  }
+
+  applySuffocationPenalty() {
+    const lost = [];
+    const entries = Object.entries(this.sessionMinedOres || {}).filter(([, c]) => c > 0);
+    if (entries.length > 0) {
+      for (const [oreId, count] of entries) {
+        const dropAmt = Math.max(1, Math.ceil(count * 0.45));
+        const actual = Math.min(this.state.ores[oreId] || 0, dropAmt);
+        if (actual > 0) {
+          this.state.ores[oreId] -= actual;
+          lost.push({ ore: ORE_MAP[oreId], count: actual });
+        }
+      }
+    } else {
+      // Fallback small penalty from non-empty ore bag if player lingered deep without mining first
+      for (const ore of ORES) {
+        const cur = this.state.ores[ore.id] || 0;
+        if (cur >= 2) {
+          const take = Math.max(1, Math.floor(cur * 0.15));
+          this.state.ores[ore.id] -= take;
+          lost.push({ ore, count: take });
+          if (lost.length >= 2) break;
+        }
+      }
+    }
+    this.sessionMinedOres = {};
+    this.save();
+    this.emit();
+    return lost;
+  }
+
+  getMaxOxygenSec() {
+    const lv = this.state.exploration?.oxygenLevel || 0;
+    if (lv <= 0) return EXPLORATION_SHOP.DEFAULT_OXYGEN_SEC;
+    const row = EXPLORATION_SHOP.OXYGEN_LEVELS.find((o) => o.level === lv);
+    return row ? row.durationSec : EXPLORATION_SHOP.DEFAULT_OXYGEN_SEC;
+  }
+
+  getNextOxygenUpgrade() {
+    const curLv = this.state.exploration?.oxygenLevel || 0;
+    return EXPLORATION_SHOP.OXYGEN_LEVELS.find((o) => o.level === curLv + 1) || null;
+  }
+
+  getOilRefillCost() {
+    const n = this.state.exploration?.oilRefillCount || 0;
+    return EXPLORATION_SHOP.OIL_REFILL_BASE_COST + n * EXPLORATION_SHOP.OIL_REFILL_STEP;
+  }
+
+  getGlowstickCost() {
+    const n = this.state.exploration?.glowstickBuyCount || 0;
+    return EXPLORATION_SHOP.GLOWSTICK_BASE_COST + n * EXPLORATION_SHOP.GLOWSTICK_STEP;
+  }
+
+  buyOilLantern() {
+    const ex = this.state.exploration;
+    if (ex.hasLantern) return { ok: false, reason: 'Bạn đã sở hữu Đèn Dầu rồi!' };
+    if (this.state.gold < EXPLORATION_SHOP.LANTERN_COST) {
+      return { ok: false, reason: `Cần ${EXPLORATION_SHOP.LANTERN_COST.toLocaleString()} Vàng!` };
+    }
+    this.state.gold -= EXPLORATION_SHOP.LANTERN_COST;
+    ex.hasLantern = true;
+    ex.lanternFuelSec = EXPLORATION_SHOP.LANTERN_MAX_SEC;
+    ex.leftHandItem = 'lantern';
+    this.save();
+    this.emit();
+    return { ok: true };
+  }
+
+  buyOilRefill() {
+    const ex = this.state.exploration;
+    if (!ex.hasLantern) return { ok: false, reason: 'Hãy mua Đèn Dầu trước!' };
+    if (ex.lanternFuelSec >= EXPLORATION_SHOP.LANTERN_MAX_SEC - 1) {
+      return { ok: false, reason: 'Đèn Dầu đã đầy bình (5 phút)!' };
+    }
+    const cost = this.getOilRefillCost();
+    if (this.state.gold < cost) return { ok: false, reason: `Cần ${cost.toLocaleString()} Vàng!` };
+    this.state.gold -= cost;
+    ex.oilRefillCount += 1;
+    ex.lanternFuelSec = Math.min(EXPLORATION_SHOP.LANTERN_MAX_SEC, ex.lanternFuelSec + EXPLORATION_SHOP.OIL_REFILL_ADD_SEC);
+    this.save();
+    this.emit();
+    return { ok: true, fuel: ex.lanternFuelSec };
+  }
+
+  buyGlowstick() {
+    const ex = this.state.exploration;
+    const cost = this.getGlowstickCost();
+    if (this.state.gold < cost) return { ok: false, reason: `Cần ${cost.toLocaleString()} Vàng!` };
+    this.state.gold -= cost;
+    ex.glowsticks += 1;
+    ex.glowstickBuyCount += 1;
+    if (!ex.hasLantern || ex.leftHandItem === 'none') {
+      ex.leftHandItem = 'glowstick';
+    }
+    this.save();
+    this.emit();
+    return { ok: true, count: ex.glowsticks };
+  }
+
+  buyOxygenUpgrade() {
+    const ex = this.state.exploration;
+    const next = this.getNextOxygenUpgrade();
+    if (!next) return { ok: false, reason: 'Bình Oxy đã đạt cấp tối đa!' };
+    if (this.state.gold < next.cost) return { ok: false, reason: `Cần ${next.cost.toLocaleString()} Vàng!` };
+    this.state.gold -= next.cost;
+    ex.oxygenLevel = next.level;
+    this.save();
+    this.emit();
+    return { ok: true, upgrade: next };
+  }
+
+  cycleLeftHandItem() {
+    const ex = this.state.exploration;
+    const opts = [];
+    if (ex.hasLantern) opts.push('lantern');
+    if (ex.glowsticks > 0) opts.push('glowstick');
+    if (opts.length === 0) {
+      ex.leftHandItem = 'none';
+      return 'none';
+    }
+    const idx = opts.indexOf(ex.leftHandItem);
+    ex.leftHandItem = opts[(idx + 1) % opts.length];
+    this.save();
+    this.emit();
+    return ex.leftHandItem;
+  }
+
+  consumeGlowstick() {
+    const ex = this.state.exploration;
+    if (ex.glowsticks <= 0) return false;
+    ex.glowsticks -= 1;
+    if (ex.glowsticks <= 0 && ex.hasLantern) {
+      ex.leftHandItem = 'lantern';
+    } else if (ex.glowsticks <= 0) {
+      ex.leftHandItem = 'none';
+    }
+    this.save();
+    this.emit();
+    return true;
   }
 
   getMoldProbabilityTable(moldType, totalOreCount) {

@@ -1,6 +1,12 @@
 import * as THREE from '../vendor/three.module.min.js';
 import { sound } from './audio.js';
-import { createForgedItemMesh, createHammerMesh, createPickaxeMesh } from './meshes.js';
+import {
+  createForgedItemMesh,
+  createGlowstickMesh,
+  createHammerMesh,
+  createOilLanternMesh,
+  createPickaxeMesh,
+} from './meshes.js';
 import { gameState } from './state.js';
 
 export class FPSController {
@@ -20,6 +26,14 @@ export class FPSController {
     this.joyInput = { x: 0, y: 0 }; // -1..1
     this.sprinting = false;
     this.modalOpen = false;
+    this.elevatorRiding = false;
+
+    // Survival & Exploration state
+    this.oxygenRemaining = gameState.getMaxOxygenSec();
+    this.oxygenWarnTimer = 0;
+    this.lavaCooldown = 0;
+    this.insideElevatorTriggered = false;
+    this.fuelSaveTimer = 0;
 
     // Touch tracking
     this.joyTouchId = null;
@@ -27,13 +41,23 @@ export class FPSController {
     this.lookTouchId = null;
     this.lastLook = { x: 0, y: 0 };
 
-    // Viewmodel in camera space
+    // Right-hand Viewmodel in camera space
     this.viewmodelRoot = new THREE.Group();
     this.camera.add(this.viewmodelRoot);
     this.toolNode = new THREE.Group();
     this.viewmodelRoot.add(this.toolNode);
     this.baseHandPos = new THREE.Vector3(0.46, -0.45, -0.58);
     this.toolNode.position.copy(this.baseHandPos);
+
+    // Left-hand Viewmodel (Oil Lantern / Glowstick + dynamic PointLight)
+    this.leftHandNode = new THREE.Group();
+    this.viewmodelRoot.add(this.leftHandNode);
+    this.baseLeftPos = new THREE.Vector3(-0.42, -0.38, -0.54);
+    this.leftHandNode.position.copy(this.baseLeftPos);
+
+    this.leftHandLight = new THREE.PointLight('#FFAE52', 0, 18, 1.15);
+    this.leftHandLight.position.set(-0.32, -0.1, -0.45);
+    this.camera.add(this.leftHandLight);
 
     this.swingTimer = 0;
     this.swingDuration = 0.28;
@@ -42,10 +66,11 @@ export class FPSController {
     this.stepTimer = 0;
 
     this.raycaster = new THREE.Raycaster();
-    this.raycaster.far = 4.2;
+    this.raycaster.far = 4.5;
     this.currentTarget = null;
 
     this.refreshViewmodel();
+    this.refreshLeftHandViewmodel();
     this._bindEvents();
   }
 
@@ -60,6 +85,22 @@ export class FPSController {
     this.joyTouchId = null;
     this.lookTouchId = null;
     this.keys = {};
+  }
+
+  setElevatorRiding(riding) {
+    this.elevatorRiding = Boolean(riding);
+    if (riding) {
+      this.joyInput.x = 0;
+      this.joyInput.y = 0;
+      this.keys = {};
+      if (document.pointerLockElement) {
+        document.exitPointerLock();
+      }
+    }
+  }
+
+  refillOxygen() {
+    this.oxygenRemaining = gameState.getMaxOxygenSec();
   }
 
   refreshViewmodel() {
@@ -86,10 +127,90 @@ export class FPSController {
     this.toolNode.add(mesh);
   }
 
+  refreshLeftHandViewmodel() {
+    while (this.leftHandNode.children.length > 0) {
+      this.leftHandNode.remove(this.leftHandNode.children[0]);
+    }
+    const ex = gameState.state.exploration;
+    const item = ex.leftHandItem;
+
+    // Only visibly hold Oil Lantern / Glowstick when player owns them (and especially inside mine or manually selected)
+    const shouldHold =
+      this.world.inMine
+        ? (item === 'lantern' && ex.hasLantern) || (item === 'glowstick' && ex.glowsticks > 0)
+        : (item === 'glowstick' && ex.glowsticks > 0) || (item === 'lantern' && ex.hasLantern);
+
+    if (!shouldHold) {
+      this.leftHandLight.intensity = 0;
+      return;
+    }
+
+    if (item === 'lantern' && ex.hasLantern) {
+      const lantern = createOilLanternMesh();
+      lantern.scale.setScalar(0.88);
+      lantern.rotation.set(0.12, 0.25, -0.08);
+      this.leftHandNode.add(lantern);
+    } else if (item === 'glowstick' && ex.glowsticks > 0) {
+      const stick = createGlowstickMesh();
+      stick.scale.setScalar(0.95);
+      stick.rotation.set(0.55, 0.15, 0.2);
+      this.leftHandNode.add(stick);
+    }
+  }
+
+  swapLeftHand() {
+    const next = gameState.cycleLeftHandItem();
+    this.refreshLeftHandViewmodel();
+    sound.playLanternClick();
+    this.callbacks.onLeftHandChanged?.(next);
+    return next;
+  }
+
+  useLeftHand() {
+    if (this.modalOpen || this.elevatorRiding) return false;
+    const ex = gameState.state.exploration;
+    if (ex.leftHandItem !== 'glowstick' || ex.glowsticks <= 0) {
+      return false;
+    }
+    if (!this.world.inMine) {
+      this.callbacks.onToast?.('Hãy xuống Hầm Mỏ để cắm hoặc ném Gậy Phát Sáng!', '#38BDF8');
+      return false;
+    }
+
+    if (!gameState.consumeGlowstick()) return false;
+
+    const dir = new THREE.Vector3();
+    this.camera.getWorldDirection(dir);
+
+    // Check short-range surface for planting vs long-range throwing
+    const placeRay = new THREE.Raycaster(this.camera.position, dir, 0.1, 3.6);
+    const hits = placeRay.intersectObjects(this.world.mineContainer.children, true);
+    const solidHit = hits.find((h) => h.object.isMesh && !h.object.userData.rock);
+
+    if (solidHit && solidHit.distance <= 3.5) {
+      const plantPos = solidHit.point.clone().addScaledVector(dir, -0.09);
+      plantPos.y = Math.max(0.08, plantPos.y);
+      this.world.spawnGlowstickInWorld(plantPos, null, true);
+      this.callbacks.onToast?.('🪄 Đã cắm Gậy Phát Sáng đánh dấu đường!', '#22D3EE');
+    } else {
+      const startPos = this.camera.position.clone().addScaledVector(dir, 0.55);
+      startPos.y -= 0.15;
+      const throwVel = dir.clone().multiplyScalar(11.5);
+      throwVel.y += 2.6;
+      this.world.spawnGlowstickInWorld(startPos, throwVel, false);
+      this.callbacks.onToast?.('🪄 Đã ném Gậy Phát Sáng!', '#22D3EE');
+    }
+
+    sound.playGlowstickThrow();
+    window.AndroidBridge?.vibrate?.(20, 120);
+    this.refreshLeftHandViewmodel();
+    this.callbacks.onLeftHandChanged?.(gameState.state.exploration.leftHandItem);
+    return true;
+  }
+
   _bindEvents() {
-    // PC Keyboard
     window.addEventListener('keydown', (e) => {
-      if (this.modalOpen) return;
+      if (this.modalOpen || this.elevatorRiding) return;
       this.keys[e.code] = true;
       if (e.code === 'KeyE') {
         this.triggerInteract();
@@ -97,24 +218,26 @@ export class FPSController {
         gameState.cycleHeldTool();
         this.refreshViewmodel();
         this.callbacks.onToolChanged?.();
+      } else if (e.code === 'KeyF') {
+        this.swapLeftHand();
+      } else if (e.code === 'KeyG') {
+        this.useLeftHand();
       }
     });
     window.addEventListener('keyup', (e) => {
       this.keys[e.code] = false;
     });
 
-    // PC Pointer Lock & Mouse Look
     this.domElement.addEventListener('click', () => {
-      if (this.modalOpen) return;
+      if (this.modalOpen || this.elevatorRiding) return;
       sound.init();
-      // Only request pointer lock on non-touch desktop interactions
       if (window.matchMedia('(pointer: fine)').matches && !document.pointerLockElement) {
         this.domElement.requestPointerLock?.();
       }
     });
 
     window.addEventListener('mousemove', (e) => {
-      if (this.modalOpen) return;
+      if (this.modalOpen || this.elevatorRiding) return;
       if (document.pointerLockElement === this.domElement) {
         const sens = 0.0022 * (gameState.state.settings.sensitivity || 1);
         this.yaw -= e.movementX * sens;
@@ -123,13 +246,17 @@ export class FPSController {
     });
 
     window.addEventListener('mousedown', (e) => {
-      if (this.modalOpen) return;
-      if (e.button === 0 && document.pointerLockElement === this.domElement) {
-        this.triggerPrimaryAction();
+      if (this.modalOpen || this.elevatorRiding) return;
+      if (document.pointerLockElement === this.domElement) {
+        if (e.button === 0) this.triggerPrimaryAction();
+        else if (e.button === 2) this.useLeftHand();
       }
     });
 
-    // Mobile Touch Look (right side of screen outside buttons)
+    window.addEventListener('contextmenu', (e) => {
+      if (document.pointerLockElement === this.domElement) e.preventDefault();
+    });
+
     const lookZone = document.getElementById('touch-look-zone');
     const joyZone = document.getElementById('touch-joy-zone');
     const joyKnob = document.getElementById('joy-knob');
@@ -153,7 +280,7 @@ export class FPSController {
       joyZone.addEventListener(
         'touchstart',
         (e) => {
-          if (this.modalOpen) return;
+          if (this.modalOpen || this.elevatorRiding) return;
           e.preventDefault();
           sound.init();
           if (this.joyTouchId === null && e.changedTouches.length > 0) {
@@ -170,7 +297,7 @@ export class FPSController {
       joyZone.addEventListener(
         'touchmove',
         (e) => {
-          if (this.modalOpen) return;
+          if (this.modalOpen || this.elevatorRiding) return;
           e.preventDefault();
           for (const t of e.changedTouches) {
             if (t.identifier === this.joyTouchId) {
@@ -199,7 +326,7 @@ export class FPSController {
       lookZone.addEventListener(
         'touchstart',
         (e) => {
-          if (this.modalOpen) return;
+          if (this.modalOpen || this.elevatorRiding) return;
           e.preventDefault();
           sound.init();
           if (this.lookTouchId === null && e.changedTouches.length > 0) {
@@ -214,7 +341,7 @@ export class FPSController {
       lookZone.addEventListener(
         'touchmove',
         (e) => {
-          if (this.modalOpen) return;
+          if (this.modalOpen || this.elevatorRiding) return;
           e.preventDefault();
           const sens = 0.0046 * (gameState.state.settings.sensitivity || 1);
           for (const t of e.changedTouches) {
@@ -243,7 +370,7 @@ export class FPSController {
   }
 
   triggerPrimaryAction() {
-    if (this.modalOpen || this.swingCooldown > 0) return;
+    if (this.modalOpen || this.elevatorRiding || this.swingCooldown > 0) return;
     sound.init();
     const cooldownSec = gameState.getSwingCooldownMs() / 1000;
     this.swingCooldown = cooldownSec;
@@ -259,7 +386,6 @@ export class FPSController {
       sound.playPickaxeSwing(hitRock);
     }
 
-    // Check raycast target
     if (hitRock) {
       const rock = this.currentTarget.rock;
       const dmg = gameState.getPickaxeDamage();
@@ -275,39 +401,20 @@ export class FPSController {
   }
 
   triggerInteract() {
-    if (this.modalOpen) return;
+    if (this.modalOpen || this.elevatorRiding) return;
     if (this.currentTarget && this.currentTarget.type === 'interactable') {
       this.callbacks.onInteract?.(this.currentTarget.interactable);
     }
   }
 
-  _resolveCollision(nextX, nextZ) {
-    const r = 0.42;
-    let x = nextX;
-    let z = nextZ;
-    for (const c of this.world.colliders) {
-      if (x + r > c.minX && x - r < c.maxX && z + r > c.minZ && z - r < c.maxZ) {
-        const penLeft = Math.abs(x + r - c.minX);
-        const penRight = Math.abs(c.maxX - (x - r));
-        const penTop = Math.abs(z + r - c.minZ);
-        const penBot = Math.abs(c.maxZ - (z - r));
-        const minPen = Math.min(penLeft, penRight, penTop, penBot);
-        if (minPen === penLeft) x = c.minX - r;
-        else if (minPen === penRight) x = c.maxX + r;
-        else if (minPen === penTop) z = c.minZ - r;
-        else z = c.maxZ + r;
-      }
-    }
-    return { x, z };
-  }
-
   update(dt) {
     if (this.swingCooldown > 0) this.swingCooldown = Math.max(0, this.swingCooldown - dt);
+    if (this.lavaCooldown > 0) this.lavaCooldown = Math.max(0, this.lavaCooldown - dt);
 
-    // Movement input
+    // 1. Movement input
     let moveForward = 0;
     let moveRight = 0;
-    if (!this.modalOpen) {
+    if (!this.modalOpen && !this.elevatorRiding) {
       if (this.keys['KeyW'] || this.keys['ArrowUp']) moveForward += 1;
       if (this.keys['KeyS'] || this.keys['ArrowDown']) moveForward -= 1;
       if (this.keys['KeyD'] || this.keys['ArrowRight']) moveRight += 1;
@@ -328,12 +435,10 @@ export class FPSController {
 
       const sin = Math.sin(this.yaw);
       const cos = Math.cos(this.yaw);
-      // Forward vector in Three.js with yaw=0 looking at -Z is (-sin(yaw), 0, -cos(yaw))
-      // Right vector is (cos(yaw), 0, -sin(yaw))
       const dx = (-sin * nf + cos * nr) * speed * dt;
       const dz = (-cos * nf - sin * nr) * speed * dt;
 
-      const resolved = this._resolveCollision(this.position.x + dx, this.position.z + dz);
+      const resolved = this.world.resolveCollision(this.position.x + dx, this.position.z + dz, 0.42);
       this.position.x = resolved.x;
       this.position.z = resolved.z;
 
@@ -349,14 +454,118 @@ export class FPSController {
       this.stepTimer = Math.min(this.stepTimer, 0.06);
     }
 
-    // Apply camera transform + head-bobbing
-    const bobY = moving ? Math.sin(this.bobPhase) * 0.045 : Math.sin(performance.now() * 0.002) * 0.008;
+    // 2. Elevator Cabin entry trigger & Cave exploration/survival updates
+    if (!this.modalOpen && !this.elevatorRiding) {
+      const inCabin = this.world.isPlayerInElevatorCabin(this.position.x, this.position.z);
+      if (inCabin && !this.insideElevatorTriggered) {
+        this.insideElevatorTriggered = true;
+        this.world.setElevatorDoors(0, 0);
+        sound.playElevatorDoor(true);
+        this.callbacks.onEnterElevator?.();
+      } else if (!inCabin) {
+        this.insideElevatorTriggered = false;
+      }
+    }
+
+    // 3. Cave Minimap Fog-of-War, Lava Burn, Oxygen & Left-hand Oil Lantern fuel
+    const ex = gameState.state.exploration;
+    const inMine = this.world.inMine;
+    const activeTier = this.world.activeTier;
+
+    if (inMine && !this.elevatorRiding) {
+      const lanternLit = ex.hasLantern && ex.leftHandItem === 'lantern' && ex.lanternFuelSec > 0;
+      const revealRadius = lanternLit ? 5.8 : ex.leftHandItem === 'glowstick' && ex.glowsticks > 0 ? 4.8 : 4.0;
+      if (this.position.z >= 19.6) {
+        this.world.revealAroundPlayer(this.position.x, this.position.z, revealRadius);
+      }
+
+      // Lava hazard check on Tier 5
+      if (this.lavaCooldown <= 0 && this.world.isPlayerTouchingLava(this.position.x, this.position.z)) {
+        this.lavaCooldown = 1.8;
+        sound.playLavaBurn();
+        window.AndroidBridge?.vibrate?.(120, 240);
+        this.position.set(0, 1.65, 20.6);
+        this.yaw = Math.PI;
+        this.callbacks.onLavaBurn?.();
+      }
+
+      // Oil Lantern burn timer when actively held & lit
+      if (lanternLit && !this.modalOpen) {
+        ex.lanternFuelSec = Math.max(0, ex.lanternFuelSec - dt);
+        this.fuelSaveTimer += dt;
+        if (this.fuelSaveTimer >= 3.0) {
+          this.fuelSaveTimer = 0;
+          gameState.save();
+        }
+        if (ex.lanternFuelSec <= 0) {
+          sound.playLanternClick();
+          gameState.save();
+          this.callbacks.onToast?.('🛢️ Đèn Dầu đã cạn! Hãy dùng Bình Dầu hoặc Gậy Phát Sáng!', '#F87171');
+        }
+      }
+
+      // Oxygen countdown on Tiers 2..5 (Tier 1 has clean natural air -> 100%)
+      if (activeTier >= 2 && this.position.z >= 19.4 && !this.modalOpen) {
+        this.oxygenRemaining = Math.max(0, this.oxygenRemaining - dt);
+        const maxO2 = gameState.getMaxOxygenSec();
+        if (this.oxygenRemaining <= 20 || this.oxygenRemaining / maxO2 <= 0.2) {
+          this.oxygenWarnTimer -= dt;
+          if (this.oxygenWarnTimer <= 0) {
+            this.oxygenWarnTimer = 1.6;
+            sound.playOxygenWarn();
+          }
+        }
+        if (this.oxygenRemaining <= 0) {
+          this.callbacks.onSuffocate?.();
+        }
+      } else if (activeTier === 1) {
+        this.oxygenRemaining = gameState.getMaxOxygenSec();
+      }
+    } else if (!inMine) {
+      this.oxygenRemaining = gameState.getMaxOxygenSec();
+    }
+
+    // Update Left Hand dynamic PointLight (Lantern flicker vs Glowstick glow)
+    const nowSec = performance.now() * 0.001;
+    if (ex.leftHandItem === 'lantern' && ex.hasLantern && ex.lanternFuelSec > 0 && inMine) {
+      const flicker = 1.0 + Math.sin(nowSec * 14) * 0.06 + Math.cos(nowSec * 23) * 0.04;
+      this.leftHandLight.color.set('#FFB35C');
+      this.leftHandLight.distance = 20;
+      this.leftHandLight.intensity = 10.5 * flicker;
+    } else if (ex.leftHandItem === 'lantern' && ex.hasLantern && ex.lanternFuelSec > 0 && !inMine) {
+      // Gentle ambient warmth if held in workshop
+      this.leftHandLight.color.set('#FFB35C');
+      this.leftHandLight.distance = 10;
+      this.leftHandLight.intensity = 2.4;
+    } else if (ex.leftHandItem === 'glowstick' && ex.glowsticks > 0) {
+      this.leftHandLight.color.set('#22D3EE');
+      this.leftHandLight.distance = 8;
+      this.leftHandLight.intensity = inMine ? 3.8 : 1.4;
+    } else {
+      this.leftHandLight.intensity = 0;
+    }
+
+    // Update lantern core brightness visually when fuel empties
+    this.leftHandNode.traverse((o) => {
+      if (o.isMesh && o.userData.isLanternFlame) {
+        const lit = ex.lanternFuelSec > 0;
+        o.material.emissiveIntensity = lit ? 1.5 : 0;
+        o.material.color.set(lit ? '#FEF08A' : '#475569');
+      }
+      if (o.isMesh && o.userData.isLanternCore) {
+        o.visible = ex.lanternFuelSec > 0;
+      }
+    });
+
+    // 4. Apply camera transform + head-bobbing + elevator vibration
+    const rideShake = this.elevatorRiding ? Math.sin(nowSec * 38) * 0.014 : 0;
+    const bobY = moving ? Math.sin(this.bobPhase) * 0.045 : Math.sin(nowSec * 2.0) * 0.008;
     const bobX = moving ? Math.cos(this.bobPhase * 0.5) * 0.025 : 0;
-    this.camera.position.set(this.position.x, this.position.y + bobY, this.position.z);
+    this.camera.position.set(this.position.x, this.position.y + bobY + rideShake, this.position.z);
     this.euler.set(this.pitch, this.yaw, 0, 'YXZ');
     this.camera.quaternion.setFromEuler(this.euler);
 
-    // Viewmodel swing & bob animation
+    // Right-hand Viewmodel swing & bob
     if (this.swingTimer > 0) {
       this.swingTimer = Math.max(0, this.swingTimer - dt);
       const prog = 1 - this.swingTimer / this.swingDuration;
@@ -376,7 +585,14 @@ export class FPSController {
       this.toolNode.rotation.set(0, 0, 0);
     }
 
-    // Raycast from center crosshair
+    // Left-hand Viewmodel subtle counter-bob
+    this.leftHandNode.position.set(
+      this.baseLeftPos.x - bobX * 0.55,
+      this.baseLeftPos.y + Math.abs(bobY) * 0.45,
+      this.baseLeftPos.z
+    );
+
+    // 5. Raycast from center crosshair
     this.raycaster.setFromCamera({ x: 0, y: 0 }, this.camera);
     const hits = this.raycaster.intersectObjects(this.world.scene.children, true);
     let found = null;
@@ -391,9 +607,7 @@ export class FPSController {
           break;
         }
       }
-      // Stop raycast on opaque walls/props
       if (h.object.isMesh && !h.object.parent?.isCamera) {
-        // Ignore viewmodel
         let isVM = false;
         let p = h.object;
         while (p) {
@@ -407,6 +621,6 @@ export class FPSController {
       }
     }
     this.currentTarget = found;
-    this.callbacks.onTargetChanged?.(found, this.position.z > 10);
+    this.callbacks.onTargetChanged?.(found, inMine);
   }
 }
