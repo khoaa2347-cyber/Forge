@@ -255,11 +255,11 @@ export class ForgeAndEnhanceUI {
     this.body.innerHTML = `
       <div class="inworld-3d-stage" id="bellows-3d-stage">
         <div class="inworld-top-pill hud-interact-stop" id="bellows-status">
-          ↕️ Chạm tay cầm <strong>Quạt Gió 3D</strong> bên trái và <strong>VUỐT LÊN / XUỐNG</strong> liên tục!
+          ↕️ Chạm vào <strong>Tay Cầm Quạt Gió 3D</strong> phát sáng và <strong>VUỐT LÊN / XUỐNG</strong>!
         </div>
 
         <div class="inworld-bellows-left-hint">
-          <div class="swipe-gesture-badge">↕️ VUỐT<br/>LÊN/XUỐNG</div>
+          <div class="swipe-gesture-badge">↕️ VUỐT TAY CẦM<br/>LÊN / XUỐNG</div>
         </div>
 
         <div class="sharpen-left-dock hud-interact-stop" style="left:auto;right:max(10px, env(safe-area-inset-right));gap:10px;">
@@ -287,7 +287,7 @@ export class ForgeAndEnhanceUI {
             <div class="hold-progress-wrap" style="height:10px;border-color:rgba(56,189,248,0.45)">
               <div class="hold-progress-fill" id="bellows-stam-fill" style="width:100%;background:#38BDF8"></div>
             </div>
-            <small class="muted-text" style="font-size:10px;line-height:1.25">Kéo thẳng tay cầm bễ trên màn hình 3D để bơm gió vào lò</small>
+            <small class="muted-text" style="font-size:10px;line-height:1.25">Kéo tay cầm bễ vàng trên Quạt Gió 3D lên/xuống để bơm lửa</small>
           </div>
         </div>
       </div>
@@ -320,9 +320,9 @@ export class ForgeAndEnhanceUI {
             statusEl.style.color = '#FBBF24';
             return;
           }
-          const boost = Math.min(18, amount * 48);
+          const boost = Math.min(20, amount * 54);
           s.heat = Math.min(100, s.heat + boost);
-          stamina = Math.max(0, stamina - amount * 14);
+          stamina = Math.max(0, stamina - amount * 12);
           if (now - lastSoundMs > 135) {
             lastSoundMs = now;
             sound.playBellows();
@@ -330,7 +330,7 @@ export class ForgeAndEnhanceUI {
           }
         } else {
           // Upward stroke opens bellows & recovers rhythm stamina cleanly
-          stamina = Math.min(100, stamina + amount * 28);
+          stamina = Math.min(100, stamina + amount * 32);
           if (now - lastInhaleMs > 170) {
             lastInhaleMs = now;
             sound.playBellowsInhale();
@@ -339,7 +339,7 @@ export class ForgeAndEnhanceUI {
       },
       onMissTap: () => {
         missNoticeTimer = 1.6;
-        statusEl.innerHTML = '👆 Hãy chạm trực tiếp vào <strong>Quạt Gió 3D</strong> phát sáng bên trái rồi vuốt!';
+        statusEl.innerHTML = '👆 Hãy chạm vào <strong>Tay Cầm Quạt Gió 3D</strong> phát sáng vàng rồi vuốt lên/xuống!';
         statusEl.style.color = '#FDE047';
       },
     });

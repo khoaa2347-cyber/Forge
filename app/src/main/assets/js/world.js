@@ -91,6 +91,7 @@ export class GameWorld {
       cruciblePot: null,
       crucibleStaticContents: [],
       anvilStation: null,
+      anvilStaticBarNode: null,
       restingHammerNode: null,
       quenchBarrelNode: null,
       quenchWaterNode: null,
@@ -813,6 +814,7 @@ export class GameWorld {
     }
 
     this.forgeRefs.anvilStation = glbScene.getObjectByName('LargeAnvilStation') || null;
+    this.forgeRefs.anvilStaticBarNode = byNodeIdx.get(216) || null;
     this.forgeRefs.restingHammerNode = byNodeIdx.get(217) || null;
     this.forgeRefs.quenchBarrelNode = byNodeIdx.get(221) || null;
     this.forgeRefs.quenchWaterNode = byNodeIdx.get(225) || null;
@@ -911,6 +913,12 @@ export class GameWorld {
   setRestingHammerVisible(visible) {
     if (this.forgeRefs.restingHammerNode) {
       this.forgeRefs.restingHammerNode.visible = Boolean(visible);
+    }
+  }
+
+  setAnvilStaticBarVisible(visible) {
+    if (this.forgeRefs.anvilStaticBarNode) {
+      this.forgeRefs.anvilStaticBarNode.visible = Boolean(visible);
     }
   }
 

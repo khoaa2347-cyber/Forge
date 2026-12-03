@@ -231,6 +231,7 @@ export class ForgeStage3D {
     this.world.suppressIdleBarrelSteam = false;
     this.world.forgeHeatOverride = null;
     this.world.setRestingHammerVisible(true);
+    this.world.setAnvilStaticBarVisible?.(true);
     this.world.setCrucibleStaticContentsVisible(true);
     this._restoreCruciblePot();
 
@@ -339,12 +340,12 @@ export class ForgeStage3D {
       bWorld.y += 0.16;
     }
 
-    // Generous invisible touch-grip collider around bellows handle + visible brass drag halo
+    // Generous invisible touch-grip collider covering both bellows body and tall pump lever handle
     const hitBox = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.44, 0.44, 0.72, 12),
+      new THREE.CylinderGeometry(0.68, 0.68, 1.35, 12),
       new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
     );
-    hitBox.position.copy(bWorld);
+    hitBox.position.copy(bWorld).add(new THREE.Vector3(0, 0.2, 0));
     this.scene.add(hitBox);
     hitTargets.push(hitBox);
 
@@ -354,37 +355,80 @@ export class ForgeStage3D {
       });
     }
 
-    // Subtle animated glowing grip collar on top bellows board so player sees handle to swipe
+    // Prominent 3D Wooden & Glowing Brass Bellows Pump Handle + Animated Swipe Chevrons
     const handleCue = new THREE.Group();
-    const gripBar = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.022, 0.022, 0.28, 8),
-      flatMat('#FBBF24', { emissive: '#F59E0B', emissiveIntensity: 0.75, metalness: 0.85, roughness: 0.25 })
-    );
-    gripBar.rotation.x = Math.PI / 2;
+    const brassMat = flatMat('#FBBF24', {
+      emissive: '#F59E0B',
+      emissiveIntensity: 0.9,
+      metalness: 0.85,
+      roughness: 0.22,
+    });
+    const oakMat = flatMat('#92400E', { roughness: 0.65, metalness: 0.12 });
+
+    // Glowing brass trim plate framing bellows top board so accordion motion pops against brick wall
+    const trimRim = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.032, 0.58), brassMat);
+    trimRim.position.set(0, 0.015, 0);
+
+    // Tall sturdy pump lever shaft + horizontal T-handle grip bar
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.036, 0.42, 10), oakMat);
+    shaft.position.set(0, 0.22, 0.06);
+    shaft.rotation.x = 0.18;
+
+    const gripBar = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.46, 12), brassMat);
+    gripBar.rotation.z = Math.PI / 2;
+    gripBar.position.set(0, 0.42, 0.1);
+
+    const knobL = new THREE.Mesh(new THREE.SphereGeometry(0.052, 10, 8), oakMat);
+    knobL.position.set(-0.24, 0.42, 0.1);
+    const knobR = knobL.clone();
+    knobR.position.x = 0.24;
+
     const ringMat = new THREE.MeshBasicMaterial({
       color: '#FDE047',
       transparent: true,
-      opacity: 0.75,
+      opacity: 0.88,
       side: THREE.DoubleSide,
     });
-    const gripRing = new THREE.Mesh(new THREE.RingGeometry(0.14, 0.175, 24), ringMat);
-    gripRing.rotation.x = -Math.PI / 2;
-    gripRing.position.y = 0.035;
-    handleCue.add(gripBar, gripRing);
+    const gripRing = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.014, 8, 28), ringMat);
+    gripRing.rotation.x = Math.PI / 2;
+    gripRing.position.set(0, 0.42, 0.1);
+
+    // Up / Down glowing 3D chevron arrows hovering above & below T-bar handle
+    const arrowGeo = new THREE.ConeGeometry(0.055, 0.11, 4);
+    const upArrow = new THREE.Mesh(arrowGeo, ringMat);
+    upArrow.position.set(0, 0.58, 0.1);
+    const downArrow = new THREE.Mesh(arrowGeo, ringMat);
+    downArrow.rotation.z = Math.PI;
+    downArrow.position.set(0, 0.26, 0.1);
+
+    handleCue.add(trimRim, shaft, gripBar, knobL, knobR, gripRing, upArrow, downArrow);
+    handleCue.traverse((o) => {
+      if (o.isMesh) hitTargets.push(o);
+    });
 
     if (bellowsTop) {
-      handleCue.position.set(0, 0.04, 0);
+      handleCue.position.set(0, 0.025, 0);
       bellowsTop.add(handleCue);
     } else {
-      handleCue.position.copy(bWorld).add(new THREE.Vector3(0, 0.16, 0));
+      handleCue.position.copy(bWorld).add(new THREE.Vector3(0, 0.18, 0));
       this.scene.add(handleCue);
     }
 
+    // Warm soft key light so wood/leather accordion & brass pump lever stay crisp even at low heat
+    const fillLight = new THREE.PointLight('#FDE68A', 2.8, 4.5, 1.3);
+    fillLight.position.set(bWorld.x - 0.14, bWorld.y + 0.72, bWorld.z + 0.92);
+    this.scene.add(fillLight);
+
     this.bellowsState = {
+      bWorld: bWorld.clone(),
       hitBox,
       hitTargets,
       handleCue,
+      fillLight,
+      brassMat,
       ringMat,
+      upArrow,
+      downArrow,
       compression: 0.18, // 0 (expanded up) .. 1 (compressed down)
       dragging: false,
       lastClientY: 0,
@@ -394,10 +438,13 @@ export class ForgeStage3D {
       onSwipeStroke,
       onMissTap,
     };
+    this._applyBellowsVisualCompression(0.18);
 
+    // Front-left studio angle: zero occlusion from brick pillar 133, frames Bellows+Handle & Hearth cleanly on both landscape and portrait
+    const isPortrait = (this.camera?.aspect || 1.6) < 1.05;
     this._tweenCameraTo(
-      new THREE.Vector3(-0.34, 1.56, -0.44),
-      new THREE.Vector3(-0.62, 1.16, -2.26),
+      isPortrait ? new THREE.Vector3(-1.42, 1.88, -0.05) : new THREE.Vector3(-1.62, 1.72, -0.78),
+      isPortrait ? new THREE.Vector3(-0.78, 1.30, -2.28) : new THREE.Vector3(-0.92, 1.28, -2.28),
       0.68
     );
   }
@@ -466,6 +513,9 @@ export class ForgeStage3D {
         if (o.material) o.material.dispose();
       });
     }
+    if (st.fillLight) {
+      this.scene.remove(st.fillLight);
+    }
     this.world.suppressIdleBellows = false;
     this.bellowsState = null;
   }
@@ -513,10 +563,11 @@ export class ForgeStage3D {
       tongs: null,
     };
 
-    // High top-down angle looking into empty Crucible Pot (slightly left-framed so left HUD leaves pot center-right)
+    // High top-down angle looking into empty Crucible Pot framed clearly right of the floating ore dock
+    const isPortrait = (this.camera?.aspect || 1.6) < 1.05;
     this._tweenCameraTo(
-      new THREE.Vector3(1.12, 1.92, -1.24),
-      new THREE.Vector3(1.18, 0.94, -1.72),
+      isPortrait ? new THREE.Vector3(0.95, 2.32, -0.78) : new THREE.Vector3(0.92, 2.02, -1.00),
+      isPortrait ? new THREE.Vector3(1.08, 0.96, -1.72) : new THREE.Vector3(0.92, 0.96, -1.72),
       0.72
     );
   }
@@ -587,9 +638,9 @@ export class ForgeStage3D {
     this.scene.attach(pot);
 
     const startPos = pot.position.clone();
-    const liftPos = startPos.clone().add(new THREE.Vector3(0, 0.34, 0));
-    // Hearth coal bed is at world (0, 1.04, -2.16)
-    const hearthHover = new THREE.Vector3(0, 1.46, -2.14);
+    // Arc forward cleanly around right brick pillar 134 (z > -1.68) before entering hearth opening!
+    const liftPos = new THREE.Vector3(1.06, 1.40, -1.32);
+    const hearthHover = new THREE.Vector3(0, 1.42, -1.55);
     const hearthSeat = new THREE.Vector3(0, 1.09, -2.14);
 
     // Mount 3D Iron Forge Tongs gripping crucible rim
@@ -605,8 +656,8 @@ export class ForgeStage3D {
 
     // Tween camera to frame the hearth & flying pot
     this._tweenCameraTo(
-      new THREE.Vector3(0.55, 1.66, -0.25),
-      new THREE.Vector3(0.45, 1.14, -2.02),
+      new THREE.Vector3(0.45, 1.66, -0.18),
+      new THREE.Vector3(0.38, 1.14, -1.96),
       0.75
     );
 
@@ -659,12 +710,13 @@ export class ForgeStage3D {
     if (pot) {
       this.scene.attach(pot);
       pot.position.set(0, 1.09, -2.14);
-      pot.rotation.set(0, 0, 0);
+      // Rotate Y by PI so GLB spout (-0.23 local X) points toward +X (into the mold!)
+      pot.quaternion.setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI);
     }
 
-    // Spawn 3D Mold Pedestal cleanly at world (0.62, 0, -1.24)
+    // Spawn 3D Mold Pedestal in verified clear floor gap (0.26, 0, -1.10)
     const mold = createCastingMold3D(template?.category || 'weapon', template?.id || 'kiem', alloy || {});
-    mold.root.position.set(0.62, 0, -1.24);
+    mold.root.position.set(0.26, 0, -1.10);
     this.scene.add(mold.root);
 
     // Mount Tongs onto pot + internal molten liquid pool
@@ -700,7 +752,7 @@ export class ForgeStage3D {
     this.scene.add(streamMesh);
 
     const pourStartPos = pot ? pot.position.clone() : new THREE.Vector3(0, 1.09, -2.14);
-    const pourHoverPos = new THREE.Vector3(0.24, 1.32, -1.24);
+    const pourHoverPos = new THREE.Vector3(-0.14, 1.32, -1.10);
 
     this.pourState = {
       mold,
@@ -713,6 +765,7 @@ export class ForgeStage3D {
       greenMin,
       greenMax,
       tiltNorm: 0,
+      curTiltAngle: 0,
       fillNorm: 0,
       coolRatio: 0,
       solidCool: 0,
@@ -728,10 +781,11 @@ export class ForgeStage3D {
       splashTimer: 0,
     };
 
-    // Frame side-3/4 view of Crucible hovering over Casting Mold
+    // Frame side-3/4 view in front of Anvil (z <= -0.54 so anvil/hammer never occludes) with Crucible+Mold right of pour HUD
+    const isPortrait = (this.camera?.aspect || 1.6) < 1.05;
     this._tweenCameraTo(
-      new THREE.Vector3(0.46, 1.50, -0.14),
-      new THREE.Vector3(0.44, 1.02, -1.24),
+      isPortrait ? new THREE.Vector3(-0.28, 1.66, -0.54) : new THREE.Vector3(-0.36, 1.58, -0.54),
+      isPortrait ? new THREE.Vector3(0.02, 1.06, -1.10) : new THREE.Vector3(-0.14, 1.05, -1.10),
       0.78
     );
   }
@@ -822,16 +876,17 @@ export class ForgeStage3D {
     this.mode = 'anvil_shape';
     this.world.setCrucibleStaticContentsVisible(true);
     this.world.setRestingHammerVisible(false);
+    this.world.setAnvilStaticBarVisible?.(false);
     this.world.forgeHeatOverride = 0.65;
 
-    // Anvil flat steel top is at world (0.04, 1.01, -0.35)
-    const anvilCenter = new THREE.Vector3(0.04, 1.01, -0.35);
+    // Anvil flat steel top (node 214 max.y = 1.09)
+    const anvilCenter = new THREE.Vector3(0.04, 1.092, -0.35);
     const holder = new THREE.Group();
     holder.position.copy(anvilCenter);
     this.scene.add(holder);
 
     const billet = createDeformableBillet3D(alloy || {}, template?.category || 'weapon');
-    billet.mesh.position.set(0, 0.06, 0);
+    billet.mesh.position.set(0, 0.056, 0);
     holder.add(billet.mesh);
 
     const hammerPivot = new THREE.Group();
@@ -864,8 +919,8 @@ export class ForgeStage3D {
 
     // Smooth camera tween down onto LargeAnvilStation steel face
     this._tweenCameraTo(
-      new THREE.Vector3(0.04, 1.88, 0.48),
-      new THREE.Vector3(0.04, 1.05, -0.35),
+      new THREE.Vector3(0.04, 1.96, 0.44),
+      new THREE.Vector3(0.04, 1.14, -0.35),
       0.72
     );
   }
@@ -913,6 +968,7 @@ export class ForgeStage3D {
       }
     });
     this.world.setRestingHammerVisible(true);
+    this.world.setAnvilStaticBarVisible?.(true);
     this.anvilShapeState = null;
   }
 
@@ -1049,18 +1105,26 @@ export class ForgeStage3D {
     this.exitArmorHammerView(true);
     this.mode = 'armor_hammer';
     this.world.setRestingHammerVisible(false);
+    this.world.setAnvilStaticBarVisible?.(false);
 
-    const anvilCenter = new THREE.Vector3(0.04, 1.01, -0.35);
+    const anvilCenter = new THREE.Vector3(0.04, 1.092, -0.35);
     const holder = new THREE.Group();
     holder.position.copy(anvilCenter);
     this.scene.add(holder);
 
     const armorPivot = new THREE.Group();
     const armorMats = [];
+    let sparkLocalY = 0.27;
     if (previewItem) {
       const armorMesh = createForgedItemMesh(previewItem);
-      armorMesh.scale.setScalar(1.16);
+      armorMesh.scale.setScalar(1.12);
       armorMesh.rotation.set(-0.22, 0.24, 0);
+      armorMesh.updateMatrixWorld(true);
+      const armorBox = new THREE.Box3().setFromObject(armorMesh);
+      if (Number.isFinite(armorBox.min.y)) {
+        armorMesh.position.y -= armorBox.min.y - 0.004;
+        sparkLocalY = Math.max(0.18, (armorBox.max.y - armorBox.min.y) * 0.65);
+      }
       armorMesh.traverse((obj) => {
         if (obj.isMesh && obj.material && obj.material.userData?.materialRole === 'blade') {
           armorMats.push({
@@ -1095,6 +1159,7 @@ export class ForgeStage3D {
       hammerPivot,
       armorMats,
       impactLight,
+      sparkWorldY: anvilCenter.y + sparkLocalY,
       swingPhase: -1,
       impactTriggered: false,
       hitQuality: 'good',
@@ -1153,6 +1218,7 @@ export class ForgeStage3D {
       this.armorHammerState = null;
     }
     this.world.setRestingHammerVisible(true);
+    this.world.setAnvilStaticBarVisible?.(true);
     if (!keepForgeSession && this.mode === 'armor_hammer') {
       this.mode = null;
       if (!this.inForgeSession) this._restoreCameraAndVM();
@@ -1189,7 +1255,7 @@ export class ForgeStage3D {
       transparent: true,
       opacity: 0.9,
     });
-    const waterDisc = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.02, 24), waterDiscMat);
+    const waterDisc = new THREE.Mesh(new THREE.CylinderGeometry(0.285, 0.285, 0.02, 24), waterDiscMat);
     waterDisc.position.copy(waterWorld);
     this.scene.add(waterDisc);
 
@@ -1267,8 +1333,8 @@ export class ForgeStage3D {
 
     // Frame crisp side-3/4 view of the Water Quench Barrel & glowing item hovering above
     this._tweenCameraTo(
-      new THREE.Vector3(waterWorld.x + 0.16, waterWorld.y + 0.62, waterWorld.z + 1.45),
-      new THREE.Vector3(waterWorld.x, waterWorld.y + 0.18, waterWorld.z),
+      new THREE.Vector3(waterWorld.x + 0.18, waterWorld.y + 0.68, waterWorld.z + 1.52),
+      new THREE.Vector3(waterWorld.x, waterWorld.y + 0.22, waterWorld.z),
       0.72
     );
   }
@@ -1324,9 +1390,16 @@ export class ForgeStage3D {
       const st = this.bellowsState;
       this.camera.updateMatrixWorld(true);
       st.hitBox?.updateMatrixWorld(true);
+      st.handleCue?.updateMatrixWorld(true);
+      this.world?.forgeRefs?.bellowsNode?.updateMatrixWorld(true);
       this.raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), this.camera);
       const hits = this.raycaster.intersectObjects(st.hitTargets, true);
-      if (hits.length > 0) {
+      let grabbed = hits.length > 0;
+      if (!grabbed && st.bWorld) {
+        const proj = st.bWorld.clone().add(new THREE.Vector3(0, 0.24, 0)).project(this.camera);
+        if (Math.hypot(ndcX - proj.x, ndcY - proj.y) < 0.48) grabbed = true;
+      }
+      if (grabbed) {
         st.dragging = true;
         st.lastClientY = clientY;
         st.strokeAccDown = 0;
@@ -1380,7 +1453,7 @@ export class ForgeStage3D {
       st.lastClientY = clientY;
 
       // Positive dy (swipe down) -> compress bellows (+comp); negative dy (swipe up) -> expand (-comp)
-      const deltaComp = dy / 95;
+      const deltaComp = dy / 86;
       const prev = st.compression;
       st.compression = THREE.MathUtils.clamp(prev + deltaComp, 0, 1);
       const actualDelta = st.compression - prev;
@@ -1389,15 +1462,15 @@ export class ForgeStage3D {
       if (actualDelta > 0.002) {
         st.strokeAccDown += actualDelta;
         st.strokeAccUp = 0;
-        if (st.strokeAccDown >= 0.08) {
-          this._spawnBellowsAirAndEmbers(Math.min(1.5, st.strokeAccDown * 3.5));
+        if (st.strokeAccDown >= 0.06) {
+          this._spawnBellowsAirAndEmbers(Math.min(1.6, st.strokeAccDown * 4.0));
           st.onSwipeStroke?.(st.strokeAccDown, 'down');
           st.strokeAccDown = 0;
         }
       } else if (actualDelta < -0.002) {
         st.strokeAccUp += -actualDelta;
         st.strokeAccDown = 0;
-        if (st.strokeAccUp >= 0.14) {
+        if (st.strokeAccUp >= 0.12) {
           st.onSwipeStroke?.(st.strokeAccUp, 'up');
           st.strokeAccUp = 0;
         }
@@ -1857,13 +1930,18 @@ export class ForgeStage3D {
 
     if (this.mode === 'bellows' && this.bellowsState) {
       const st = this.bellowsState;
+      const t = elapsed || 0;
       if (st.hintPulse > 0) st.hintPulse = Math.max(0, st.hintPulse - dt * 2.5);
-      const pulse = 0.65 + Math.sin((elapsed || 0) * 5.2) * 0.25 + st.hintPulse * 0.4;
-      st.ringMat.opacity = st.dragging ? 0.95 : Math.min(1, pulse);
-      st.handleCue.scale.setScalar(st.dragging ? 1.12 : 1 + st.hintPulse * 0.22);
+      const pulse = 0.72 + Math.sin(t * 5.2) * 0.22 + st.hintPulse * 0.35;
+      st.ringMat.opacity = st.dragging ? 1.0 : Math.min(1, pulse);
+      st.brassMat.emissiveIntensity = st.dragging ? 1.6 : 0.85 + Math.sin(t * 5.2) * 0.25 + st.hintPulse * 0.6;
+      const chevronBob = Math.sin(t * 6.0) * 0.032;
+      if (st.upArrow) st.upArrow.position.y = 0.58 + chevronBob;
+      if (st.downArrow) st.downArrow.position.y = 0.26 - chevronBob;
+      st.handleCue.scale.setScalar(st.dragging ? 1.08 : 1 + st.hintPulse * 0.14);
       if (!st.dragging) {
         // Gently breathe toward relaxed open state when finger lifts
-        st.compression = THREE.MathUtils.lerp(st.compression, 0.15, Math.min(1, dt * 3.5));
+        st.compression = THREE.MathUtils.lerp(st.compression, 0.12, Math.min(1, dt * 4.5));
         this._applyBellowsVisualCompression(st.compression);
       }
       return;
@@ -2004,7 +2082,10 @@ export class ForgeStage3D {
         ca.elapsed += dt;
         const k = Math.min(1, ca.elapsed / ca.duration);
         if (pot) {
-          pot.rotation.z = THREE.MathUtils.lerp(pot.rotation.z, 0, Math.min(1, dt * 8));
+          st.curTiltAngle = THREE.MathUtils.lerp(st.curTiltAngle || 0, 0, Math.min(1, dt * 8));
+          const qFlipY = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI);
+          const qTiltZ = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), st.curTiltAngle);
+          pot.quaternion.copy(qTiltZ).multiply(qFlipY);
           pot.position.y += dt * 0.32;
         }
         st.mold.updateFill(1.0, st.coolRatio, k);
@@ -2027,17 +2108,26 @@ export class ForgeStage3D {
 
       if (pot) {
         const targetRotZ = -st.tiltNorm * 1.42; // 0..81 deg tilt toward +X mold
-        pot.rotation.z = THREE.MathUtils.lerp(pot.rotation.z, targetRotZ, Math.min(1, dt * 12));
+        st.curTiltAngle = THREE.MathUtils.lerp(st.curTiltAngle || 0, targetRotZ, Math.min(1, dt * 12));
+        const qFlipY = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI);
+        const qTiltZ = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), st.curTiltAngle);
+        pot.quaternion.copy(qTiltZ).multiply(qFlipY);
         pot.updateMatrixWorld(true);
+
+        if (st.potLiquid) {
+          st.potLiquid.visible = st.fillNorm < 0.97;
+          st.potLiquid.position.y = 0.16 - st.fillNorm * 0.1;
+          st.potLiquid.scale.y = Math.max(0.2, 1 - st.fillNorm * 0.75);
+        }
 
         const pouring = st.carryT >= 0.6 && st.tiltNorm >= 0.16 && st.fillNorm < 1;
         if (pouring) {
-          // Spout tip in pot local space tilted toward +X
-          const spoutWorld = pot.localToWorld(new THREE.Vector3(0.24, 0.25, 0));
+          // GLB spout 194 is at local (-0.24, 0.25, 0); with Y flipped PI, local -X projects to +X world toward mold!
+          const spoutWorld = pot.localToWorld(new THREE.Vector3(-0.24, 0.25, 0));
           const moldCavityWorld = new THREE.Vector3(
-            0.62 + (st.isOverflow ? 0.26 : 0),
+            0.26 + (st.isOverflow ? 0.26 : 0),
             0.91 + st.fillNorm * 0.055,
-            -1.24 + (st.isOverflow ? (Math.sin((elapsed || 0) * 9) * 0.12) : 0)
+            -1.10 + (st.isOverflow ? (Math.sin((elapsed || 0) * 9) * 0.12) : 0)
           );
           const streamRad = st.isOverflow ? 0.036 : st.isCoolingDribble ? 0.013 : 0.024;
           this._rebuildPourStream(spoutWorld, moldCavityWorld, streamRad, st.coolRatio);
@@ -2223,7 +2313,8 @@ export class ForgeStage3D {
             st.impactLight.intensity = isCrit ? 9.5 : 5.5;
             st.impactLight.color.set(st.hitQuality === 'perfect' ? '#E879F9' : '#FBBF24');
 
-            const impactOrigin = new THREE.Vector3(0.04, 1.28, -0.3);
+            const sparkY = st.sparkWorldY || 1.36;
+            const impactOrigin = new THREE.Vector3(0.04, sparkY, -0.3);
             const spCount = st.hitQuality === 'perfect' ? 22 : st.hitQuality === 'great' ? 16 : 10;
             for (let i = 0; i < spCount; i++) {
               const col = st.hitQuality === 'perfect' && i % 2 === 0 ? '#E879F9' : i % 3 === 0 ? '#FEF08A' : '#FB923C';
@@ -2257,7 +2348,7 @@ export class ForgeStage3D {
                 blending: THREE.AdditiveBlending,
               })
             );
-            ringMesh.position.set(0.04, 1.26, -0.3);
+            ringMesh.position.set(0.04, sparkY - 0.02, -0.3);
             ringMesh.rotation.x = Math.PI / 2 - 0.2;
             this.scene.add(ringMesh);
             st.rings.push({ mesh: ringMesh, age: 0 });
