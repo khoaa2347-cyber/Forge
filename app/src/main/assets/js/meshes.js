@@ -384,10 +384,10 @@ export function createRockMesh(tierConfig, seedIdx) {
 
   if (pal.type === 'crystal') {
     const crysMat = flatMat(oreColor, {
-      roughness: 0.16,
-      metalness: 0.45,
-      emissive: oreEmissive,
-      emissiveIntensity: 0.72,
+      roughness: 0.24,
+      metalness: 0.35,
+      emissive: '#000000',
+      emissiveIntensity: 0,
     });
 
     const clusterAnchors = [
@@ -420,10 +420,10 @@ export function createRockMesh(tierConfig, seedIdx) {
   } else {
     // Detailed Beveled Metallic Ore Nuggets & Exposed Veins
     const metalMat = flatMat(oreColor, {
-      roughness: 0.25,
-      metalness: 0.88,
-      emissive: oreEmissive,
-      emissiveIntensity: 0.45,
+      roughness: 0.32,
+      metalness: 0.82,
+      emissive: '#000000',
+      emissiveIntensity: 0,
     });
 
     const nuggetSpots = [
@@ -828,15 +828,14 @@ export function createRoughOreNuggetMesh(oreId) {
   const g = new THREE.Group();
 
   const isCrystal = ['thach_anh', 'ngoc_luc_bao', 'hong_ngoc', 'kim_cuong', 'tinh_the_loi', 'obsidian'].includes(ore.id);
-  const metalness = isCrystal ? 0.42 : 0.78;
-  const roughness = isCrystal ? 0.18 : 0.34;
-  const emissiveInt = ore.rarity === 'mythic' ? 0.75 : ore.rarity === 'rare' ? 0.45 : ore.rarity === 'uncommon' ? 0.25 : 0.1;
+  const metalness = isCrystal ? 0.38 : 0.72;
+  const roughness = isCrystal ? 0.24 : 0.4;
 
   const mainMat = flatMat(ore.color, {
     roughness,
     metalness,
-    emissive: ore.emissive === '#000000' ? ore.color : ore.emissive,
-    emissiveIntensity: emissiveInt,
+    emissive: '#000000',
+    emissiveIntensity: 0,
   });
   const crustMat = flatMat('#4B5563', { roughness: 0.92, metalness: 0.08 });
 
@@ -856,12 +855,12 @@ export function createRoughOreNuggetMesh(oreId) {
   }
   lumpGeo.computeVertexNormals();
   const core = new THREE.Mesh(lumpGeo, mainMat);
-  core.position.y = 0.12;
+  core.position.y = 0.16;
   g.add(core);
 
-  // Small host-rock crust chunk & protruding mineral facets
+  // Small host-rock crust chunk & protruding mineral facets (kept cleanly above y=0)
   const crust = new THREE.Mesh(new THREE.DodecahedronGeometry(0.088, 0), crustMat);
-  crust.position.set(-0.07, 0.085, 0.055);
+  crust.position.set(-0.07, 0.125, 0.055);
   crust.rotation.set(0.4, 0.9, 0.2);
   g.add(crust);
 
@@ -870,7 +869,7 @@ export function createRoughOreNuggetMesh(oreId) {
     const shard = isCrystal
       ? createCrystalSpire(0.036, 0.13, mainMat)
       : new THREE.Mesh(new THREE.OctahedronGeometry(0.058, 0), mainMat);
-    shard.position.set(Math.cos(ang) * 0.085, 0.14 + (k % 2) * 0.03, Math.sin(ang) * 0.085);
+    shard.position.set(Math.cos(ang) * 0.085, 0.175 + (k % 2) * 0.03, Math.sin(ang) * 0.085);
     shard.rotation.set(0.55, ang, -0.45);
     g.add(shard);
   }

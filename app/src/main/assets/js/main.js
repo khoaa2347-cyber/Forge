@@ -3,6 +3,7 @@ import { sound } from './audio.js';
 import { FPSController } from './controls.js';
 import { ForgeStage3D } from './forge_stage.js';
 import { ForgeAndEnhanceUI } from './forge_ui.js';
+import { svgIcon } from './icons.js';
 import { MenuAndSettingsController } from './menu_ui.js';
 import { MultiplayerManager } from './multiplayer.js';
 import { gameState } from './state.js';
@@ -84,12 +85,12 @@ function bootGame() {
       gameState.setNewWorldSeed(newSeed);
       world.resetForNewSeed();
       gameUI?.refreshHUD();
-      gameUI?.showToast(`🌱 Đã đồng bộ Seed phòng: #${newSeed}`, '#34D399');
+      gameUI?.showToast(`${svgIcon('seed')} Đã đồng bộ Seed phòng: #${newSeed}`, '#34D399');
     },
     onStatusChange: () => menuController?.refreshMultiplayerBadge(),
     onPeersChanged: () => menuController?.refreshMultiplayerBadge(),
     onChat: ({ fromName, text }) => {
-      gameUI?.showToast(`💬 ${fromName}: ${text}`, '#38BDF8');
+      gameUI?.showToast(`${svgIcon('chat')} ${fromName}: ${text}`, '#38BDF8');
     },
   });
   multiplayer.setLocalName(gameState.state.settings.playerName || 'Thợ Rèn');
@@ -101,6 +102,7 @@ function bootGame() {
       world.refreshDebtSign();
     },
     onToast: (msg, color) => gameUI?.showToast(msg, color),
+    onDangerAlert: (msg, severity, dur) => gameUI?.triggerDangerAlert(msg, severity, dur),
     onStartForge3D: () => forgeStage?.startForgeSession(),
     onCloseForge3D: () => forgeStage?.endForgeSession(true),
     onStartStep1Bellows3D: (opts) => forgeStage?.enterStep1Bellows(opts),
@@ -142,8 +144,17 @@ function bootGame() {
     onInteract: (inter) => gameUI?.handleStationInteract(inter),
     onToolChanged: () => gameUI?.refreshHUD(),
     onSprintChanged: (running) => gameUI?.syncSprintButton(running),
-    onEnterElevator: () => gameUI?.showToast('🛗 Đã vào thang máy! Ngắm nút tầng trên bảng 3D & bấm [E]', '#7DD3FC'),
-    onLavaBurn: () => gameUI?.showToast('🔥 BỊ BỎNG DUNG NHAM! Đã đẩy về cửa tầng!', '#EF4444'),
+    onEnterElevator: () => gameUI?.showToast(`${svgIcon('elevator')} Đã vào thang máy! Ngắm nút tầng trên bảng 3D & bấm [E]`, '#7DD3FC'),
+    onLavaBurn: () => {
+      gameUI?.triggerDangerAlert('NHIỆT DUNG NHAM THIÊU ĐỐT!', 'stinger', 2200);
+      gameUI?.showToast(`${svgIcon('flame')} BỊ BỎNG DUNG NHAM! Đã đẩy về cửa tầng!`, '#EF4444');
+    },
+    onLowOxygenWarn: (remSec) => {
+      gameUI?.triggerDangerAlert(`NGẠT THỞ — OXY CHỈ CÒN ${Math.max(1, Math.ceil(remSec))}s!`, 'danger', 1450);
+    },
+    onLanternOut: () => {
+      gameUI?.triggerDangerAlert('NGỌN ĐÈN ĐÃ TẮT... BÓNG TỐI ĐANG NUỐT CHỬNG!', 'stinger', 2600);
+    },
     onSuffocate: () => gameUI?.handleSuffocation(),
     onLeftHandChanged: () => gameUI?.refreshHUD(),
     onToast: (msg, color) => gameUI?.showToast(msg, color),
@@ -160,7 +171,7 @@ function bootGame() {
       camera.updateProjectionMatrix();
     },
     onMineTierChanged: (tier) => {
-      gameUI.showToast(`⛏️ Đã tới Hầm Mỏ Tầng ${tier}!`, '#34D399');
+      gameUI.showToast(`${svgIcon('pickaxe')} Đã tới Hầm Mỏ Tầng ${tier}!`, '#34D399');
     },
   });
 
@@ -191,11 +202,12 @@ function bootGame() {
     onNewSeedRequested: () => {
       const newSeed = gameState.setNewWorldSeed();
       gameUI?.resetWorldAfterDataChange(false);
-      gameUI?.showToast(`🌱 Đã tạo Hạt Giống Mỏ Mới: #${newSeed}!`, '#34D399');
+      gameUI?.showToast(`${svgIcon('seed')} Đã tạo Hạt Giống Mỏ Mới: #${newSeed}!`, '#34D399');
     },
     onRefreshHUD: () => gameUI?.refreshHUD(),
     onRefreshTouch: () => gameUI?.refreshTouchVisibility(),
     onShowToast: (msg, color) => gameUI?.showToast(msg, color),
+    onConfirmContract: (opts) => gameUI?.showConfirmContract(opts),
   });
   gameUI.setMenuController(menuController);
 

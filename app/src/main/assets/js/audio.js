@@ -554,6 +554,31 @@ class SoundEngine {
   playOreBounce() {
     this._tone(360 + Math.random() * 140, 190, 0.055, 'triangle', 0.075);
   }
+
+  playHeartbeatWarn() {
+    if (!this._ready()) return;
+    // Double low lub-dub chest thump + tense sub tremor
+    this._tone(64, 34, 0.16, 'sine', 0.34, 0);
+    this._tone(96, 48, 0.11, 'triangle', 0.14, 0);
+    this._tone(58, 30, 0.22, 'sine', 0.28, 0.2);
+    this._tone(88, 42, 0.12, 'triangle', 0.11, 0.2);
+  }
+
+  playHorrorStinger() {
+    if (!this._ready()) return;
+    // Dissonant forged-iron screech + deep cave dread sub-drop
+    this._tone(72, 32, 0.52, 'sawtooth', 0.16, 0);
+    this._tone(610, 445, 0.42, 'triangle', 0.12, 0.02);
+    this._tone(646, 472, 0.42, 'sine', 0.1, 0.03);
+    this._noise(0.36, 1750, 2.2, 0.15, 'bandpass', 0.01);
+  }
+
+  playLogWhisper() {
+    if (!this._ready()) return;
+    // Soft smoky breeze + faint tarnished brass bell overtone
+    this._noise(0.18, 920, 1.4, 0.04, 'bandpass', 0);
+    this._tone(440, 426, 0.22, 'sine', 0.045, 0.02);
+  }
 }
 
 export const sound = new SoundEngine();

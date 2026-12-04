@@ -1341,6 +1341,7 @@ export class GameWorld {
       tier: tierNum,
       caveData,
       rootGroup,
+      voxelGroup,
       lavaMesh,
       rocks,
       chests,
@@ -1410,6 +1411,7 @@ export class GameWorld {
 
     this.scene.background = new THREE.Color('#130F0C');
     this.scene.fog = new THREE.FogExp2('#130F0C', 0.008);
+    this.scene.environmentIntensity = 0.72;
     this.ambientLight.intensity = 0.44;
     this.hemiLight.intensity = 0.48;
     this.dirLight.intensity = 0.72;
@@ -1425,12 +1427,13 @@ export class GameWorld {
     const cfg = MINE_TIERS[tierNum - 1] || MINE_TIERS[0];
     this.scene.background = new THREE.Color(cfg.ambientColor);
     this.scene.fog = new THREE.FogExp2(cfg.ambientColor, cfg.fogDensity ?? 0.025);
+    this.scene.environmentIntensity = tierNum === 1 ? 0.32 : tierNum === 2 ? 0.24 : 0.14;
 
-    this.ambientLight.intensity = cfg.ambientIntensity ?? 0.25;
-    this.hemiLight.intensity = cfg.hemiIntensity ?? 0.25;
+    this.ambientLight.intensity = cfg.ambientIntensity ?? 0.22;
+    this.hemiLight.intensity = cfg.hemiIntensity ?? 0.24;
     this.hemiLight.color.set(cfg.lightColor);
 
-    const deepScale = tierNum === 1 ? 0.65 : tierNum === 2 ? 0.22 : tierNum === 3 ? 0.08 : 0.015;
+    const deepScale = tierNum === 1 ? 0.24 : tierNum === 2 ? 0.14 : tierNum === 3 ? 0.06 : 0.015;
     this.dirLight.intensity = 0.82 * deepScale;
     this.fillDir.intensity = 0.32 * deepScale;
 
@@ -1717,19 +1720,23 @@ export class GameWorld {
     }
     if (!mesh) return null;
 
-    // Subtle ground beacon ring so physical rough nuggets & items read clearly against dark cave rock
-    const ringMat = new THREE.MeshBasicMaterial({
-      color: glowColor,
-      transparent: true,
-      opacity: 0.45,
-      side: THREE.DoubleSide,
-    });
-    const beaconRing = new THREE.Mesh(new THREE.RingGeometry(0.16, 0.24, 14), ringMat);
-    beaconRing.rotation.x = -Math.PI / 2;
-    beaconRing.position.y = 0.02;
-
     const wrapper = new THREE.Group();
-    wrapper.add(mesh, beaconRing);
+    wrapper.add(mesh);
+
+    let beaconRing = null;
+    if (spec.kind !== 'ore') {
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: glowColor,
+        transparent: true,
+        opacity: 0.38,
+        side: THREE.DoubleSide,
+      });
+      beaconRing = new THREE.Mesh(new THREE.RingGeometry(0.16, 0.23, 14), ringMat);
+      beaconRing.rotation.x = -Math.PI / 2;
+      beaconRing.position.y = 0.04;
+      wrapper.add(beaconRing);
+    }
+
     wrapper.position.copy(origin);
     pool.parent.add(wrapper);
 
@@ -1745,6 +1752,7 @@ export class GameWorld {
       wrapper,
       mesh,
       beaconRing,
+      exactFloorY: null,
       pos: wrapper.position,
       vel: velocity ? velocity.clone() : new THREE.Vector3((Math.random() - 0.5) * 2.5, 3.2, (Math.random() - 0.5) * 2.5),
       spinVel: new THREE.Vector3((Math.random() - 0.5) * 7, (Math.random() - 0.5) * 8, (Math.random() - 0.5) * 7),
@@ -2158,12 +2166,27 @@ export class GameWorld {
       }
     }
 
-    const simulateDrops = (dropList, caveData) => {
+    const dropRay = this._dropRaycaster || (this._dropRaycaster = new THREE.Raycaster());
+    const downVec = this._dropDownVec || (this._dropDownVec = new THREE.Vector3(0, -1, 0));
+    const sampleDropFloorY = (caveData, voxelGroup, x, z) => {
+      if (!caveData || z < ORIGIN_Z - 0.1) return 0;
+      const approxY = getCaveFloorYAtWorld(caveData, x, z);
+      if (!voxelGroup) return approxY;
+      dropRay.set(new THREE.Vector3(x, approxY + 1.9, z), downVec);
+      dropRay.near = 0.05;
+      dropRay.far = 4.4;
+      const hits = dropRay.intersectObject(voxelGroup, true);
+      const floorHit = hits.find((h) => h.face && h.face.normal.y > 0.12);
+      return floorHit ? Math.max(approxY, floorHit.point.y) : approxY;
+    };
+
+    const simulateDrops = (dropList, caveData, voxelGroup = null) => {
       for (const dp of dropList) {
         dp.age += dt;
-        const floorY = caveData && dp.pos.z >= ORIGIN_Z - 0.1
-          ? getCaveFloorYAtWorld(caveData, dp.pos.x, dp.pos.z)
-          : 0;
+        const rawFloorY =
+          dp.settled && dp.exactFloorY !== null
+            ? dp.exactFloorY
+            : sampleDropFloorY(caveData, voxelGroup, dp.pos.x, dp.pos.z);
 
         if (!dp.settled) {
           dp.vel.y -= 15.5 * dt;
@@ -2171,13 +2194,13 @@ export class GameWorld {
           let ny = dp.pos.y + dp.vel.y * dt;
           let nz = dp.pos.z + dp.vel.z * dt;
 
-          // Keep drops inside playable cave/workshop boundaries
+          // Keep drops strictly clear of cave walls & boulders so nuggets never clip into slopes/walls
           if (caveData && nz >= ORIGIN_Z - 0.1) {
             const sdf = getCaveSdfAtWorld(caveData, nx, nz);
-            if (sdf < 0.28) {
+            if (sdf < 0.42) {
               const grad = getCaveSdfGradAtWorld(caveData, nx, nz);
-              nx += grad.nx * (0.28 - sdf);
-              nz += grad.nz * (0.28 - sdf);
+              nx += grad.nx * (0.42 - sdf);
+              nz += grad.nz * (0.42 - sdf);
               const vn = dp.vel.x * grad.nx + dp.vel.z * grad.nz;
               if (vn < 0) {
                 dp.vel.x -= 1.45 * vn * grad.nx;
@@ -2185,36 +2208,39 @@ export class GameWorld {
               }
             }
           } else {
-            const res = this.resolveCollision(nx, nz, 0.22, ny);
+            const res = this.resolveCollision(nx, nz, 0.25, ny);
             if (Math.abs(res.x - nx) > 0.005) dp.vel.x *= -0.45;
             if (Math.abs(res.z - nz) > 0.005) dp.vel.z *= -0.45;
             nx = res.x;
             nz = res.z;
           }
 
-          if (ny <= floorY + 0.06) {
-            ny = floorY + 0.06;
+          const nextFloorY = sampleDropFloorY(caveData, voxelGroup, nx, nz);
+          const restOffset = dp.kind === 'ore' ? 0.11 : 0.09;
+          if (ny <= nextFloorY + restOffset) {
+            ny = nextFloorY + restOffset;
             if (Math.abs(dp.vel.y) > 1.35 && dp.bounceCount < 3) {
-              dp.vel.y = Math.abs(dp.vel.y) * 0.38;
-              dp.vel.x *= 0.68;
-              dp.vel.z *= 0.68;
+              dp.vel.y = Math.abs(dp.vel.y) * 0.36;
+              dp.vel.x *= 0.65;
+              dp.vel.z *= 0.65;
               dp.bounceCount += 1;
               if (playerPos && dp.pos.distanceTo(playerPos) < 12) sound.playOreBounce();
             } else {
-              // Downhill roll along cave slope
+              // Gentle downhill slide along actual cave slope
               if (caveData && nz >= ORIGIN_Z + 0.5) {
                 const hL = getCaveFloorYAtWorld(caveData, nx - 0.35, nz);
                 const hR = getCaveFloorYAtWorld(caveData, nx + 0.35, nz);
                 const hB = getCaveFloorYAtWorld(caveData, nx, nz - 0.35);
                 const hF = getCaveFloorYAtWorld(caveData, nx, nz + 0.35);
-                dp.vel.x += (hL - hR) * 6.5 * dt;
-                dp.vel.z += (hB - hF) * 6.5 * dt;
+                dp.vel.x += (hL - hR) * 5.2 * dt;
+                dp.vel.z += (hB - hF) * 5.2 * dt;
               }
               dp.vel.y = 0;
-              dp.vel.x *= Math.max(0, 1 - dt * 5.2);
-              dp.vel.z *= Math.max(0, 1 - dt * 5.2);
+              dp.vel.x *= Math.max(0, 1 - dt * 5.6);
+              dp.vel.z *= Math.max(0, 1 - dt * 5.6);
               if (Math.hypot(dp.vel.x, dp.vel.z) < 0.09) {
                 dp.vel.set(0, 0, 0);
+                dp.exactFloorY = nextFloorY;
                 dp.settled = true;
               }
             }
@@ -2223,17 +2249,20 @@ export class GameWorld {
           dp.mesh.rotation.x += dp.spinVel.x * dt;
           dp.mesh.rotation.y += dp.spinVel.y * dt;
         } else {
-          // Gentle settled rotation + floor height tracking
-          dp.pos.y = floorY + 0.06;
-          dp.mesh.rotation.y += dt * 1.1;
-          dp.mesh.position.y = Math.sin(elapsed * 2.6 + dp.age) * 0.03 + 0.02;
-          dp.beaconRing.scale.setScalar(1 + Math.sin(elapsed * 3.5 + dp.age) * 0.12);
+          // Settled item rests cleanly above actual triangle floor (zero clipping)
+          const restOffset = dp.kind === 'ore' ? 0.11 : 0.09;
+          dp.pos.y = rawFloorY + restOffset;
+          dp.mesh.rotation.set(0, dp.mesh.rotation.y + dt * 0.85, 0);
+          dp.mesh.position.y = dp.kind === 'ore' ? 0.015 : Math.sin(elapsed * 2.6 + dp.age) * 0.025 + 0.025;
+          if (dp.beaconRing) {
+            dp.beaconRing.scale.setScalar(1 + Math.sin(elapsed * 3.5 + dp.age) * 0.1);
+          }
         }
       }
     };
 
     if (!this.inMine) {
-      simulateDrops(this.workshopDrops, null);
+      simulateDrops(this.workshopDrops, null, null);
     }
 
     // Tick 120s ore respawn, shake, glowsticks & dropped pickups across cached cave tiers
@@ -2266,7 +2295,7 @@ export class GameWorld {
       }
 
       if (this.inMine && tierState.tier === this.activeTier) {
-        simulateDrops(tierState.droppedPickups, tierState.caveData);
+        simulateDrops(tierState.droppedPickups, tierState.caveData, tierState.voxelGroup);
       }
 
       for (const gs of tierState.glowsticks) {

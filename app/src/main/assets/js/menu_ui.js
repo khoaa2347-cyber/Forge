@@ -1,4 +1,5 @@
 import { sound } from './audio.js';
+import { svgIcon } from './icons.js';
 import { gameState, generateRandomWorldSeed } from './state.js';
 
 const HUD_LABELS = {
@@ -95,6 +96,7 @@ export class MenuAndSettingsController {
     onRefreshHUD,
     onRefreshTouch,
     onShowToast,
+    onConfirmContract,
   }) {
     this.world = world;
     this.controller = controller;
@@ -108,6 +110,7 @@ export class MenuAndSettingsController {
     this.onRefreshHUD = onRefreshHUD;
     this.onRefreshTouch = onRefreshTouch;
     this.onShowToast = onShowToast;
+    this.onConfirmContract = onConfirmContract;
 
     this.activeSettingsCat = 'display';
     this.focusedKey = 'graphicsQuality';
@@ -256,7 +259,7 @@ export class MenuAndSettingsController {
             <span class="rpg-row-label">Mã Hạt Giống (World Seed)</span>
             <div class="rpg-row-control">
               <input type="text" id="np-seed-input" class="rpg-input" style="width:110px" maxlength="12" value="${defaultSeed}" />
-              <button class="small-btn" id="np-rand-seed">🎲</button>
+              <button class="small-btn" id="np-rand-seed" aria-label="Ngẫu nhiên Seed">${svgIcon('dice')}</button>
             </div>
           </div>
           <div class="rpg-row">
@@ -269,7 +272,7 @@ export class MenuAndSettingsController {
           </div>
           ${
             gameState.hasSaveFile
-              ? `<div class="outcome-banner warn" style="font-size:12px">⚠️ Tạo xưởng mới sẽ ghi đè dữ liệu lưu hiện tại (${st.gold.toLocaleString()} G, ${st.inventory.length} trang bị).</div>`
+              ? `<div class="outcome-banner warn" style="font-size:12px">${svgIcon('warning')} Tạo xưởng mới sẽ ghi đè dữ liệu lưu hiện tại (${st.gold.toLocaleString()} G, ${st.inventory.length} trang bị).</div>`
               : ''
           }
         </div>
@@ -277,11 +280,11 @@ export class MenuAndSettingsController {
           <h3>Chi Tiết Khởi Đầu</h3>
           <p class="muted-text" id="np-diff-desc">Chuẩn Thợ Rèn: Khởi đầu với 150 G, khế ước nợ 10,000 G và túi quặng đồng/sắt non cơ bản.</p>
           <div class="stat-pills" style="justify-content:flex-start">
-            <span>⛏️ 5 Tầng hang đa giác</span>
-            <span>🔥 6 Bước rèn thủ công</span>
-            <span>✨ Đe cường hóa +10</span>
+            <span>${svgIcon('pickaxe')} 5 Tầng hang đa giác</span>
+            <span>${svgIcon('flame')} 6 Bước rèn thủ công</span>
+            <span>${svgIcon('sparkles')} Đe cường hóa +10</span>
           </div>
-          <button class="big-action-btn orange" id="btn-np-launch" style="margin-top:auto">🔥 KHỞI HÀNH NGAY</button>
+          <button class="big-action-btn orange" id="btn-np-launch" style="margin-top:auto">${svgIcon('flame')} KHỞI HÀNH NGAY</button>
         </div>
       </div>
     `;
@@ -313,7 +316,7 @@ export class MenuAndSettingsController {
       gameState.startNewGame({ seed: seedVal, difficulty: chosenDiff, playerName: pName });
       this.onResetWorldRequested?.();
       this.enterGame();
-      this.onShowToast?.(`🔥 Chào mừng ${gameState.state.settings.playerName} đến Xưởng Rèn!`, '#FBBF24');
+      this.onShowToast?.(`${svgIcon('flame')} Chào mừng ${gameState.state.settings.playerName} đến Xưởng Rèn!`, '#FBBF24');
     });
   }
 
@@ -363,7 +366,7 @@ export class MenuAndSettingsController {
               ? '<div class="muted-text">Chưa có bản lưu trước đó — vào game sẽ tự tạo hồ sơ mới.</div>'
               : ''
           }
-          <button class="big-action-btn cyan" id="btn-cont-enter" style="margin-top:auto">⚒️ VÀO XƯỞNG RÈN</button>
+          <button class="big-action-btn cyan" id="btn-cont-enter" style="margin-top:auto">${svgIcon('anvil')} VÀO XƯỞNG RÈN</button>
         </div>
       </div>
     `;
@@ -406,13 +409,13 @@ export class MenuAndSettingsController {
 
           <h3 style="margin-top:6px">2. Kết Nối Từ Xa P2P (WebRTC DataChannel)</h3>
           <div class="row-actions" style="justify-content:flex-start">
-            <button class="small-btn amber" id="btn-mp-rtc-offer">📡 Tạo Mã Mời (Chủ Phòng)</button>
-            <button class="small-btn cyan" id="btn-mp-rtc-join">🔗 Nhập Mã Mời (Khách)</button>
+            <button class="small-btn amber" id="btn-mp-rtc-offer">${svgIcon('signal')} Tạo Mã Mời (Chủ Phòng)</button>
+            <button class="small-btn cyan" id="btn-mp-rtc-join">${svgIcon('link')} Nhập Mã Mời (Khách)</button>
           </div>
           <textarea id="mp-signal-box" class="mp-textarea" placeholder="Mã Offer / Answer WebRTC (TR1:...) hiển thị hoặc dán tại đây...">${this._latestAnswer || this._latestOffer}</textarea>
           <div class="row-actions" style="justify-content:flex-start">
-            <button class="small-btn" id="btn-mp-copy-signal">📋 Sao Chép Mã</button>
-            <button class="small-btn purple" id="btn-mp-accept-answer">✓ Chủ Phòng: Dán Answer &amp; Kết Nối</button>
+            <button class="small-btn" id="btn-mp-copy-signal">${svgIcon('copy')} Sao Chép Mã</button>
+            <button class="small-btn purple" id="btn-mp-accept-answer">${svgIcon('check')} Chủ Phòng: Dán Answer &amp; Kết Nối</button>
           </div>
         </div>
 
@@ -421,20 +424,20 @@ export class MenuAndSettingsController {
           <div class="outcome-banner ${summary.connected ? 'success' : 'warn'}" style="font-size:12px">
             ${
               summary.connected
-                ? `🟢 Đã kết nối (${summary.mode === 'broadcast' ? 'Tab Cùng Máy' : 'WebRTC P2P'}) • Seed #${summary.worldSeed}`
-                : '⚪ Chế độ Ngoại Tuyến • Tạo phòng hoặc tham gia ở cột bên trái'
+                ? `<span class="dot" style="background:#4ADE80"></span> Đã kết nối (${summary.mode === 'broadcast' ? 'Tab Cùng Máy' : 'WebRTC P2P'}) • Seed #${summary.worldSeed}`
+                : `<span class="dot" style="background:#94A3B8"></span> Chế độ Ngoại Tuyến • Tạo phòng hoặc tham gia ở cột bên trái`
             }
           </div>
           <div class="cards-list" id="mp-peers-list" style="max-height:130px;overflow-y:auto">
             <div class="mp-peer-pill">
-              <span>⚒️ <strong>${gameState.state.settings.playerName || 'Thợ Rèn'}</strong> (Bạn)</span>
+              <span>${svgIcon('anvil')} <strong>${gameState.state.settings.playerName || 'Thợ Rèn'}</strong> (Bạn)</span>
               <span class="lv-badge">${summary.role === 'host' ? 'Chủ Phòng' : summary.role === 'guest' ? 'Khách' : 'Sẵn Sàng'}</span>
             </div>
             ${peers
               .map(
                 (p) => `
               <div class="mp-peer-pill">
-                <span>⛏️ <strong>${p.name}</strong></span>
+                <span>${svgIcon('pickaxe')} <strong>${p.name}</strong></span>
                 <span class="muted-text">${p.inMine ? `Tầng ${p.tier}` : 'Xưởng Rèn'}</span>
               </div>`
               )
@@ -448,7 +451,7 @@ export class MenuAndSettingsController {
             <button class="small-btn danger" id="btn-mp-disconnect" ${!summary.connected ? 'disabled' : ''}>Ngắt Kết Nối</button>
             ${
               showEnterGameBtn
-                ? `<button class="big-action-btn orange" id="btn-mp-enter-world">⛏️ VÀO GAME CHUNG</button>`
+                ? `<button class="big-action-btn orange" id="btn-mp-enter-world">${svgIcon('pickaxe')} VÀO GAME CHUNG</button>`
                 : ''
             }
           </div>
@@ -471,8 +474,8 @@ export class MenuAndSettingsController {
         mp.startLocalTabRoom(code, gameState.state.worldSeed, name, asHost);
         this.onShowToast?.(
           asHost
-            ? `🌐 Đã tạo phòng Tab "${mp.roomCode}"! Mở tab khác và bấm Vào cùng mã để chơi chung.`
-            : `🌐 Đã vào phòng Tab "${mp.roomCode}"! Đang đồng bộ với chủ phòng...`,
+            ? `${svgIcon('globe')} Đã tạo phòng Tab "${mp.roomCode}"! Mở tab khác và bấm Vào cùng mã để chơi chung.`
+            : `${svgIcon('globe')} Đã vào phòng Tab "${mp.roomCode}"! Đang đồng bộ với chủ phòng...`,
           '#34D399'
         );
         this._renderMultiplayerSubscreen(container, showEnterGameBtn);
@@ -493,7 +496,7 @@ export class MenuAndSettingsController {
         this._latestOffer = offer;
         this._latestAnswer = '';
         if (box) box.value = offer;
-        this.onShowToast?.('📡 Đã tạo mã Offer! Hãy sao chép gửi cho bạn bè.', '#FBBF24');
+        this.onShowToast?.(`${svgIcon('signal')} Đã tạo mã Offer! Hãy sao chép gửi cho bạn bè.`, '#FBBF24');
       } catch (err) {
         if (box) box.value = '';
         this.onShowToast?.(`Lỗi tạo mã WebRTC: ${err.message}`, '#F87171');
@@ -512,7 +515,7 @@ export class MenuAndSettingsController {
         const { answerCode, hostName, seed } = await mp.joinWithHostOffer(raw, name);
         this._latestAnswer = answerCode;
         if (box) box.value = answerCode;
-        this.onShowToast?.(`🔗 Đã ghép với ${hostName} (Seed #${seed})! Gửi mã Answer vừa tạo lại cho chủ phòng.`, '#34D399');
+        this.onShowToast?.(`${svgIcon('link')} Đã ghép với ${hostName} (Seed #${seed})! Gửi mã Answer vừa tạo lại cho chủ phòng.`, '#34D399');
       } catch (err) {
         this.onShowToast?.(`Mã Offer không hợp lệ: ${err.message}`, '#F87171');
       }
@@ -526,7 +529,7 @@ export class MenuAndSettingsController {
       }
       try {
         const guest = await mp.acceptGuestAnswer(raw);
-        this.onShowToast?.(`🟢 Đang hoàn tất kết nối P2P với ${guest}!`, '#34D399');
+        this.onShowToast?.(`${svgIcon('check')} Đang hoàn tất kết nối P2P với ${guest}!`, '#34D399');
         this._renderMultiplayerSubscreen(container, showEnterGameBtn);
       } catch (err) {
         this.onShowToast?.(`Lỗi nhận Answer: ${err.message}`, '#F87171');
@@ -538,7 +541,7 @@ export class MenuAndSettingsController {
       if (!val) return;
       try {
         await navigator.clipboard?.writeText(val);
-        this.onShowToast?.('📋 Đã sao chép mã P2P!', '#38BDF8');
+        this.onShowToast?.(`${svgIcon('copy')} Đã sao chép mã P2P!`, '#38BDF8');
       } catch (_e) {
         document.getElementById('mp-signal-box')?.select();
         this.onShowToast?.('Hãy nhấn giữ để chép mã trong ô.', '#FBBF24');
@@ -549,7 +552,7 @@ export class MenuAndSettingsController {
       syncName();
       const inp = document.getElementById('mp-chat-input');
       if (inp && mp.sendChat(inp.value)) {
-        this.onShowToast?.(`💬 Bạn: ${inp.value.trim()}`, '#38BDF8');
+        this.onShowToast?.(`${svgIcon('chat')} Bạn: ${inp.value.trim()}`, '#38BDF8');
         inp.value = '';
       }
     });
@@ -584,14 +587,14 @@ export class MenuAndSettingsController {
         const peers = this.multiplayer.getPeersList();
         peersList.innerHTML = `
           <div class="mp-peer-pill">
-            <span>⚒️ <strong>${gameState.state.settings.playerName || 'Thợ Rèn'}</strong> (Bạn)</span>
+            <span>${svgIcon('anvil')} <strong>${gameState.state.settings.playerName || 'Thợ Rèn'}</strong> (Bạn)</span>
             <span class="lv-badge">${sum.role === 'host' ? 'Chủ Phòng' : 'Khách'}</span>
           </div>
           ${peers
             .map(
               (p) => `
             <div class="mp-peer-pill">
-              <span>⛏️ <strong>${p.name}</strong></span>
+              <span>${svgIcon('pickaxe')} <strong>${p.name}</strong></span>
               <span class="muted-text">${p.inMine ? `Tầng ${p.tier}` : 'Xưởng Rèn'}</span>
             </div>`
             )
@@ -763,11 +766,11 @@ export class MenuAndSettingsController {
           </div>
         </div>
         <button class="rpg-action-row accent" data-meta-key="hudEditorBtn" id="btn-open-hud-editor">
-          <span>📐 Chỉnh Vị Trí &amp; Kích Thước Từng Nút Trên Màn Hình</span>
-          <strong>Mở Trình Chỉnh ➔</strong>
+          <span>${svgIcon('layout')} Chỉnh Vị Trí &amp; Kích Thước Từng Nút Trên Màn Hình</span>
+          <strong>Mở Trình Chỉnh ${svgIcon('arrow_right')}</strong>
         </button>
         <button class="rpg-action-row" data-meta-key="hudResetBtn" id="btn-reset-hud-layout">
-          <span>↺ Khôi Phục Vị Trí &amp; Kích Thước Mặc Định</span>
+          <span>${svgIcon('reset')} Khôi Phục Vị Trí &amp; Kích Thước Mặc Định</span>
           <span>Đặt Lại</span>
         </button>
       `;
@@ -780,14 +783,14 @@ export class MenuAndSettingsController {
         </div>
         <div class="rpg-row" data-meta-key="worldSeed">
           <span class="rpg-row-label">Hạt Giống Mỏ: #${gameState.state.worldSeed}</span>
-          <button class="small-btn green" id="btn-new-seed">🎲 Tạo Mỏ Mới</button>
+          <button class="small-btn green" id="btn-new-seed">${svgIcon('dice')} Tạo Mỏ Mới</button>
         </div>
         <button class="rpg-action-row accent" data-meta-key="returnMenu" id="btn-return-main-menu">
-          <span>🏠 Lưu &amp; Quay Về Menu Chính</span>
-          <span>Menu ➔</span>
+          <span>${svgIcon('home')} Lưu &amp; Quay Về Menu Chính</span>
+          <span>Menu ${svgIcon('arrow_right')}</span>
         </button>
         <button class="rpg-action-row danger" data-meta-key="resetData" id="btn-reset-data">
-          <span>🗑️ Đặt Lại Toàn Bộ Dữ Liệu Chơi</span>
+          <span>${svgIcon('trash')} Đặt Lại Toàn Bộ Dữ Liệu Chơi</span>
           <span>Xóa Lưu</span>
         </button>
       `;
@@ -901,7 +904,7 @@ export class MenuAndSettingsController {
       gameState.resetHudLayout();
       this.applyHudLayout();
       this.renderSettings();
-      this.onShowToast?.('↺ Đã đặt lại toàn bộ vị trí & cỡ nút mặc định!', '#34D399');
+      this.onShowToast?.(`${svgIcon('reset')} Đã đặt lại toàn bộ vị trí & cỡ nút mặc định!`, '#34D399');
     });
 
     document.getElementById('set-player-name')?.addEventListener('change', (e) => {
@@ -923,12 +926,20 @@ export class MenuAndSettingsController {
       this.openMainMenu();
     });
 
-    document.getElementById('btn-reset-data')?.addEventListener('click', () => {
-      if (window.confirm('Bạn có chắc muốn xóa toàn bộ dữ liệu (Vàng, Nợ, Quặng, Vũ khí, Nâng cấp) và chơi lại từ đầu?')) {
+    document.getElementById('btn-reset-data')?.addEventListener('click', async () => {
+      const confirmed = this.onConfirmContract
+        ? await this.onConfirmContract({
+            title: 'Xóa Toàn Bộ Dữ Liệu Xưởng Rèn',
+            body: 'Bạn có chắc muốn xóa toàn bộ dữ liệu (Vàng, Nợ, Quặng, Vũ khí, Nâng cấp) và ký lại khế ước từ đầu?',
+            confirmText: 'Xóa & Chơi Lại',
+            cancelText: 'Giữ Lại',
+          })
+        : false;
+      if (confirmed) {
         this.onResetWorldRequested?.(true);
         this.settingsModal?.classList.add('hidden');
         this.controller.setModalOpen(false);
-        this.onShowToast?.('Đã đặt lại toàn bộ dữ liệu!', '#60A5FA');
+        this.onShowToast?.(`${svgIcon('trash')} Đã đặt lại toàn bộ dữ liệu!`, '#60A5FA');
       }
     });
   }
@@ -1070,19 +1081,19 @@ export class MenuAndSettingsController {
       gameState.resetHudLayout(this.selectedHudId);
       this.applyHudLayout();
       this._selectHudEditorItem(this.selectedHudId);
-      this.onShowToast?.(`↺ Đã đặt lại ${HUD_LABELS[this.selectedHudId] || 'nút'}!`, '#38BDF8');
+      this.onShowToast?.(`${svgIcon('reset')} Đã đặt lại ${HUD_LABELS[this.selectedHudId] || 'nút'}!`, '#38BDF8');
     });
 
     document.getElementById('btn-hud-reset-all')?.addEventListener('click', () => {
       gameState.resetHudLayout();
       this.applyHudLayout();
       this._selectHudEditorItem(this.selectedHudId);
-      this.onShowToast?.('↺ Đã đưa toàn bộ nút về vị trí mặc định!', '#38BDF8');
+      this.onShowToast?.(`${svgIcon('reset')} Đã đưa toàn bộ nút về vị trí mặc định!`, '#38BDF8');
     });
 
     document.getElementById('btn-hud-save-exit')?.addEventListener('click', () => {
       this.closeHudEditor(true);
-      this.onShowToast?.('✓ Đã lưu bố cục nút HUD!', '#34D399');
+      this.onShowToast?.(`${svgIcon('check')} Đã lưu bố cục nút HUD!`, '#34D399');
     });
   }
 }

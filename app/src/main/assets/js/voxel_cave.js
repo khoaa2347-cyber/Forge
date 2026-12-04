@@ -760,11 +760,11 @@ function computeGeologicalVertexColor(tierNum, wx, wy, wz, groundY, seedNum, lav
     g = 0.16 * pulse;
     b = 0.48 * pulse;
   } else if (tierNum === 1) {
-    // Stone grey + warm cobblestone variation
-    const base = 0.40 + nMacro * 0.16 + (nGrain - 0.5) * 0.08;
-    r = base * (nPatch > 0.56 ? 1.05 : 0.97);
-    g = base * 0.98;
-    b = base * (nPatch > 0.56 ? 0.94 : 1.03);
+    // Darker damp cavern stone with subtle slate/cobble grain
+    const base = 0.21 + nMacro * 0.09 + (nGrain - 0.5) * 0.05;
+    r = base * (nPatch > 0.56 ? 1.03 : 0.96);
+    g = base * 0.97;
+    b = base * (nPatch > 0.56 ? 0.93 : 1.02);
   } else if (tierNum === 2) {
     // Mineral Strata: Granite (rose-rust), Diorite (light cream-grey), Andesite (cool dark grey)
     if (nMacro < 0.36) {
@@ -831,11 +831,11 @@ function computeGeologicalVertexColor(tierNum, wx, wy, wz, groundY, seedNum, lav
     }
   }
 
-  // Subtle floor-vs-wall shading contrast so slopes read crisply
+  // Darken damp cave floor slightly so terrain depth & shadows read naturally
   if (wy <= groundY + 0.35) {
-    r *= 1.07;
-    g *= 1.07;
-    b *= 1.07;
+    r *= 0.8;
+    g *= 0.8;
+    b *= 0.8;
   }
 
   return [Math.min(1, Math.max(0, r)), Math.min(1, Math.max(0, g)), Math.min(1, Math.max(0, b))];

@@ -1,5 +1,6 @@
 import { sound } from './audio.js';
 import { EXPLORATION_SHOP, MINE_TIERS, ORES, ORE_MAP, RARITIES, UPGRADE_DEFS } from './data.js';
+import { hydrateSvgSlots, svgIcon } from './icons.js';
 import { gameState } from './state.js';
 import { renderCaveMinimap } from './voxel_cave.js';
 
@@ -63,6 +64,15 @@ export class GameUI {
     this.interactBtn = document.getElementById('btn-interact');
     this.floatContainer = document.getElementById('floating-popups');
     this.toastEl = document.getElementById('toast-banner');
+    this.dangerVignette = document.getElementById('danger-vignette');
+    this.dangerAlertBanner = document.getElementById('danger-alert-banner');
+    this.dangerAlertText = document.getElementById('danger-alert-text');
+
+    this.confirmModal = document.getElementById('confirm-modal');
+    this.confirmTitle = document.getElementById('confirm-modal-title');
+    this.confirmBody = document.getElementById('confirm-modal-body');
+    this.confirmOkBtn = document.getElementById('btn-confirm-ok');
+    this.confirmCancelBtn = document.getElementById('btn-confirm-cancel');
 
     this.genericModal = document.getElementById('generic-modal');
     this.genericTitle = document.getElementById('generic-modal-title');
@@ -72,7 +82,10 @@ export class GameUI {
     this.menuController = null;
     this.activeModalName = null;
     this.toastTimer = null;
+    this.dangerTimer = null;
+    this.lastDangerSoundMs = 0;
 
+    hydrateSvgSlots(document);
     this._bindButtons();
     this.refreshHUD();
     gameState.subscribe(() => this.refreshHUD());
@@ -117,7 +130,6 @@ export class GameUI {
   }
 
   _bindButtons() {
-    // Tactile bold-dark press feedback for all HUD & action buttons
     document.querySelectorAll('.act-btn, .hud-btn').forEach((btn) => {
       const down = () => btn.classList.add('pressed');
       const up = () => btn.classList.remove('pressed');
@@ -136,7 +148,7 @@ export class GameUI {
           this.controller.refreshViewmodel();
           this.controller.refreshLeftHandViewmodel();
           this.refreshHUD();
-          this.showToast(`🎒 Đã cất ${res.label} vào Balo!`, '#34D399');
+          this.showToast(`${svgIcon('bag')} Đã cất ${res.label} vào Balo!`, '#34D399');
           return;
         }
       }
@@ -154,7 +166,6 @@ export class GameUI {
     document.getElementById('btn-close-enhance')?.addEventListener('click', () => this.forgeUI.closeEnhance());
     document.getElementById('btn-close-settings')?.addEventListener('click', () => this.closeAllModals());
 
-    // Mobile action buttons
     const mineBtn = document.getElementById('btn-mine');
     mineBtn?.addEventListener('pointerdown', (e) => {
       if (this.menuController?.isEditingHud) return;
@@ -214,20 +225,19 @@ export class GameUI {
     if (this.seedEl) this.seedEl.textContent = `#${st.worldSeed}`;
 
     const consLabels = {
-      oil_bottle: '🛢️ Chai Dầu Lửa',
-      lantern: '🏮 Đèn Dầu',
-      glowstick: '🪄 Gậy Sáng',
+      oil_bottle: `${svgIcon('oil')} Chai Dầu Lửa`,
+      lantern: `${svgIcon('lantern')} Đèn Dầu`,
+      glowstick: `${svgIcon('glowstick')} Gậy Sáng`,
     };
-    const toolNames = {
-      pickaxe: '⛏️ Cuốc Đào',
-      hammer: '🔨 Búa Rèn',
-      weapon: '⚔️ Trang Bị',
-      ore: `🧱 ${ORE_MAP[st.heldOreId]?.name || 'Quặng Thô'}`,
-      consumable: consLabels[st.heldConsumableId] || '🎒 Vật Phẩm',
+    const toolHtml = {
+      pickaxe: `${svgIcon('pickaxe')} Cuốc Đào`,
+      hammer: `${svgIcon('hammer')} Búa Rèn`,
+      weapon: `${svgIcon('sword')} Trang Bị`,
+      ore: `${svgIcon('ore')} ${ORE_MAP[st.heldOreId]?.name || 'Quặng Thô'}`,
+      consumable: consLabels[st.heldConsumableId] || `${svgIcon('bag')} Vật Phẩm`,
     };
-    if (this.toolEl) this.toolEl.textContent = toolNames[st.heldTool] || '⛏️ Cuốc Đào';
+    if (this.toolEl) this.toolEl.innerHTML = toolHtml[st.heldTool] || `${svgIcon('pickaxe')} Cuốc Đào`;
 
-    // Quick-stow Bag highlight & Throw button visibility
     const stowable = gameState.isHoldingStowableItem();
     if (this.bagBtn) {
       if (this.bagBtnLabel) {
@@ -239,7 +249,6 @@ export class GameUI {
       this.throwBtn.classList.toggle('hidden', !gameState.isHoldingThrowableItem());
     }
 
-    // Mobile left-hand & Use Item labels
     const ex = st.exploration || {};
     const hasAnyLeft = Boolean(ex.hasLantern || ex.glowsticks > 0);
     if (this.swapLeftBtn) {
@@ -270,7 +279,6 @@ export class GameUI {
     this.survivalHud.classList.toggle('hidden', !showHud);
     if (!showHud) return;
 
-    // Oxygen pill
     const maxO2 = gameState.getMaxOxygenSec();
     const curO2 = this.controller ? this.controller.oxygenRemaining : maxO2;
     const needsO2 = inMine && this.world.activeTier >= 2;
@@ -284,7 +292,6 @@ export class GameUI {
       this.oxyPill.classList.toggle('low', isLow);
     }
 
-    // Lantern fuel pill
     if (this.lanternPill) {
       this.lanternPill.classList.toggle('hidden', !ex.hasLantern);
       if (ex.hasLantern) {
@@ -296,20 +303,19 @@ export class GameUI {
       }
     }
 
-    // Left hand pill
     if (this.leftHandPill && this.leftHandText) {
       const hasAny = Boolean(ex.hasLantern || ex.glowsticks > 0);
       this.leftHandPill.classList.toggle('hidden', !hasAny);
       if (hasAny) {
         const rightLantern = st.heldTool === 'consumable' && st.heldConsumableId === 'lantern';
         if (ex.leftHandItem === 'lantern' && ex.hasLantern) {
-          this.leftHandText.textContent = rightLantern
-            ? '🤛 Tay trái: (Đèn đang cầm tay phải)'
-            : '🤛 Tay trái: 🏮 Đèn Dầu [F đổi]';
+          this.leftHandText.innerHTML = rightLantern
+            ? `${svgIcon('lefthand')} Tay trái: (Đèn đang cầm tay phải)`
+            : `${svgIcon('lefthand')} Tay trái: ${svgIcon('lantern')} Đèn Dầu [F đổi]`;
         } else if (ex.leftHandItem === 'glowstick' && ex.glowsticks > 0) {
-          this.leftHandText.textContent = `🤛 Tay trái: 🪄 Gậy Sáng (x${ex.glowsticks}) [G dùng]`;
+          this.leftHandText.innerHTML = `${svgIcon('lefthand')} Tay trái: ${svgIcon('glowstick')} Gậy Sáng (x${ex.glowsticks}) [G dùng]`;
         } else {
-          this.leftHandText.textContent = '🤛 Tay trái: Trống';
+          this.leftHandText.innerHTML = `${svgIcon('lefthand')} Tay trái: Trống`;
         }
       }
     }
@@ -318,7 +324,9 @@ export class GameUI {
   updateTargetHUD(target, inMine) {
     const tierCfg = MINE_TIERS[(this.world.activeTier || gameState.state.activeMineTier) - 1] || MINE_TIERS[0];
     if (this.zoneEl) {
-      this.zoneEl.textContent = inMine ? `⛏️ ${tierCfg.name}` : '🔥 Xưởng Rèn';
+      this.zoneEl.innerHTML = inMine
+        ? `${svgIcon('pickaxe')} ${tierCfg.name}`
+        : `${svgIcon('flame')} Xưởng Rèn`;
     }
 
     if (!target) {
@@ -333,11 +341,11 @@ export class GameUI {
 
     if (target.type === 'rock') {
       const r = target.rock;
-      this.targetTitle.textContent = `🪨 Ổ Quặng Tầng ${r.tier}`;
+      this.targetTitle.innerHTML = `${svgIcon('ore')} Ổ Quặng Tầng ${r.tier}`;
       this.targetHpWrap.classList.remove('hidden');
       const pct = Math.max(0, Math.min(100, (r.hp / r.maxHp) * 100));
       this.targetHpFill.style.width = `${pct}%`;
-      this.targetHint.textContent = `HP: ${Math.ceil(r.hp)} / ${r.maxHp} • Chạm [ĐẬP]`;
+      this.targetHint.textContent = `HP: ${Math.ceil(r.hp)} / ${r.maxHp} • Chạm [ĐÀO]`;
       this.interactBtn?.classList.remove('pulse');
     } else if (target.type === 'interactable') {
       const inter = target.interactable;
@@ -362,8 +370,8 @@ export class GameUI {
       el.style.borderColor = r.border;
       el.style.background = r.bg;
       el.style.top = `${36 + idx * 7}%`;
-      el.textContent = droppedOnGround
-        ? `🪨 Rơi: ${ore.name} (${r.label})`
+      el.innerHTML = droppedOnGround
+        ? `${svgIcon('ore')} Rơi: ${ore.name} (${r.label})`
         : `+1 ${ore.name} (${r.label})`;
       this.floatContainer.appendChild(el);
       setTimeout(() => el.remove(), 1450);
@@ -373,21 +381,104 @@ export class GameUI {
     else if (hasRare) sound.playRareChime(false);
   }
 
-  showToast(msg, color = '#FBBF24') {
+  showToast(msg, colorOrTone = '#FBBF24') {
     if (!this.toastEl) return;
-    this.toastEl.textContent = msg;
-    this.toastEl.style.borderColor = color;
-    this.toastEl.classList.remove('hidden');
+    const c = String(colorOrTone || '').toLowerCase();
+    const isDanger = c === 'danger' || c === '#ef4444' || c === '#f87171';
+    const isWarn = c === 'warn' || c === '#fbbf24' || c === '#fb923c' || c === '#f59e0b';
+
+    this.toastEl.classList.remove('hidden', 'toast-danger', 'toast-warn', 'toast-mist-in');
+    if (isDanger) this.toastEl.classList.add('toast-danger');
+    else if (isWarn) this.toastEl.classList.add('toast-warn');
+
+    this.toastEl.innerHTML = `<span class="toast-typewriter">${msg}</span>`;
+    void this.toastEl.offsetWidth;
+    this.toastEl.classList.add('toast-mist-in');
+
     clearTimeout(this.toastTimer);
     this.toastTimer = setTimeout(() => {
       this.toastEl.classList.add('hidden');
-    }, 2800);
+      this.toastEl.classList.remove('toast-mist-in');
+    }, 2700);
+  }
+
+  triggerDangerAlert(msg, severity = 'danger', durationMs = 2400) {
+    if (!this.dangerVignette || !this.dangerAlertBanner || !this.dangerAlertText) return;
+    const isWarn = severity === 'warn';
+    const isStinger = severity === 'stinger' || severity === 'shatter';
+
+    this.dangerVignette.classList.remove('hidden', 'warn', 'active');
+    if (isWarn) this.dangerVignette.classList.add('warn');
+    void this.dangerVignette.offsetWidth;
+    this.dangerVignette.classList.add('active');
+
+    this.dangerAlertBanner.classList.remove('hidden', 'warn');
+    if (isWarn) this.dangerAlertBanner.classList.add('warn');
+    this.dangerAlertText.textContent = msg;
+    void this.dangerAlertBanner.offsetWidth;
+
+    const now = performance.now();
+    if (now - this.lastDangerSoundMs > 850) {
+      this.lastDangerSoundMs = now;
+      if (isStinger) sound.playHorrorStinger();
+      else sound.playHeartbeatWarn();
+    }
+
+    clearTimeout(this.dangerTimer);
+    this.dangerTimer = setTimeout(() => {
+      this.dangerVignette?.classList.add('hidden');
+      this.dangerVignette?.classList.remove('active', 'warn');
+      this.dangerAlertBanner?.classList.add('hidden');
+    }, durationMs);
+  }
+
+  showConfirmContract({
+    title = 'Xác Nhận Khế Ước',
+    body = '',
+    confirmText = 'Đóng Dấu Xác Nhận',
+    cancelText = 'Hủy Bỏ',
+  }) {
+    return new Promise((resolve) => {
+      if (!this.confirmModal || !this.confirmOkBtn || !this.confirmCancelBtn) {
+        resolve(false);
+        return;
+      }
+      if (this.confirmTitle) this.confirmTitle.textContent = title;
+      if (this.confirmBody) this.confirmBody.textContent = body;
+      this.confirmOkBtn.textContent = confirmText;
+      this.confirmCancelBtn.textContent = cancelText;
+      this.confirmModal.classList.remove('hidden');
+
+      const cleanup = (result) => {
+        this.confirmModal.classList.add('hidden');
+        this.confirmOkBtn.removeEventListener('click', onOk);
+        this.confirmCancelBtn.removeEventListener('click', onCancel);
+        this.confirmModal.removeEventListener('click', onBackdrop);
+        resolve(result);
+      };
+      const onOk = () => {
+        sound.playUiSelect();
+        cleanup(true);
+      };
+      const onCancel = () => {
+        sound.playUiSelect();
+        cleanup(false);
+      };
+      const onBackdrop = (e) => {
+        if (e.target === this.confirmModal) onCancel();
+      };
+
+      this.confirmOkBtn.addEventListener('click', onOk);
+      this.confirmCancelBtn.addEventListener('click', onCancel);
+      this.confirmModal.addEventListener('click', onBackdrop);
+    });
   }
 
   isAnyModalOpen() {
     return (
       !this.genericModal.classList.contains('hidden') ||
       !this.settingsModal.classList.contains('hidden') ||
+      !this.confirmModal?.classList.contains('hidden') ||
       !document.getElementById('forge-modal').classList.contains('hidden') ||
       !document.getElementById('enhance-modal').classList.contains('hidden') ||
       Boolean(this.menuController?.isEditingHud) ||
@@ -405,6 +496,7 @@ export class GameUI {
     const enhanceOpen = !document.getElementById('enhance-modal')?.classList.contains('hidden');
     this.genericModal.classList.add('hidden');
     this.settingsModal.classList.add('hidden');
+    this.confirmModal?.classList.add('hidden');
     if (this.menuController?.isEditingHud) {
       this.menuController.closeHudEditor(false);
     }
@@ -445,7 +537,8 @@ export class GameUI {
       lost.length > 0
         ? `Rơi mất: ${lost.map((l) => `${l.count} ${l.ore?.name || ''}`).join(', ')}`
         : 'Hãy nâng cấp Bình Oxy ở quầy Ông Chủ Nợ!';
-    this.showToast(`💀 HẾT OXY! Được đưa khẩn cấp về Xưởng Rèn! (${lostText})`, '#EF4444');
+    this.triggerDangerAlert('CẠN KIỆT OXY — BÓNG TỐI ĐANG NUỐT CHỬNG!', 'stinger', 3000);
+    this.showToast(`${svgIcon('skull')} HẾT OXY! Được đưa khẩn cấp về Xưởng Rèn (${lostText})`, '#EF4444');
     this.refreshHUD();
   }
 
@@ -465,7 +558,7 @@ export class GameUI {
       this.controller.refreshViewmodel();
       this.controller.refreshLeftHandViewmodel();
       this.refreshHUD();
-      this.showToast(`✋ Đã cầm ${pickRes.label}! ([Balo] để cất • [X / Ném] để thả)`, '#34D399');
+      this.showToast(`${svgIcon('hand')} Đã cầm ${pickRes.label} ([Balo] để cất • [X / Ném] để thả)`, '#34D399');
       return;
     }
 
@@ -476,7 +569,9 @@ export class GameUI {
       const curFloor = this.world.inMine ? this.world.activeTier : 0;
       if (targetFloor === curFloor) {
         this.showToast(
-          targetFloor === 0 ? '🔥 Bạn đang ở Xưởng Rèn rồi!' : `⛏️ Bạn đang ở Hầm Mỏ Tầng ${targetFloor}!`,
+          targetFloor === 0
+            ? `${svgIcon('flame')} Bạn đang ở Xưởng Rèn rồi!`
+            : `${svgIcon('pickaxe')} Bạn đang ở Hầm Mỏ Tầng ${targetFloor}!`,
           '#38BDF8'
         );
         return;
@@ -495,7 +590,7 @@ export class GameUI {
       if (unlockRes.ok) {
         sound.playEnhanceSuccess(3);
         this.world.refreshElevatorConsole();
-        this.showToast(`🎉 Đã mở khóa Tầng ${targetFloor}! Đang khởi hành...`, '#34D399');
+        this.showToast(`${svgIcon('sparkles')} Đã mở khóa Tầng ${targetFloor}! Đang khởi hành...`, '#34D399');
         this.startElevatorTravel(targetFloor);
       } else {
         this.showToast(unlockRes.reason, '#F87171');
@@ -523,7 +618,10 @@ export class GameUI {
         if (reward.ores?.length) {
           this.spawnOrePopups(reward.ores);
         }
-        this.showToast(`🗝️ MỞ RƯƠNG DI TÍCH! Nhận +${reward.goldBonus.toLocaleString()} G & ${reward.ores.length} quặng quý!`, '#FBBF24');
+        this.showToast(
+          `${svgIcon('chest')} MỞ RƯƠNG DI TÍCH! Nhận +${reward.goldBonus.toLocaleString()} G & ${reward.ores.length} quặng quý!`,
+          '#FBBF24'
+        );
         this.refreshHUD();
       }
       return;
@@ -562,7 +660,7 @@ export class GameUI {
     this.closeAllModals();
     this.controller.setModalOpen(true);
     this.activeModalName = 'multiplayer';
-    this.genericTitle.textContent = '🌐 Phòng Chơi Mạng P2P';
+    this.genericTitle.innerHTML = `${svgIcon('globe')} Phòng Chơi Mạng P2P`;
     this.genericModal.classList.remove('hidden');
     this.menuController.renderMultiplayerPanel(this.genericBody, false);
   }
@@ -571,7 +669,7 @@ export class GameUI {
   openDebtCollector(highlightId = null, tab = 'debt') {
     this.controller.setModalOpen(true);
     this.activeModalName = 'debt';
-    this.genericTitle.textContent = '💰 Quầy Ông Chủ Nợ & Đồ Thám Hiểm Mỏ';
+    this.genericTitle.innerHTML = `${svgIcon('gold')} Quầy Ông Chủ Nợ &amp; Đồ Thám Hiểm Mỏ`;
     this.genericModal.classList.remove('hidden');
 
     const st = gameState.state;
@@ -581,8 +679,8 @@ export class GameUI {
 
     const tabsHtml = `
       <div class="rack-tabs" style="margin-bottom:8px">
-        <button class="tab-pill ${tab === 'debt' ? 'active' : ''}" id="tab-owner-debt">💰 Trả Nợ & Bán Đồ</button>
-        <button class="tab-pill ${tab === 'shop' ? 'active' : ''}" id="tab-owner-shop">🧭 Đồ Thám Hiểm Mỏ</button>
+        <button class="tab-pill ${tab === 'debt' ? 'active' : ''}" id="tab-owner-debt">${svgIcon('debt')} Trả Nợ &amp; Bán Đồ</button>
+        <button class="tab-pill ${tab === 'shop' ? 'active' : ''}" id="tab-owner-shop">${svgIcon('lantern')} Đồ Thám Hiểm Mỏ</button>
       </div>
     `;
 
@@ -598,8 +696,8 @@ export class GameUI {
         ${tabsHtml}
         <div class="debt-header-card">
           <div>
-            <div class="muted-text">Vàng hiện có: <strong style="color:#FBBF24">${st.gold.toLocaleString()} G</strong></div>
-            <div class="muted-text">Oxy hiện tại: <strong style="color:#34D399">${maxO2Min} phút / lần lặn (Tầng 2-5)</strong></div>
+            <div class="muted-text">Vàng hiện có: <strong style="color:#92400E">${st.gold.toLocaleString()} G</strong></div>
+            <div class="muted-text">Oxy hiện tại: <strong style="color:#166534">${maxO2Min} phút / lần lặn (Tầng 2-5)</strong></div>
           </div>
           <div class="muted-text" style="text-align:right">
             Phím <strong>[F]</strong> đổi tay trái • Phím <strong>[G]</strong> / Chuột phải ném Gậy Sáng
@@ -609,13 +707,13 @@ export class GameUI {
         <div class="shop-grid">
           <div class="shop-card">
             <div>
-              <strong>🏮 Đèn Dầu Thám Hiểm</strong>
+              <strong>${svgIcon('lantern')} Đèn Dầu Thám Hiểm</strong>
               <div class="muted-text">Tự động cầm tay trái khi xuống mỏ. Tỏa ánh sáng ấm áp, tối đa 5 phút (300s).</div>
               <div class="up-bonus">${ex.hasLantern ? `Đã sở hữu • Dầu: ${formatMmSs(ex.lanternFuelSec)} / 05:00` : 'Chưa sở hữu • Giá cố định: 6,000 G'}</div>
             </div>
             ${
               ex.hasLantern
-                ? `<button class="small-btn cyan" id="btn-equip-lantern">${ex.leftHandItem === 'lantern' ? '✓ Đang Cầm Tay Trái' : 'Cầm Lên Tay Trái'}</button>`
+                ? `<button class="small-btn cyan" id="btn-equip-lantern">${ex.leftHandItem === 'lantern' ? `${svgIcon('check')} Đang Cầm Tay Trái` : 'Cầm Lên Tay Trái'}</button>`
                 : `<button class="small-btn ${st.gold >= EXPLORATION_SHOP.LANTERN_COST ? 'amber' : ''}" id="btn-buy-lantern" ${
                     st.gold < EXPLORATION_SHOP.LANTERN_COST ? 'disabled' : ''
                   }>Mua Đèn Dầu (${EXPLORATION_SHOP.LANTERN_COST.toLocaleString()} G)</button>`
@@ -624,7 +722,7 @@ export class GameUI {
 
           <div class="shop-card">
             <div>
-              <strong>🛢️ Dầu Lửa Đèn (Châm / Chai Cầm Tay)</strong>
+              <strong>${svgIcon('oil')} Dầu Lửa Đèn (Châm / Chai Cầm Tay)</strong>
               <div class="muted-text">Châm trực tiếp +3 phút (180s) vào đèn hoặc mua Chai Dầu bỏ túi (hiện có: x${ex.oilBottles || 0} chai).</div>
               <div class="up-bonus">Đã mua ${ex.oilRefillCount} lần • Giá hiện tại: ${oilCost.toLocaleString()} G</div>
             </div>
@@ -640,8 +738,8 @@ export class GameUI {
 
           <div class="shop-card">
             <div>
-              <strong>🪄 Gậy Phát Sáng (Glowstick)</strong>
-              <div class="muted-text">Cắm lên vách gần hoặc ném xa để chiếu sáng & đánh dấu đường vĩnh viễn. Giá tăng +200 G/lần.</div>
+              <strong>${svgIcon('glowstick')} Gậy Phát Sáng (Glowstick)</strong>
+              <div class="muted-text">Cắm lên vách gần hoặc ném xa để chiếu sáng &amp; đánh dấu đường vĩnh viễn. Giá tăng +200 G/lần.</div>
               <div class="up-bonus">Trong túi: <strong>x${ex.glowsticks} gậy</strong> • Giá tiếp: ${glowCost.toLocaleString()} G</div>
             </div>
             <button class="small-btn ${st.gold >= glowCost ? 'cyan' : ''}" id="btn-buy-glow" ${
@@ -651,18 +749,18 @@ export class GameUI {
 
           <div class="shop-card">
             <div>
-              <strong>🫁 Nâng Cấp Bình Oxy</strong>
+              <strong>${svgIcon('oxygen')} Nâng Cấp Bình Oxy</strong>
               <div class="muted-text">Tăng thời gian chịu đựng thiếu khí ở Tầng 2 đến Tầng 5 (Mặc định: 2 phút).</div>
               <div class="up-bonus">
                 Cấp hiện tại: <strong>${ex.oxygenLevel}/4 (${maxO2Min} phút)</strong>
-                <div style="font-size:11px;color:#94a3b8;margin-top:2px">
+                <div style="font-size:11px;color:#cbbda6;margin-top:2px">
                   Lv1: 5p (3,000) • Lv2: 10p (45,000) • Lv3: 15p (150,000) • Lv4: 20p (500,000)
                 </div>
               </div>
             </div>
             <button class="small-btn ${nextO2 && st.gold >= nextO2.cost ? 'amber' : ''}" id="btn-buy-o2" ${
               !nextO2 || st.gold < nextO2.cost ? 'disabled' : ''
-            }>${nextO2 ? `Nâng ${nextO2.label} (${nextO2.cost.toLocaleString()} G)` : '✓ ĐÃ ĐẠT CẤP 4 TỐI ĐA'}</button>
+            }>${nextO2 ? `Nâng ${nextO2.label} (${nextO2.cost.toLocaleString()} G)` : `${svgIcon('check')} ĐÃ ĐẠT CẤP 4 TỐI ĐA`}</button>
           </div>
         </div>
       `;
@@ -675,7 +773,7 @@ export class GameUI {
         if (res.ok) {
           sound.playCoins();
           this.controller.refreshLeftHandViewmodel();
-          this.showToast('🏮 Đã mua Đèn Dầu! Tự động thắp sáng khi xuống hầm mỏ!', '#FBBF24');
+          this.showToast(`${svgIcon('lantern')} Đã mua Đèn Dầu! Tự động thắp sáng khi xuống hầm mỏ!`, '#FBBF24');
           this.openDebtCollector(highlightId, 'shop');
         } else {
           this.showToast(res.reason, '#F87171');
@@ -695,7 +793,7 @@ export class GameUI {
         if (res.ok) {
           sound.playLanternClick();
           this.controller.refreshLeftHandViewmodel();
-          this.showToast(`🛢️ Đã châm dầu! Thời lượng đèn: ${formatMmSs(res.fuel)}`, '#34D399');
+          this.showToast(`${svgIcon('oil')} Đã châm dầu! Thời lượng đèn: ${formatMmSs(res.fuel)}`, '#34D399');
           this.openDebtCollector(highlightId, 'shop');
         } else {
           this.showToast(res.reason, '#F87171');
@@ -706,7 +804,7 @@ export class GameUI {
         const res = gameState.buyOilBottle();
         if (res.ok) {
           sound.playCoins();
-          this.showToast(`🛢️ Đã mua Chai Dầu Lửa! (Trong túi: x${res.count} — có thể cầm tay trong Balo)`, '#FBBF24');
+          this.showToast(`${svgIcon('oil')} Đã mua Chai Dầu Lửa! (Trong túi: x${res.count} — có thể cầm tay trong Balo)`, '#FBBF24');
           this.openDebtCollector(highlightId, 'shop');
         } else {
           this.showToast(res.reason, '#F87171');
@@ -718,7 +816,7 @@ export class GameUI {
         if (res.ok) {
           sound.playCoins();
           this.controller.refreshLeftHandViewmodel();
-          this.showToast(`🪄 Đã mua Gậy Phát Sáng (hiện có ${res.count})!`, '#22D3EE');
+          this.showToast(`${svgIcon('glowstick')} Đã mua Gậy Phát Sáng (hiện có ${res.count})!`, '#22D3EE');
           this.openDebtCollector(highlightId, 'shop');
         } else {
           this.showToast(res.reason, '#F87171');
@@ -730,7 +828,7 @@ export class GameUI {
         if (res.ok) {
           sound.playEnhanceSuccess(3);
           this.controller.refillOxygen();
-          this.showToast(`🫁 Đã nâng cấp lên ${res.upgrade.label}!`, '#34D399');
+          this.showToast(`${svgIcon('oxygen')} Đã nâng cấp lên ${res.upgrade.label}!`, '#34D399');
           this.openDebtCollector(highlightId, 'shop');
         } else {
           this.showToast(res.reason, '#F87171');
@@ -744,19 +842,19 @@ export class GameUI {
       <div class="debt-header-card">
         <div>
           <div class="muted-text">${ms.title}</div>
-          <h3 style="color:#FBBF24">Nợ Còn Lại: ${st.debtRemaining.toLocaleString()} / ${ms.amount.toLocaleString()} G</h3>
+          <h3>Nợ Còn Lại: ${st.debtRemaining.toLocaleString()} / ${ms.amount.toLocaleString()} G</h3>
           <div class="heat-gauge-wrap" style="height:18px;margin-top:6px">
-            <div class="heat-gauge-fill" style="width:${pct}%;background:linear-gradient(90deg,#10B981,#FBBF24)"></div>
+            <div class="heat-gauge-fill" style="width:${pct}%;background:linear-gradient(90deg,#166534,#B8860B)"></div>
             <span class="heat-gauge-label">${pct}%</span>
           </div>
         </div>
         <div class="debt-pay-box">
           <span>Vàng hiện có: <strong>${st.gold.toLocaleString()} G</strong></span>
-          <button class="small-btn green" id="btn-pay-cash" ${st.gold <= 0 ? 'disabled' : ''}>💸 Trả Hết Bằng Vàng</button>
+          <button class="small-btn green" id="btn-pay-cash" ${st.gold <= 0 ? 'disabled' : ''}>${svgIcon('gold')} Trả Hết Bằng Vàng</button>
         </div>
       </div>
 
-      <h4 style="margin:10px 0 6px">Bán Vũ Khí / Giáp trong Túi (${st.inventory.length})</h4>
+      <h4 style="margin:10px 0 6px;font-family:'Cinzel',serif;color:#f6dfab">Bán Vũ Khí / Giáp trong Túi (${st.inventory.length})</h4>
       <div class="cards-list">
         ${
           st.inventory.length === 0
@@ -795,9 +893,9 @@ export class GameUI {
         this.world.refreshDebtSign();
         if (res.debtCleared) {
           sound.playEnhanceSuccess(5);
-          this.showToast('🎉 ĐÃ TRẢ XONG MỐC NỢ! Mở khóa Khế Ước mới!', '#34D399');
+          this.showToast(`${svgIcon('sparkles')} ĐÃ TRẢ XONG MỐC NỢ! Mở khóa Khế Ước mới!`, '#34D399');
         } else {
-          this.showToast(`Đã trả ${res.paid.toLocaleString()} G tiền nợ!`, '#34D399');
+          this.showToast(`${svgIcon('gold')} Đã trả ${res.paid.toLocaleString()} G tiền nợ!`, '#34D399');
         }
         this.openDebtCollector(null, 'debt');
       }
@@ -812,8 +910,8 @@ export class GameUI {
           this.controller.refreshViewmodel();
           this.showToast(
             res.debtCleared
-              ? `🎉 ĐÃ XÓA SẠCH NỢ! Mở khóa khế ước mới (+${res.value.toLocaleString()} G)`
-              : `Đã trừ ${res.value.toLocaleString()} G vào tiền nợ!`,
+              ? `${svgIcon('sparkles')} ĐÃ XÓA SẠCH NỢ! Mở khóa khế ước mới (+${res.value.toLocaleString()} G)`
+              : `${svgIcon('debt')} Đã trừ ${res.value.toLocaleString()} G vào tiền nợ!`,
             '#34D399'
           );
           this.openDebtCollector(null, 'debt');
@@ -827,7 +925,7 @@ export class GameUI {
         if (res.ok) {
           sound.playCoins();
           this.controller.refreshViewmodel();
-          this.showToast(`Nhận được +${res.value.toLocaleString()} G!`, '#FBBF24');
+          this.showToast(`${svgIcon('gold')} Nhận được +${res.value.toLocaleString()} G!`, '#FBBF24');
           this.openDebtCollector(null, 'debt');
         }
       });
@@ -837,7 +935,7 @@ export class GameUI {
   // ============ BÀN NÂNG CẤP 4 CHỈ SỐ ============
   openUpgradeTable() {
     this.activeModalName = 'upgrade';
-    this.genericTitle.textContent = '⚒️ Bàn Nâng Cấp Chỉ Số Bản Thân';
+    this.genericTitle.innerHTML = `${svgIcon('anvil')} Bàn Nâng Cấp Chỉ Số Bản Thân`;
     this.genericModal.classList.remove('hidden');
 
     this.genericBody.innerHTML = `
@@ -870,7 +968,7 @@ export class GameUI {
         if (res.ok) {
           sound.playEnhanceSuccess(2);
           window.AndroidBridge?.vibrate?.(30, 150);
-          this.showToast(`Nâng cấp lên Cấp ${res.newLevel}!`, '#38BDF8');
+          this.showToast(`${svgIcon('upgrade')} Nâng cấp lên Cấp ${res.newLevel}!`, '#38BDF8');
           this.openUpgradeTable();
         } else {
           this.showToast(res.reason, '#F87171');
@@ -888,7 +986,7 @@ export class GameUI {
   openWallRack(rackIndex, highlightId = null) {
     this.controller.setModalOpen(true);
     this.activeModalName = 'rack';
-    this.genericTitle.textContent = `🏆 Giá Treo Vũ Khí Kỷ Niệm #${rackIndex + 1}`;
+    this.genericTitle.innerHTML = `${svgIcon('trophy')} Giá Treo Vũ Khí Kỷ Niệm #${rackIndex + 1}`;
     this.genericModal.classList.remove('hidden');
 
     const mounted = gameState.state.wallRacks[rackIndex];
@@ -899,7 +997,7 @@ export class GameUI {
         ${[0, 1, 2, 3, 4, 5]
           .map(
             (i) => `<button class="tab-pill ${i === rackIndex ? 'active' : ''}" data-switch-rack="${i}">
-              Giá #${i + 1} ${gameState.state.wallRacks[i] ? '★' : ''}
+              Giá #${i + 1} ${gameState.state.wallRacks[i] ? svgIcon('star') : ''}
             </button>`
           )
           .join('')}
@@ -909,9 +1007,11 @@ export class GameUI {
         mounted
           ? `
         <div class="mounted-card">
-          <h4>Đang Treo: ${mounted.name} ${mounted.enhanceLevel > 0 ? `+${mounted.enhanceLevel}` : ''}</h4>
-          <p class="muted-text">Công thức: ${mounted.oreSummary || mounted.oreIds.map((id) => ORE_MAP[id]?.name || id).join(', ')} • Hoàn Hảo: ${mounted.perfection}% • Giá: ${mounted.sellValue.toLocaleString()} G</p>
-          <button class="small-btn amber" id="btn-take-rack">⬇️ Lấy Xuống Túi Đồ</button>
+          <div>
+            <h4>Đang Treo: ${mounted.name} ${mounted.enhanceLevel > 0 ? `+${mounted.enhanceLevel}` : ''}</h4>
+            <p class="muted-text">Công thức: ${mounted.oreSummary || mounted.oreIds.map((id) => ORE_MAP[id]?.name || id).join(', ')} • Hoàn Hảo: ${mounted.perfection}% • Giá: ${mounted.sellValue.toLocaleString()} G</p>
+          </div>
+          <button class="small-btn amber" id="btn-take-rack">${svgIcon('arrow_down')} Lấy Xuống Túi Đồ</button>
         </div>
       `
           : `<p class="muted-text" style="margin:8px 0">Giá treo này đang trống. Chọn món đồ tâm đắc bên dưới để treo lên tường!</p>`
@@ -929,7 +1029,7 @@ export class GameUI {
                       <div class="muted-text">${it.oreSummary || ''}</div>
                       <div class="muted-text">Hoàn hảo: ${it.perfection}% • ${it.sellValue.toLocaleString()} G</div>
                     </div>
-                    <button class="small-btn green" data-mount-id="${it.id}">📌 Treo Lên Giá</button>
+                    <button class="small-btn green" data-mount-id="${it.id}">${svgIcon('pin')} Treo Lên Giá</button>
                   </div>`
                 )
                 .join('')
@@ -966,7 +1066,7 @@ export class GameUI {
     if (this.isElevatorTraveling) return;
     this.controller.setModalOpen(true);
     this.activeModalName = 'mine_gate';
-    this.genericTitle.textContent = '🛗 Thang Máy Hầm Mỏ & Bản Đồ 5 Tầng';
+    this.genericTitle.innerHTML = `${svgIcon('elevator')} Thang Máy Hầm Mỏ &amp; Bản Đồ 5 Tầng`;
     this.genericModal.classList.remove('hidden');
 
     const st = gameState.state;
@@ -990,10 +1090,10 @@ export class GameUI {
             this.world.inMine
               ? `<div class="item-row active-row" style="border-color:#F59E0B">
                   <div>
-                    <strong style="color:#FBBF24">🔥 Xưởng Rèn Mặt Đất</strong>
-                    <div class="muted-text">Quay về Lò Rèn để nấu quặng, bán đồ trả nợ & nạp đầy Oxy.</div>
+                    <strong style="color:#FBBF24">${svgIcon('flame')} Xưởng Rèn Mặt Đất</strong>
+                    <div class="muted-text">Quay về Lò Rèn để nấu quặng, bán đồ trả nợ &amp; nạp đầy Oxy.</div>
                   </div>
-                  <button class="small-btn amber" id="btn-elev-workshop">⬆️ Về Lò Rèn (5s)</button>
+                  <button class="small-btn amber" id="btn-elev-workshop">${svgIcon('arrow_up')} Về Lò Rèn (5s)</button>
                 </div>`
               : ''
           }
@@ -1009,7 +1109,7 @@ export class GameUI {
                   <div class="muted-text">Hiếm ${t.rarityWeights.rare}% | Thần thoại ${t.rarityWeights.mythic}%</div>
                 </div>
                 <div class="row-actions">
-                  <button class="small-btn" data-preview-tier="${t.tier}">🗺️ Bản Đồ</button>
+                  <button class="small-btn" data-preview-tier="${t.tier}">${svgIcon('map')} Bản Đồ</button>
                   ${
                     isHere
                       ? '<span class="lv-badge">ĐANG Ở ĐÂY</span>'
@@ -1028,7 +1128,7 @@ export class GameUI {
         </div>
 
         <div class="minimap-panel">
-          <strong style="color:#7DD3FC">🗺️ Bản Đồ Tầng ${viewTier} • 120×120 (Seed #${st.worldSeed})</strong>
+          <strong style="color:#f6dfab;display:inline-flex;align-items:center;gap:5px">${svgIcon('map')} Bản Đồ Tầng ${viewTier} • 120×120 (Seed #${st.worldSeed})</strong>
           <canvas id="elevator-minimap" width="240" height="240" class="minimap-canvas"></canvas>
           <div class="muted-text" style="text-align:center">
             Khám phá: <strong>${exploredPct}%</strong> • Ổ quặng: <strong>${aliveRocks}/${preview.rocks.length}</strong> (hồi 120s)
@@ -1037,13 +1137,13 @@ export class GameUI {
             Hốc Tím: <strong>${preview.caveData.geodes.length}</strong> • Rương Di Tích: <strong>${preview.caveData.chests.length}</strong>
           </div>
           <div class="minimap-legend">
-            <span>🟦 Thang máy</span>
-            <span>🟨 Bạn</span>
-            <span>🟩 Quặng</span>
-            <span>🟪 Hốc Tím</span>
-            <span>🟨 Rương</span>
-            <span>🩵 Gậy sáng</span>
-            ${viewTier === 5 ? '<span>🟧 Lava</span>' : ''}
+            <span><i class="leg-dot elev"></i> Thang máy</span>
+            <span><i class="leg-dot player"></i> Bạn</span>
+            <span><i class="leg-dot ore"></i> Quặng</span>
+            <span><i class="leg-dot geode"></i> Hốc Tím</span>
+            <span><i class="leg-dot chest"></i> Rương</span>
+            <span><i class="leg-dot glow"></i> Gậy sáng</span>
+            ${viewTier === 5 ? '<span><i class="leg-dot lava"></i> Lava</span>' : ''}
           </div>
         </div>
       </div>
@@ -1084,7 +1184,7 @@ export class GameUI {
         const res = gameState.unlockMineTier(tier);
         if (res.ok) {
           sound.playEnhanceSuccess(3);
-          this.showToast(`🎉 Đã mở khóa Tầng ${tier}! Bấm Xuống Tầng để đi xuống!`, '#34D399');
+          this.showToast(`${svgIcon('sparkles')} Đã mở khóa Tầng ${tier}! Bấm Xuống Tầng để đi xuống!`, '#34D399');
           this.openMineGate(tier);
         } else {
           this.showToast(res.reason, '#F87171');
@@ -1109,15 +1209,14 @@ export class GameUI {
     this.world.setElevatorTravel(travelDir);
     sound.playElevatorDoor(true);
 
-    // Keep player inside cabin gently without locking look or walking
     this.controller.position.x = Math.max(-1.08, Math.min(1.08, this.controller.position.x));
     this.controller.position.z = Math.max(16.82, Math.min(18.92, this.controller.position.z));
 
     if (this.elevOverlay) this.elevOverlay.classList.remove('hidden');
     if (this.elevTitle) {
-      this.elevTitle.textContent = isToWorkshop
-        ? '🛗 THANG MÁY ĐANG ĐI LÊN XƯỞNG RÈN...'
-        : `🛗 THANG MÁY ĐANG XUỐNG TẦNG ${targetTier}...`;
+      this.elevTitle.innerHTML = isToWorkshop
+        ? `${svgIcon('elevator')} THANG MÁY ĐANG ĐI LÊN XƯỞNG RÈN...`
+        : `${svgIcon('elevator')} THANG MÁY ĐANG XUỐNG TẦNG ${targetTier}...`;
     }
     if (this.elevBar) this.elevBar.style.width = '0%';
 
@@ -1152,7 +1251,7 @@ export class GameUI {
           this.world.refreshElevatorConsole();
           sound.playElevatorArrive();
           sound.playElevatorDoor(false);
-          this.showToast('🔥 Đã lên tới Xưởng Rèn! Bình Oxy đã nạp đầy.', '#34D399');
+          this.showToast(`${svgIcon('flame')} Đã lên tới Xưởng Rèn! Bình Oxy đã nạp đầy.`, '#34D399');
         } else {
           this.world.enterMineTier(targetTier);
           this.controller.position.x = Math.max(-1.08, Math.min(1.08, this.controller.position.x));
@@ -1183,16 +1282,16 @@ export class GameUI {
     this.closeAllModals();
     this.controller.setModalOpen(true);
     this.activeModalName = 'inventory';
-    this.genericTitle.textContent = '🎒 Balo & Túi Đồ Thợ Rèn';
+    this.genericTitle.innerHTML = `${svgIcon('bag')} Balo &amp; Túi Đồ Thợ Rèn`;
     this.genericModal.classList.remove('hidden');
 
     const st = gameState.state;
     const ex = st.exploration || {};
     this.genericBody.innerHTML = `
       <div class="rack-tabs">
-        <button class="tab-pill ${tab === 'ores' ? 'active' : ''}" id="tab-ores">🪨 Quặng (21 loại)</button>
-        <button class="tab-pill ${tab === 'gear' ? 'active' : ''}" id="tab-gear">⚔️ Vũ Khí & Giáp (${st.inventory.length})</button>
-        <button class="tab-pill ${tab === 'explore' ? 'active' : ''}" id="tab-explore">🧭 Đồ Thám Hiểm</button>
+        <button class="tab-pill ${tab === 'ores' ? 'active' : ''}" id="tab-ores">${svgIcon('ore')} Quặng (21 loại)</button>
+        <button class="tab-pill ${tab === 'gear' ? 'active' : ''}" id="tab-gear">${svgIcon('sword')} Vũ Khí &amp; Giáp (${st.inventory.length})</button>
+        <button class="tab-pill ${tab === 'explore' ? 'active' : ''}" id="tab-explore">${svgIcon('lantern')} Đồ Thám Hiểm</button>
       </div>
       <div id="inv-tab-content"></div>
     `;
@@ -1215,7 +1314,7 @@ export class GameUI {
                 ${
                   count > 0
                     ? `<button class="small-btn ${isHoldingThis ? 'cyan' : 'green'}" style="margin-top:5px;width:100%" data-hold-ore="${o.id}">${
-                        isHoldingThis ? '✓ Đang Cầm' : '✋ Cầm Tay'
+                        isHoldingThis ? `${svgIcon('check')} Đang Cầm` : `${svgIcon('hand')} Cầm Tay`
                       }</button>`
                     : ''
                 }
@@ -1233,7 +1332,7 @@ export class GameUI {
             this.controller.refreshViewmodel();
             this.refreshHUD();
             this.closeAllModals();
-            this.showToast(`✋ Đang cầm ${res.ore.name}! ([X / Ném] để thả hoặc [Balo] để cất)`, '#34D399');
+            this.showToast(`${svgIcon('hand')} Đang cầm ${res.ore.name}! ([X / Ném] để thả hoặc [Balo] để cất)`, '#34D399');
           } else {
             this.showToast(res.reason, '#F87171');
           }
@@ -1245,14 +1344,14 @@ export class GameUI {
         <div class="cards-list" style="margin-top:8px">
           <div class="item-row">
             <div>
-              <strong>🏮 Đèn Dầu Thám Hiểm</strong>
+              <strong>${svgIcon('lantern')} Đèn Dầu Thám Hiểm</strong>
               <div class="muted-text">${ex.hasLantern ? `Nhiên liệu: ${formatMmSs(ex.lanternFuelSec)} / 05:00` : 'Chưa mua (Gặp Ông Chủ Nợ -> Đồ Thám Hiểm)'}</div>
             </div>
             <div class="row-actions">
               ${
                 ex.hasLantern
                   ? `<button class="small-btn ${holdCons === 'lantern' ? 'cyan' : 'green'}" data-hold-cons="lantern">${
-                      holdCons === 'lantern' ? '✓ Đang Cầm' : '✋ Cầm Tay Phải'
+                      holdCons === 'lantern' ? `${svgIcon('check')} Đang Cầm` : `${svgIcon('hand')} Cầm Tay Phải`
                     }</button>`
                   : ''
               }
@@ -1261,14 +1360,14 @@ export class GameUI {
 
           <div class="item-row">
             <div>
-              <strong>🪄 Gậy Phát Sáng (Glowstick)</strong>
+              <strong>${svgIcon('glowstick')} Gậy Phát Sáng (Glowstick)</strong>
               <div class="muted-text">Trong balo: <strong>x${ex.glowsticks || 0} gậy</strong> • Cắm vách hoặc ném để chiếu sáng lâu dài.</div>
             </div>
             <div class="row-actions">
               ${
                 (ex.glowsticks || 0) > 0
                   ? `<button class="small-btn ${holdCons === 'glowstick' ? 'cyan' : 'green'}" data-hold-cons="glowstick">${
-                      holdCons === 'glowstick' ? '✓ Đang Cầm' : '✋ Cầm Tay Phải'
+                      holdCons === 'glowstick' ? `${svgIcon('check')} Đang Cầm` : `${svgIcon('hand')} Cầm Tay Phải`
                     }</button>`
                   : ''
               }
@@ -1277,16 +1376,16 @@ export class GameUI {
 
           <div class="item-row">
             <div>
-              <strong>🛢️ Chai Dầu Lửa Dự Phòng</strong>
+              <strong>${svgIcon('oil')} Chai Dầu Lửa Dự Phòng</strong>
               <div class="muted-text">Trong balo: <strong>x${ex.oilBottles || 0} chai</strong> • Dùng để châm +3 phút cho Đèn Dầu hoặc ném ra đất.</div>
             </div>
             <div class="row-actions">
               ${
                 (ex.oilBottles || 0) > 0
                   ? `<button class="small-btn ${holdCons === 'oil_bottle' ? 'cyan' : 'green'}" data-hold-cons="oil_bottle">${
-                      holdCons === 'oil_bottle' ? '✓ Đang Cầm' : '✋ Cầm Tay'
+                      holdCons === 'oil_bottle' ? `${svgIcon('check')} Đang Cầm` : `${svgIcon('hand')} Cầm Tay`
                     }</button>
-                    ${ex.hasLantern ? `<button class="small-btn amber" id="btn-bag-use-oil">⛽ Đổ Vào Đèn</button>` : ''}`
+                    ${ex.hasLantern ? `<button class="small-btn amber" id="btn-bag-use-oil">${svgIcon('oil')} Đổ Vào Đèn</button>` : ''}`
                   : ''
               }
             </div>
@@ -1302,7 +1401,7 @@ export class GameUI {
             this.controller.refreshViewmodel();
             this.refreshHUD();
             this.closeAllModals();
-            this.showToast(`✋ Đang cầm ${res.label} trên tay phải!`, '#34D399');
+            this.showToast(`${svgIcon('hand')} Đang cầm ${res.label} trên tay phải!`, '#34D399');
           } else {
             this.showToast(res.reason, '#F87171');
           }
@@ -1315,7 +1414,7 @@ export class GameUI {
           sound.playLanternClick();
           this.controller.refreshLeftHandViewmodel();
           this.refreshHUD();
-          this.showToast(`🛢️ Đã đổ dầu! Đèn còn ${formatMmSs(res.fuel)}`, '#34D399');
+          this.showToast(`${svgIcon('oil')} Đã đổ dầu! Đèn còn ${formatMmSs(res.fuel)}`, '#34D399');
           this.openInventory('explore');
         } else {
           this.showToast(res.reason, '#F87171');
@@ -1340,7 +1439,7 @@ export class GameUI {
                         ${
                           !it.isScrap
                             ? `<button class="small-btn ${equipped ? 'cyan' : 'green'}" data-eq="${it.id}">${
-                                equipped ? '✓ Đang Cầm' : '✋ Cầm Tay'
+                                equipped ? `${svgIcon('check')} Đang Cầm` : `${svgIcon('hand')} Cầm Tay`
                               }</button>`
                             : ''
                         }
@@ -1363,7 +1462,7 @@ export class GameUI {
           this.controller.refreshViewmodel();
           this.refreshHUD();
           this.closeAllModals();
-          this.showToast('⚔️ Đã cầm trang bị lên tay! ([X / Ném] để thả)', '#38BDF8');
+          this.showToast(`${svgIcon('sword')} Đã cầm trang bị lên tay! ([X / Ném] để thả)`, '#38BDF8');
         });
       });
 

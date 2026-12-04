@@ -1,5 +1,6 @@
 import * as THREE from '../vendor/three.module.min.js';
 import { sound } from './audio.js';
+import { svgIcon } from './icons.js';
 import {
   createConsumableMesh,
   createForgedItemMesh,
@@ -237,14 +238,14 @@ export class FPSController {
       const localFloorY = this.world.getGroundY(plantPos.x, plantPos.z);
       plantPos.y = Math.max(localFloorY + 0.08, plantPos.y);
       this.world.spawnGlowstickInWorld(plantPos, null, true);
-      this.callbacks.onToast?.('🪄 Đã cắm Gậy Phát Sáng đánh dấu đường!', '#22D3EE');
+      this.callbacks.onToast?.(`${svgIcon('glowstick')} Đã cắm Gậy Phát Sáng đánh dấu đường!`, '#22D3EE');
     } else {
       const startPos = this.camera.position.clone().addScaledVector(dir, 0.55);
       startPos.y -= 0.15;
       const throwVel = dir.clone().multiplyScalar(11.5);
       throwVel.y += 2.6;
       this.world.spawnGlowstickInWorld(startPos, throwVel, false);
-      this.callbacks.onToast?.('🪄 Đã ném Gậy Phát Sáng!', '#22D3EE');
+      this.callbacks.onToast?.(`${svgIcon('glowstick')} Đã ném Gậy Phát Sáng!`, '#22D3EE');
     }
 
     sound.playGlowstickThrow();
@@ -267,7 +268,7 @@ export class FPSController {
         this.refreshViewmodel();
         this.refreshLeftHandViewmodel();
         this.callbacks.onToolChanged?.();
-        this.callbacks.onToast?.('🛢️ Đã đổ thêm +3 phút dầu cho Đèn Dầu!', '#FBBF24');
+        this.callbacks.onToast?.(`${svgIcon('oil')} Đã đổ thêm +3 phút dầu cho Đèn Dầu!`, '#FBBF24');
         return true;
       }
       this.callbacks.onToast?.(res.reason || 'Không thể dùng chai dầu.', '#F87171');
@@ -295,7 +296,7 @@ export class FPSController {
       this.refreshViewmodel();
       this.refreshLeftHandViewmodel();
       this.callbacks.onToolChanged?.();
-      this.callbacks.onToast?.('🪄 Đã ném Gậy Phát Sáng!', '#22D3EE');
+      this.callbacks.onToast?.(`${svgIcon('glowstick')} Đã ném Gậy Phát Sáng!`, '#22D3EE');
       return true;
     }
 
@@ -311,7 +312,7 @@ export class FPSController {
         sound.playLanternClick();
         this.refreshLeftHandViewmodel();
         this.callbacks.onToolChanged?.();
-        this.callbacks.onToast?.('🛢️ Đã dùng 1 Chai Dầu trong Balo (+3 phút đèn)!', '#FBBF24');
+        this.callbacks.onToast?.(`${svgIcon('oil')} Đã dùng 1 Chai Dầu trong Balo (+3 phút đèn)!`, '#FBBF24');
         return true;
       }
       this.callbacks.onToast?.(res.reason || 'Đèn Dầu đang đầy.', '#FBBF24');
@@ -328,11 +329,11 @@ export class FPSController {
       const rem = Math.ceil(ex.lanternFuelSec || 0);
       const mm = Math.floor(rem / 60);
       const ss = String(rem % 60).padStart(2, '0');
-      this.callbacks.onToast?.(`🏮 Đèn Dầu còn ${mm}:${ss}. Mua thêm Chai Dầu hoặc Gậy Sáng ở Ông Chủ Nợ!`, '#38BDF8');
+      this.callbacks.onToast?.(`${svgIcon('lantern')} Đèn Dầu còn ${mm}:${ss}. Mua thêm Chai Dầu hoặc Gậy Sáng ở Ông Chủ Nợ!`, '#38BDF8');
       return false;
     }
 
-    this.callbacks.onToast?.('🎒 Chưa có vật phẩm tiêu hao (Chai Dầu / Gậy Sáng)!', '#94A3B8');
+    this.callbacks.onToast?.(`${svgIcon('bag')} Chưa có vật phẩm tiêu hao (Chai Dầu / Gậy Sáng)!`, '#94A3B8');
     return false;
   }
 
@@ -361,7 +362,7 @@ export class FPSController {
     this.callbacks.onToolChanged?.();
 
     const extraWarn = payload.consumableId === 'lantern' ? ' (nhớ nhặt lại nhé!)' : '';
-    this.callbacks.onToast?.(`🎯 Đã ném ${payload.label} ra đất${extraWarn}`, '#FBBF24');
+    this.callbacks.onToast?.(`${svgIcon('target')} Đã ném ${payload.label} ra đất${extraWarn}`, '#FBBF24');
     return true;
   }
 
@@ -548,7 +549,7 @@ export class FPSController {
         this.refreshViewmodel();
         this.refreshLeftHandViewmodel();
         this.callbacks.onToolChanged?.();
-        this.callbacks.onToast?.('🛢️ Đã đổ thêm +3 phút dầu cho Đèn Dầu!', '#FBBF24');
+        this.callbacks.onToast?.(`${svgIcon('oil')} Đã đổ thêm +3 phút dầu cho Đèn Dầu!`, '#FBBF24');
       } else {
         this.callbacks.onToast?.(res.reason || 'Không thể dùng chai dầu lúc này.', '#F87171');
       }
@@ -702,7 +703,8 @@ export class FPSController {
         if (ex.lanternFuelSec <= 0) {
           sound.playLanternClick();
           gameState.save();
-          this.callbacks.onToast?.('🛢️ Đèn Dầu đã cạn! Hãy dùng Bình Dầu hoặc Gậy Phát Sáng!', '#F87171');
+          this.callbacks.onLanternOut?.();
+          this.callbacks.onToast?.(`${svgIcon('oil')} Đèn Dầu đã cạn! Hãy dùng Bình Dầu hoặc Gậy Phát Sáng!`, '#EF4444');
         }
       }
 
@@ -715,6 +717,7 @@ export class FPSController {
           if (this.oxygenWarnTimer <= 0) {
             this.oxygenWarnTimer = 1.6;
             sound.playOxygenWarn();
+            this.callbacks.onLowOxygenWarn?.(this.oxygenRemaining, maxO2);
           }
         }
         if (this.oxygenRemaining <= 0) {
