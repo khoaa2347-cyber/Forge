@@ -201,16 +201,16 @@ export const WEAPON_BRANCH = ['dao_gam', 'kiem', 'katana', 'dai_dao', 'chuy', 'l
 export const ARMOR_BRANCH = ['mu', 'giay', 'quan', 'giap_nguc'];
 
 export const ENHANCE_TABLE = [
-  { level: 1, rate: 95, mul: 1.25, riskShatter: false },
-  { level: 2, rate: 85, mul: 1.65, riskShatter: false },
-  { level: 3, rate: 75, mul: 2.2, riskShatter: false },
-  { level: 4, rate: 65, mul: 2.95, riskShatter: false },
-  { level: 5, rate: 50, mul: 4.1, riskShatter: true },
-  { level: 6, rate: 40, mul: 5.7, riskShatter: true },
-  { level: 7, rate: 30, mul: 8.0, riskShatter: true },
-  { level: 8, rate: 22, mul: 11.5, riskShatter: true },
-  { level: 9, rate: 15, mul: 16.5, riskShatter: true },
-  { level: 10, rate: 8, mul: 25.0, riskShatter: true },
+  { level: 1, rate: 100, mul: 1.25, shatterRate: 0, riskShatter: false },
+  { level: 2, rate: 100, mul: 1.65, shatterRate: 0, riskShatter: false },
+  { level: 3, rate: 100, mul: 2.2, shatterRate: 0, riskShatter: false },
+  { level: 4, rate: 85, mul: 2.95, shatterRate: 0, riskShatter: false },
+  { level: 5, rate: 75, mul: 4.1, shatterRate: 0.1, riskShatter: true },
+  { level: 6, rate: 65, mul: 5.7, shatterRate: 0.1, riskShatter: true },
+  { level: 7, rate: 50, mul: 8.0, shatterRate: 0.15, riskShatter: true },
+  { level: 8, rate: 40, mul: 11.5, shatterRate: 0.15, riskShatter: true },
+  { level: 9, rate: 30, mul: 16.5, shatterRate: 0.22, riskShatter: true },
+  { level: 10, rate: 20, mul: 25.0, shatterRate: 0.22, riskShatter: true },
 ];
 
 export const DEBT_MILESTONES = [

@@ -1,17 +1,21 @@
 import * as THREE from '../vendor/three.module.min.js';
 import { sound } from './audio.js';
-import { MINE_TIERS } from './data.js';
+import { MINE_TIERS, ORE_MAP } from './data.js';
 import { loadGLB } from './glb_loader.js';
 import {
+  applyRockDamageVisual,
   createAmethystClusterMesh,
+  createConsumableMesh,
   createForgedItemMesh,
   createGlowstickMesh,
   createNameplateTexture,
   createRockMesh,
+  createRoughOreNuggetMesh,
   createSignTexture,
   createStalactiteMesh,
   createTreasureChestMesh,
   flatMat,
+  resetRockDamageVisual,
 } from './meshes.js';
 import { gameState } from './state.js';
 import {
@@ -26,9 +30,12 @@ import {
   buildCulledCaveMeshes,
   generateVoxelCave,
   getCaveFloorYAtWorld,
+  getCaveSdfAtWorld,
+  getCaveSdfGradAtWorld,
   getFloorIYAtGrid,
   isLavaAtWorld,
   isVoxelSolidAtWorld,
+  renderCaveMinimap,
   worldToGrid,
 } from './voxel_cave.js';
 
@@ -136,7 +143,7 @@ export class GameWorld {
       doorZ: 6.52,
     };
 
-    // Elevator 3D assembly
+    // Elevator 3D assembly & interactive 3D wall control panel
     this.elevator = {
       group: null,
       frontDoorL: null,
@@ -151,15 +158,22 @@ export class GameWorld {
       shaftStrips: [],
       travelDir: 0,
       travelSpeed: 0,
+      floorButtons: [],
+      minimapCanvas: null,
+      minimapTex: null,
+      minimapScreen: null,
+      lastMinimapRefresh: 0,
+      minimapDirty: true,
     };
 
-    // Voxel Cave state
+    // Voxel / Polygonal Cave & Physical Drop state
     this.inMine = false;
     this.activeTier = gameState.state.activeMineTier || 1;
     this.mineContainer = new THREE.Group();
     this.scene.add(this.mineContainer);
     this.tierStates = new Map();
     this.rocks = [];
+    this.workshopDrops = [];
 
     // Mobile-friendly pooled PointLights for cave features & placed glowsticks (max 6 lights -> 60 FPS)
     this.glowLightPool = [];
@@ -652,22 +666,13 @@ export class GameWorld {
     this.elevator.rearDoorL = rDoorL;
     this.elevator.rearDoorR = rDoorR;
 
-    const ctrlBox = new THREE.Group();
-    ctrlBox.position.set(1.42, 1.25, 0);
-    const panelBody = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.68, 0.44), steelMat);
-    const btnGlow = new THREE.Mesh(
-      new THREE.BoxGeometry(0.2, 0.18, 0.18),
-      flatMat('#38BDF8', { emissive: '#0EA5E9', emissiveIntensity: 1.5 })
-    );
-    btnGlow.position.set(-0.02, 0.1, 0);
-    ctrlBox.add(panelBody, btnGlow);
-    elev.add(ctrlBox);
-    this._registerInteractable(ctrlBox, 'mine_gate', 'Bảng Điều Khiển Thang Máy', 'Chọn Tầng / Về Xưởng');
+    // 3D Wall Control Panel mounted on right cabin wall facing inward (-X)
+    this._buildElevatorWallConsole(elev, steelMat, trimGold);
 
     const elevSign = new THREE.Mesh(
       new THREE.PlaneGeometry(2.1, 0.78),
       new THREE.MeshBasicMaterial({
-        map: createSignTexture('THANG MÁY MỎ', '5 TẦNG HANG VOXEL', 'Bước vào cabin để đi xuống', '#38BDF8'),
+        map: createSignTexture('THANG MÁY MỎ', '5 TẦNG HANG ĐA GIÁC', 'Bước vào & bấm nút 3D bên phải', '#38BDF8'),
       })
     );
     elevSign.position.set(0, 3.48, -1.86);
@@ -910,6 +915,250 @@ export class GameWorld {
     }
   }
 
+  _buildElevatorWallConsole(elev, steelMat, trimGold) {
+    const consoleGrp = new THREE.Group();
+    consoleGrp.position.set(1.48, 1.44, 0);
+    consoleGrp.rotation.y = -Math.PI / 2; // Front faces -X into cabin interior
+
+    const housing = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.96, 0.12), steelMat);
+    consoleGrp.add(housing);
+
+    const frameTop = new THREE.Mesh(new THREE.BoxGeometry(1.22, 0.04, 0.14), trimGold);
+    frameTop.position.y = 0.48;
+    const frameBot = frameTop.clone();
+    frameBot.position.y = -0.48;
+    consoleGrp.add(frameTop, frameBot);
+
+    // Live 2D Floor Map Screen on upper half of 3D panel
+    const mapCanvas = document.createElement('canvas');
+    mapCanvas.width = 512;
+    mapCanvas.height = 240;
+    const mapTex = new THREE.CanvasTexture(mapCanvas);
+    mapTex.colorSpace = THREE.SRGBColorSpace;
+    this.elevator.minimapCanvas = mapCanvas;
+    this.elevator.minimapTex = mapTex;
+
+    const screenMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.04, 0.46),
+      new THREE.MeshBasicMaterial({ map: mapTex })
+    );
+    screenMesh.position.set(0, 0.21, 0.068);
+    consoleGrp.add(screenMesh);
+    this.elevator.minimapScreen = screenMesh;
+    this._registerInteractable(screenMesh, 'elev_minimap', 'Màn Hình Bản Đồ Tầng', 'Xem sơ đồ hang động hiện tại');
+
+    // 6 Physical Pushable 3D Buttons: [Tầng 1..5] + [Về Xưởng]
+    const btnConfigs = [
+      { floor: 1, short: 'T1', label: 'Nút Tầng 1 - Đá Thường', x: -0.45, y: -0.22 },
+      { floor: 2, short: 'T2', label: 'Nút Tầng 2 - Đá Khoáng Vật', x: -0.27, y: -0.22 },
+      { floor: 3, short: 'T3', label: 'Nút Tầng 3 - Chuyển Giao', x: -0.09, y: -0.22 },
+      { floor: 4, short: 'T4', label: 'Nút Tầng 4 - Đá Tảng Sâu', x: 0.09, y: -0.22 },
+      { floor: 5, short: 'T5', label: 'Nút Tầng 5 - Lõi Dung Nham', x: 0.27, y: -0.22 },
+      { floor: 0, short: 'XƯỞNG', label: 'Nút Về Xưởng Rèn', x: 0.45, y: -0.22 },
+    ];
+
+    this.elevator.floorButtons = [];
+    for (const cfg of btnConfigs) {
+      const btnHolder = new THREE.Group();
+      btnHolder.position.set(cfg.x, cfg.y, 0.065);
+
+      const bezel = new THREE.Mesh(new THREE.BoxGeometry(0.155, 0.23, 0.02), flatMat('#0F172A', { roughness: 0.5 }));
+      btnHolder.add(bezel);
+
+      const faceCanvas = document.createElement('canvas');
+      faceCanvas.width = 128;
+      faceCanvas.height = 160;
+      const faceTex = new THREE.CanvasTexture(faceCanvas);
+      faceTex.colorSpace = THREE.SRGBColorSpace;
+
+      const capMat = new THREE.MeshStandardMaterial({
+        map: faceTex,
+        roughness: 0.35,
+        metalness: 0.25,
+        emissive: '#0EA5E9',
+        emissiveIntensity: 0.18,
+      });
+
+      const capMesh = new THREE.Mesh(new THREE.BoxGeometry(0.135, 0.19, 0.052), capMat);
+      capMesh.position.z = 0.022;
+      btnHolder.add(capMesh);
+
+      const ledMat = flatMat('#38BDF8', { emissive: '#38BDF8', emissiveIntensity: 1.2 });
+      const ledBar = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.024, 0.025), ledMat);
+      ledBar.position.set(0, 0.125, 0.015);
+      btnHolder.add(ledBar);
+
+      consoleGrp.add(btnHolder);
+
+      const entry = {
+        floor: cfg.floor,
+        short: cfg.short,
+        label: cfg.label,
+        btnHolder,
+        capMesh,
+        capMat,
+        ledMesh: ledBar,
+        ledMat,
+        faceCanvas,
+        faceTex,
+        baseZ: 0.022,
+        pressTimer: 0,
+      };
+      this.elevator.floorButtons.push(entry);
+      this._registerInteractable(capMesh, 'elev_floor', cfg.label, 'Nhấn Nút Thang Máy [E]', { floor: cfg.floor });
+    }
+
+    elev.add(consoleGrp);
+    this.refreshElevatorConsole(null);
+  }
+
+  pressElevatorButtonVisual(floorNum) {
+    for (const btn of this.elevator.floorButtons) {
+      if (btn.floor === floorNum) {
+        btn.pressTimer = 0.28;
+      }
+    }
+    this.elevator.minimapDirty = true;
+  }
+
+  refreshElevatorConsole(playerPos = null) {
+    const unlocked = gameState.state.unlockedMineTier || 1;
+    const currentFloor = this.inMine ? this.activeTier : 0;
+
+    for (const btn of this.elevator.floorButtons) {
+      const isHome = btn.floor === 0;
+      const isCurrent = btn.floor === currentFloor;
+      const isUnlocked = isHome || btn.floor <= unlocked;
+      const isNextUnlock = !isHome && btn.floor === unlocked + 1;
+      const tierCfg = !isHome ? MINE_TIERS[btn.floor - 1] : null;
+
+      let bgColor = '#1E293B';
+      let borderColor = '#475569';
+      let textColor = '#CBD5E1';
+      let subText = '';
+      let ledColor = '#334155';
+
+      if (isCurrent) {
+        bgColor = '#064E3B';
+        borderColor = '#34D399';
+        textColor = '#6EE7B7';
+        subText = 'ĐANG Ở';
+        ledColor = '#34D399';
+      } else if (isHome) {
+        bgColor = '#3B2314';
+        borderColor = '#F59E0B';
+        textColor = '#FDE68A';
+        subText = 'TRỞ VỀ';
+        ledColor = '#F59E0B';
+      } else if (isUnlocked) {
+        bgColor = '#0F2942';
+        borderColor = '#38BDF8';
+        textColor = '#E0F2FE';
+        subText = 'SẴN SÀNG';
+        ledColor = '#38BDF8';
+      } else if (isNextUnlock && tierCfg) {
+        bgColor = '#3F230D';
+        borderColor = '#FBBF24';
+        textColor = '#FDE68A';
+        subText = `${tierCfg.unlockCost >= 1000 ? `${tierCfg.unlockCost / 1000}K` : tierCfg.unlockCost}G`;
+        ledColor = '#F59E0B';
+      } else {
+        bgColor = '#18181B';
+        borderColor = '#3F3F46';
+        textColor = '#71717A';
+        subText = 'KHÓA';
+        ledColor = '#3F3F46';
+      }
+
+      const ctx = btn.faceCanvas.getContext('2d');
+      ctx.fillStyle = bgColor;
+      ctx.fillRect(0, 0, 128, 160);
+      ctx.strokeStyle = borderColor;
+      ctx.lineWidth = 8;
+      ctx.strokeRect(4, 4, 120, 152);
+      ctx.fillStyle = textColor;
+      ctx.textAlign = 'center';
+      ctx.font = btn.short.length > 3 ? 'bold 26px sans-serif' : 'bold 46px sans-serif';
+      ctx.fillText(btn.short, 64, 82);
+      ctx.font = 'bold 21px sans-serif';
+      ctx.fillText(subText, 64, 130);
+      btn.faceTex.needsUpdate = true;
+
+      btn.ledMat.color.set(ledColor);
+      btn.ledMat.emissive.set(ledColor);
+      btn.capMat.emissive.set(borderColor);
+      btn.capMat.emissiveIntensity = isCurrent ? 0.42 : isUnlocked ? 0.16 : 0.04;
+
+      if (btn.capMesh.userData.interactable) {
+        if (isHome) {
+          btn.capMesh.userData.interactable.actionText = isCurrent ? 'Đang ở Xưởng Rèn' : 'Lên Thang Máy về Xưởng [E]';
+        } else if (isUnlocked) {
+          btn.capMesh.userData.interactable.actionText = isCurrent ? `Đang ở Tầng ${btn.floor}` : `Đi tới Tầng ${btn.floor} [E]`;
+        } else if (isNextUnlock && tierCfg) {
+          btn.capMesh.userData.interactable.actionText = `Mở Tầng ${btn.floor} (${tierCfg.unlockCost.toLocaleString()}G) [E]`;
+        } else {
+          btn.capMesh.userData.interactable.actionText = `Cần mở Tầng ${btn.floor - 1} trước`;
+        }
+      }
+    }
+
+    // Update live minimap texture on upper screen
+    const mc = this.elevator.minimapCanvas;
+    if (mc) {
+      const ctx = mc.getContext('2d');
+      ctx.fillStyle = '#090D16';
+      ctx.fillRect(0, 0, 512, 240);
+
+      const previewTier = this.inMine ? this.activeTier : Math.max(1, gameState.state.activeMineTier || 1);
+      const prev = this.getTierCavePreview(previewTier);
+      const tierCfg = MINE_TIERS[previewTier - 1] || MINE_TIERS[0];
+
+      // Draw minimap into right half (256..498, 12..228)
+      const mapCanvas = document.createElement('canvas');
+      mapCanvas.width = 236;
+      mapCanvas.height = 216;
+      const explored = gameState.state.exploredMap?.[previewTier] || [];
+      renderCaveMinimap(
+        mapCanvas,
+        prev.caveData,
+        explored,
+        this.inMine ? playerPos : null,
+        prev.glowsticks,
+        prev.rocks
+      );
+      ctx.drawImage(mapCanvas, 264, 12);
+      ctx.strokeStyle = '#38BDF8';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(264, 12, 236, 216);
+
+      // Left info column
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#38BDF8';
+      ctx.font = 'bold 20px sans-serif';
+      ctx.fillText(this.inMine ? `ĐANG Ở: TẦNG ${this.activeTier}` : 'TẠI XƯỞNG RÈN', 16, 40);
+
+      ctx.fillStyle = '#F8FAFC';
+      ctx.font = 'bold 22px sans-serif';
+      ctx.fillText(tierCfg.name.replace(/^Tầng \d+:\s*/, '').slice(0, 19), 16, 76);
+
+      const aliveRocks = prev.rocks.filter((r) => r.alive).length;
+      ctx.fillStyle = '#34D399';
+      ctx.font = 'bold 18px sans-serif';
+      ctx.fillText(`Ổ quặng: ${aliveRocks}/${prev.rocks.length}`, 16, 114);
+
+      ctx.fillStyle = '#E2E8F0';
+      ctx.font = '17px sans-serif';
+      ctx.fillText(`Seed: #${gameState.state.worldSeed}`, 16, 148);
+      ctx.fillText(`Mở khóa: Tầng 1-${unlocked}`, 16, 178);
+
+      ctx.fillStyle = '#FBBF24';
+      ctx.font = 'bold 16px sans-serif';
+      ctx.fillText('Nhắm nút & nhấn [E]', 16, 214);
+
+      this.elevator.minimapTex.needsUpdate = true;
+    }
+  }
+
   setRestingHammerVisible(visible) {
     if (this.forgeRefs.restingHammerNode) {
       this.forgeRefs.restingHammerNode.visible = Boolean(visible);
@@ -943,7 +1192,7 @@ export class GameWorld {
     }
   }
 
-  // ============ SEED & 5-TIER VOXEL CAVE MANAGEMENT ============
+  // ============ SEED & 5-TIER POLYGONAL CAVE MANAGEMENT ============
   resetForNewSeed() {
     for (const st of this.tierStates.values()) {
       this.mineContainer.remove(st.rootGroup);
@@ -957,6 +1206,7 @@ export class GameWorld {
     }
     this.tierStates.clear();
     this.rocks = [];
+    this.refreshElevatorConsole(null);
     if (this.inMine) {
       this.enterMineTier(this.activeTier);
     }
@@ -1049,6 +1299,7 @@ export class GameWorld {
       rocks,
       chests,
       glowsticks: [],
+      droppedPickups: [],
     };
     this.tierStates.set(tierNum, tierState);
     return tierState;
@@ -1089,6 +1340,7 @@ export class GameWorld {
 
     this._applyCaveLighting(tierNum);
     this.setElevatorDoors(0, 1);
+    this.refreshElevatorConsole(null);
   }
 
   exitToWorkshop() {
@@ -1120,6 +1372,7 @@ export class GameWorld {
       wl.light.intensity = wl.base;
     }
     this.setElevatorDoors(1, 0);
+    this.refreshElevatorConsole(null);
   }
 
   _applyCaveLighting(tierNum) {
@@ -1225,42 +1478,37 @@ export class GameWorld {
       if (z - r < 16.25) z = 16.25 + r;
     }
 
-    // 5. Voxel Cave O(1) Grid + Elevation Slope Collision when inside cave beyond z >= 19.6
+    // 5. Continuous Chamfer SDF Cave Wall Sliding + Living Rock Vein Colliders
     if (this.inMine && z >= ORIGIN_Z - r) {
       const caveData = this.getActiveCaveData();
       if (caveData) {
-        const curGrid = worldToGrid(x, z);
-        const refFloorIY = Math.round((currentFeetY - ORIGIN_Y) / VOXEL_Y);
+        const minClear = r + 0.14;
+        for (let iter = 0; iter < 2; iter++) {
+          // Keep elevator threshold corridor passable
+          if (z < ORIGIN_Z + 1.35 && Math.abs(x) < 1.32) break;
+          const sdf = getCaveSdfAtWorld(caveData, x, z);
+          if (sdf < minClear) {
+            const grad = getCaveSdfGradAtWorld(caveData, x, z);
+            const push = minClear - sdf;
+            x += grad.nx * push;
+            z += grad.nz * push;
+          } else {
+            break;
+          }
+        }
 
-        for (let dz = -1; dz <= 1; dz++) {
-          for (let dx = -1; dx <= 1; dx++) {
-            const cx = curGrid.ix + dx;
-            const cz = curGrid.iz + dz;
-            const minVX = ORIGIN_X + cx * VOXEL_SIZE;
-            const maxVX = minVX + VOXEL_SIZE;
-            const minVZ = ORIGIN_Z + cz * VOXEL_SIZE;
-            const maxVZ = minVZ + VOXEL_SIZE;
-
-            if (cz < 0 && Math.abs(x) < 1.52) continue;
-
-            const solid =
-              cx < 0 ||
-              cx >= GRID_NX ||
-              cz < 0 ||
-              cz >= GRID_NZ ||
-              isVoxelSolidAtWorld(caveData, minVX + 0.2, minVZ + 0.2, refFloorIY);
-
-            if (solid && x + r > minVX && x - r < maxVX && z + r > minVZ && z - r < maxVZ) {
-              const pL = Math.abs(x + r - minVX);
-              const pR = Math.abs(maxVX - (x - r));
-              const pT = Math.abs(z + r - minVZ);
-              const pB = Math.abs(maxVZ - (z - r));
-              const mp = Math.min(pL, pR, pT, pB);
-              if (mp === pL) x = minVX - r;
-              else if (mp === pR) x = maxVX + r;
-              else if (mp === pT) z = minVZ - r;
-              else z = maxVZ + r;
-            }
+        // Smooth cylindrical push around unbroken ore vein boulders
+        for (const rock of this.rocks) {
+          if (!rock.alive) continue;
+          const dx = x - rock.basePos.x;
+          const dz = z - rock.basePos.z;
+          const minDist = 0.85 + r;
+          const dSq = dx * dx + dz * dz;
+          if (dSq > 0.0001 && dSq < minDist * minDist) {
+            const d = Math.sqrt(dSq);
+            const push = minDist - d;
+            x += (dx / d) * push;
+            z += (dz / d) * push;
           }
         }
       }
@@ -1389,22 +1637,138 @@ export class GameWorld {
     }
   }
 
+  _getDropTargetPool(inMineFlag = this.inMine) {
+    if (inMineFlag) {
+      const ts = this.getActiveTierState();
+      return ts ? { parent: ts.rootGroup, list: ts.droppedPickups } : null;
+    }
+    return { parent: this.scene, list: this.workshopDrops };
+  }
+
+  spawnDroppedPickup(spec, origin, velocity = null) {
+    const pool = this._getDropTargetPool(this.inMine);
+    if (!pool || !spec) return null;
+
+    let mesh = null;
+    let label = 'Vật Phẩm';
+    let glowColor = '#FBBF24';
+
+    if (spec.kind === 'ore') {
+      const ore = ORE_MAP[spec.oreId] || ORE_MAP.dong;
+      mesh = createRoughOreNuggetMesh(ore.id);
+      label = `Quặng Thô: ${ore.name}`;
+      glowColor = ore.color;
+    } else if (spec.kind === 'consumable') {
+      mesh = createConsumableMesh(spec.consumableId);
+      const names = { lantern: 'Đèn Dầu', glowstick: 'Gậy Phát Sáng', oil_bottle: 'Chai Dầu Lửa' };
+      label = names[spec.consumableId] || 'Đồ Thám Hiểm';
+      glowColor = spec.consumableId === 'glowstick' ? '#22D3EE' : '#F59E0B';
+    } else if (spec.kind === 'weapon' && spec.itemData) {
+      mesh = createForgedItemMesh(spec.itemData);
+      mesh.scale.setScalar(0.68);
+      label = `${spec.itemData.name}${spec.itemData.enhanceLevel > 0 ? ` +${spec.itemData.enhanceLevel}` : ''}`;
+      glowColor = spec.itemData.emissiveColor || '#FBBF24';
+    }
+    if (!mesh) return null;
+
+    // Subtle ground beacon ring so physical rough nuggets & items read clearly against dark cave rock
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: glowColor,
+      transparent: true,
+      opacity: 0.45,
+      side: THREE.DoubleSide,
+    });
+    const beaconRing = new THREE.Mesh(new THREE.RingGeometry(0.16, 0.24, 14), ringMat);
+    beaconRing.rotation.x = -Math.PI / 2;
+    beaconRing.position.y = 0.02;
+
+    const wrapper = new THREE.Group();
+    wrapper.add(mesh, beaconRing);
+    wrapper.position.copy(origin);
+    pool.parent.add(wrapper);
+
+    const dropObj = {
+      id: `drop_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      kind: spec.kind,
+      oreId: spec.oreId || null,
+      consumableId: spec.consumableId || null,
+      itemData: spec.itemData || null,
+      label,
+      inMine: this.inMine,
+      tier: this.inMine ? this.activeTier : 0,
+      wrapper,
+      mesh,
+      beaconRing,
+      pos: wrapper.position,
+      vel: velocity ? velocity.clone() : new THREE.Vector3((Math.random() - 0.5) * 2.5, 3.2, (Math.random() - 0.5) * 2.5),
+      spinVel: new THREE.Vector3((Math.random() - 0.5) * 7, (Math.random() - 0.5) * 8, (Math.random() - 0.5) * 7),
+      settled: false,
+      bounceCount: 0,
+      age: 0,
+    };
+
+    wrapper.traverse((o) => {
+      if (o.isMesh) {
+        o.userData.interactable = {
+          type: 'pickup',
+          label,
+          actionText: 'Nhặt lên tay [E]',
+          dropObj,
+        };
+      }
+    });
+
+    pool.list.push(dropObj);
+    return dropObj;
+  }
+
+  removeWorldDrop(dropObj) {
+    if (!dropObj) return;
+    if (dropObj.wrapper?.parent) {
+      dropObj.wrapper.parent.remove(dropObj.wrapper);
+    }
+    const wIdx = this.workshopDrops.indexOf(dropObj);
+    if (wIdx !== -1) this.workshopDrops.splice(wIdx, 1);
+    for (const ts of this.tierStates.values()) {
+      const idx = ts.droppedPickups.indexOf(dropObj);
+      if (idx !== -1) ts.droppedPickups.splice(idx, 1);
+    }
+  }
+
   damageRock(rock, amount, hitPoint) {
-    if (!rock || !rock.alive) return { broken: false };
+    if (!rock || !rock.alive) return { broken: false, drops: [] };
     rock.hp = Math.max(0, rock.hp - amount);
     rock.shakeTime = 0.22;
     const tierCfg = MINE_TIERS[rock.tier - 1] || MINE_TIERS[0];
     this.spawnHitParticles(hitPoint || rock.basePos.clone().add(new THREE.Vector3(0, 0.8, 0)), tierCfg.crystalColor, 6);
 
+    // Progressive asymmetric rock deformation + detaching broken rock/crystal shards
+    const hpPct = rock.hp / Math.max(1, rock.maxHp);
+    const localHit = hitPoint ? hitPoint.clone().sub(rock.basePos) : null;
+    const detached = applyRockDamageVisual(rock.group, hpPct, localHit);
+    for (const d of detached) {
+      const worldFragPos = rock.basePos.clone().add(d.localPos);
+      this.spawnHitParticles(worldFragPos, d.color, d.isMineral ? 9 : 6);
+    }
+
     if (rock.hp <= 0) {
       rock.alive = false;
       rock.respawnTimer = 120.0;
       rock.group.visible = false;
-      this.spawnHitParticles(rock.basePos.clone().add(new THREE.Vector3(0, 0.7, 0)), tierCfg.rockColor, 14);
-      const drops = gameState.rollOreDrops(rock.tier);
+      this.spawnHitParticles(rock.basePos.clone().add(new THREE.Vector3(0, 0.7, 0)), tierCfg.rockColor, 16);
+
+      // Roll ore drops WITHOUT immediately adding to bag, then spawn physical 3D Rough Nuggets!
+      const drops = gameState.rollOreDrops(rock.tier, false);
+      drops.forEach((ore, idx) => {
+        const ang = (idx / Math.max(1, drops.length)) * Math.PI * 2 + Math.random() * 0.9;
+        const spd = 2.1 + Math.random() * 1.9;
+        const spawnOrigin = rock.basePos.clone().add(new THREE.Vector3(Math.cos(ang) * 0.35, 0.72, Math.sin(ang) * 0.35));
+        const vel = new THREE.Vector3(Math.cos(ang) * spd, 3.2 + Math.random() * 2.1, Math.sin(ang) * spd);
+        this.spawnDroppedPickup({ kind: 'ore', oreId: ore.id }, spawnOrigin, vel);
+      });
       return { broken: true, drops };
     }
-    return { broken: false };
+    return { broken: false, drops: [] };
   }
 
   _updateWorkshopDoor(dt, playerPos) {
@@ -1652,8 +2016,102 @@ export class GameWorld {
         if (s.position.y < -3.7) s.position.y += 11.2;
       }
     }
+    // Physical 3D Elevator Button spring-back animation
+    for (const btn of el.floorButtons) {
+      if (btn.pressTimer > 0) {
+        btn.pressTimer = Math.max(0, btn.pressTimer - dt);
+        btn.capMesh.position.z = btn.baseZ - 0.028 * Math.sin((btn.pressTimer / 0.28) * Math.PI);
+      } else {
+        btn.capMesh.position.z = btn.baseZ;
+      }
+    }
+    if (playerPos && (Math.abs(playerPos.z - 17.85) < 4.5 || el.minimapDirty)) {
+      if (elapsed - el.lastMinimapRefresh > 0.6 || el.minimapDirty) {
+        el.lastMinimapRefresh = elapsed;
+        el.minimapDirty = false;
+        this.refreshElevatorConsole(playerPos);
+      }
+    }
 
-    // Tick 120s ore respawn & shake across ALL cached cave tiers
+    const simulateDrops = (dropList, caveData) => {
+      for (const dp of dropList) {
+        dp.age += dt;
+        const floorY = caveData && dp.pos.z >= ORIGIN_Z - 0.1
+          ? getCaveFloorYAtWorld(caveData, dp.pos.x, dp.pos.z)
+          : 0;
+
+        if (!dp.settled) {
+          dp.vel.y -= 15.5 * dt;
+          let nx = dp.pos.x + dp.vel.x * dt;
+          let ny = dp.pos.y + dp.vel.y * dt;
+          let nz = dp.pos.z + dp.vel.z * dt;
+
+          // Keep drops inside playable cave/workshop boundaries
+          if (caveData && nz >= ORIGIN_Z - 0.1) {
+            const sdf = getCaveSdfAtWorld(caveData, nx, nz);
+            if (sdf < 0.28) {
+              const grad = getCaveSdfGradAtWorld(caveData, nx, nz);
+              nx += grad.nx * (0.28 - sdf);
+              nz += grad.nz * (0.28 - sdf);
+              const vn = dp.vel.x * grad.nx + dp.vel.z * grad.nz;
+              if (vn < 0) {
+                dp.vel.x -= 1.45 * vn * grad.nx;
+                dp.vel.z -= 1.45 * vn * grad.nz;
+              }
+            }
+          } else {
+            const res = this.resolveCollision(nx, nz, 0.22, ny);
+            if (Math.abs(res.x - nx) > 0.005) dp.vel.x *= -0.45;
+            if (Math.abs(res.z - nz) > 0.005) dp.vel.z *= -0.45;
+            nx = res.x;
+            nz = res.z;
+          }
+
+          if (ny <= floorY + 0.06) {
+            ny = floorY + 0.06;
+            if (Math.abs(dp.vel.y) > 1.35 && dp.bounceCount < 3) {
+              dp.vel.y = Math.abs(dp.vel.y) * 0.38;
+              dp.vel.x *= 0.68;
+              dp.vel.z *= 0.68;
+              dp.bounceCount += 1;
+              if (playerPos && dp.pos.distanceTo(playerPos) < 12) sound.playOreBounce();
+            } else {
+              // Downhill roll along cave slope
+              if (caveData && nz >= ORIGIN_Z + 0.5) {
+                const hL = getCaveFloorYAtWorld(caveData, nx - 0.35, nz);
+                const hR = getCaveFloorYAtWorld(caveData, nx + 0.35, nz);
+                const hB = getCaveFloorYAtWorld(caveData, nx, nz - 0.35);
+                const hF = getCaveFloorYAtWorld(caveData, nx, nz + 0.35);
+                dp.vel.x += (hL - hR) * 6.5 * dt;
+                dp.vel.z += (hB - hF) * 6.5 * dt;
+              }
+              dp.vel.y = 0;
+              dp.vel.x *= Math.max(0, 1 - dt * 5.2);
+              dp.vel.z *= Math.max(0, 1 - dt * 5.2);
+              if (Math.hypot(dp.vel.x, dp.vel.z) < 0.09) {
+                dp.vel.set(0, 0, 0);
+                dp.settled = true;
+              }
+            }
+          }
+          dp.pos.set(nx, ny, nz);
+          dp.mesh.rotation.x += dp.spinVel.x * dt;
+          dp.mesh.rotation.y += dp.spinVel.y * dt;
+        } else {
+          // Gentle settled rotation + floor height tracking
+          dp.pos.y = floorY + 0.06;
+          dp.mesh.rotation.y += dt * 1.1;
+          dp.mesh.position.y = Math.sin(elapsed * 2.6 + dp.age) * 0.03 + 0.02;
+          dp.beaconRing.scale.setScalar(1 + Math.sin(elapsed * 3.5 + dp.age) * 0.12);
+        }
+      }
+    };
+
+    if (!this.inMine) {
+      simulateDrops(this.workshopDrops, null);
+    }
+
+    // Tick 120s ore respawn, shake, glowsticks & dropped pickups across cached cave tiers
     for (const tierState of this.tierStates.values()) {
       for (const r of tierState.rocks) {
         if (r.alive) {
@@ -1677,8 +2135,13 @@ export class GameWorld {
             r.alive = true;
             r.group.visible = true;
             r.group.scale.setScalar(0.2);
+            resetRockDamageVisual(r.group);
           }
         }
+      }
+
+      if (this.inMine && tierState.tier === this.activeTier) {
+        simulateDrops(tierState.droppedPickups, tierState.caveData);
       }
 
       for (const gs of tierState.glowsticks) {
@@ -1710,15 +2173,30 @@ export class GameWorld {
     if (this.inMine && playerPos) {
       const ts = this.getActiveTierState();
       if (ts) {
-        const sortedGlow = ts.glowsticks
-          .map((g) => ({ g, d: g.pos.distanceToSquared(playerPos) }))
-          .sort((a, b) => a.d - b.d);
+        const lightEmitters = ts.glowsticks.map((g) => ({
+          pos: g.pos,
+          color: '#22D3EE',
+          intensity: 7.2,
+          d: g.pos.distanceToSquared(playerPos),
+        }));
+        for (const dp of ts.droppedPickups) {
+          if (dp.kind === 'consumable' && (dp.consumableId === 'lantern' || dp.consumableId === 'glowstick')) {
+            lightEmitters.push({
+              pos: dp.pos,
+              color: dp.consumableId === 'lantern' ? '#FFB35C' : '#22D3EE',
+              intensity: dp.consumableId === 'lantern' ? 9.2 : 7.0,
+              d: dp.pos.distanceToSquared(playerPos),
+            });
+          }
+        }
+        const sortedGlow = lightEmitters.sort((a, b) => a.d - b.d);
         for (let i = 0; i < this.glowLightPool.length; i++) {
           const pl = this.glowLightPool[i];
           if (i < sortedGlow.length && sortedGlow[i].d < 625) {
             pl.visible = true;
-            pl.position.copy(sortedGlow[i].g.pos).add(new THREE.Vector3(0, 0.25, 0));
-            pl.intensity = 7.2;
+            pl.position.copy(sortedGlow[i].pos).add(new THREE.Vector3(0, 0.25, 0));
+            pl.color.set(sortedGlow[i].color);
+            pl.intensity = sortedGlow[i].intensity;
           } else {
             pl.visible = false;
             pl.intensity = 0;

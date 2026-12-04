@@ -513,6 +513,35 @@ class SoundEngine {
   playLanternClick() {
     this._tone(480, 660, 0.07, 'triangle', 0.11);
   }
+
+  playElevatorButtonPress() {
+    this._tone(520, 780, 0.06, 'triangle', 0.14, 0);
+    this._tone(960, 880, 0.07, 'sine', 0.1, 0.025);
+  }
+
+  playElevatorPulleyTick() {
+    this._noise(0.075, 290, 1.3, 0.09, 'bandpass');
+    this._tone(128, 92, 0.09, 'triangle', 0.07);
+  }
+
+  playItemPickup() {
+    this._tone(540, 810, 0.09, 'sine', 0.13, 0);
+    this._tone(920, 1180, 0.11, 'triangle', 0.1, 0.04);
+  }
+
+  playItemStow() {
+    this._noise(0.07, 680, 1.0, 0.09, 'bandpass');
+    this._tone(480, 320, 0.1, 'triangle', 0.1, 0.01);
+  }
+
+  playItemThrow() {
+    this._noise(0.11, 880, 0.9, 0.11, 'bandpass');
+    this._tone(460, 210, 0.12, 'sine', 0.1);
+  }
+
+  playOreBounce() {
+    this._tone(360 + Math.random() * 140, 190, 0.055, 'triangle', 0.075);
+  }
 }
 
 export const sound = new SoundEngine();

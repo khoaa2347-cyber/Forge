@@ -291,7 +291,7 @@ function createCrystalSpire(radius, height, material) {
   return spire;
 }
 
-// Helper for craggy deformed stone chunk
+// Helper for craggy deformed stone chunk with saved rest vertices for asymmetric damage chipping
 function createCraggyStone(radius, seed, mat, flattenBottom = true) {
   const geo = new THREE.DodecahedronGeometry(radius, 1);
   const pos = geo.attributes.position;
@@ -305,6 +305,9 @@ function createCraggyStone(radius, seed, mat, flattenBottom = true) {
     pos.setXYZ(i, vx * j, ny, vz * j);
   }
   geo.computeVertexNormals();
+  geo.userData.restPos = new Float32Array(pos.array);
+  geo.userData.baseRadius = radius;
+  geo.userData.seed = seed;
   return new THREE.Mesh(geo, mat);
 }
 
@@ -351,7 +354,13 @@ export function createRockMesh(tierConfig, seedIdx) {
   sideB.position.set(0.54 * scale, 0.3 * scale, -0.32 * scale);
   g.add(sideA, sideB);
 
+  const detachables = [
+    { mesh: sideA, threshold: 0.68, color: pal.rock, isMineral: false, broken: false, origPos: sideA.position.clone() },
+    { mesh: sideB, threshold: 0.42, color: pal.base, isMineral: false, broken: false, origPos: sideB.position.clone() },
+  ];
+
   // Small scattered rubble stones around base
+  const chipThresholds = [0.85, 0.72, 0.52, 0.28];
   for (let r = 0; r < 4; r++) {
     const ang = (r / 4) * Math.PI * 2 + seedIdx * 0.8;
     const chip = new THREE.Mesh(new THREE.DodecahedronGeometry(0.14 * scale, 0), baseMat);
@@ -359,6 +368,14 @@ export function createRockMesh(tierConfig, seedIdx) {
     chip.position.set(Math.cos(ang) * 0.98 * scale, 0.07 * scale, Math.sin(ang) * 0.98 * scale);
     chip.rotation.y = ang;
     g.add(chip);
+    detachables.push({
+      mesh: chip,
+      threshold: chipThresholds[r],
+      color: pal.base,
+      isMineral: false,
+      broken: false,
+      origPos: chip.position.clone(),
+    });
   }
 
   // 2. Detailed Mineral Veins or Hexagonal Crystal Clusters protruding from fissures
@@ -374,13 +391,13 @@ export function createRockMesh(tierConfig, seedIdx) {
     });
 
     const clusterAnchors = [
-      { pos: [0.05, 1.02, 0.08], rot: [0.15, 0.2, -0.18], count: 3, h: 0.55 },
-      { pos: [-0.46, 0.62, 0.42], rot: [0.55, 0.4, 0.45], count: 2, h: 0.44 },
-      { pos: [0.52, 0.58, -0.22], rot: [-0.4, 0.1, -0.6], count: 2, h: 0.42 },
-      { pos: [0.15, 0.55, 0.58], rot: [0.68, -0.2, 0.12], count: 2, h: 0.38 },
+      { pos: [0.05, 1.02, 0.08], rot: [0.15, 0.2, -0.18], count: 3, h: 0.55, threshold: 0.24 },
+      { pos: [-0.46, 0.62, 0.42], rot: [0.55, 0.4, 0.45], count: 2, h: 0.44, threshold: 0.78 },
+      { pos: [0.52, 0.58, -0.22], rot: [-0.4, 0.1, -0.6], count: 2, h: 0.42, threshold: 0.55 },
+      { pos: [0.15, 0.55, 0.58], rot: [0.68, -0.2, 0.12], count: 2, h: 0.38, threshold: 0.38 },
     ];
 
-    clusterAnchors.forEach((cl, ci) => {
+    clusterAnchors.forEach((cl) => {
       const grp = new THREE.Group();
       grp.position.set(cl.pos[0] * scale, cl.pos[1] * scale, cl.pos[2] * scale);
       grp.rotation.set(cl.rot[0], cl.rot[1], cl.rot[2]);
@@ -391,6 +408,14 @@ export function createRockMesh(tierConfig, seedIdx) {
         grp.add(sp);
       }
       g.add(grp);
+      detachables.push({
+        mesh: grp,
+        threshold: cl.threshold,
+        color: oreColor,
+        isMineral: true,
+        broken: false,
+        origPos: grp.position.clone(),
+      });
     });
   } else {
     // Detailed Beveled Metallic Ore Nuggets & Exposed Veins
@@ -402,14 +427,14 @@ export function createRockMesh(tierConfig, seedIdx) {
     });
 
     const nuggetSpots = [
-      [0.24, 0.96, 0.22, 0.24],
-      [-0.36, 0.82, -0.18, 0.21],
-      [0.54, 0.6, 0.28, 0.22],
-      [-0.48, 0.55, 0.42, 0.19],
-      [0.08, 0.62, -0.58, 0.22],
-      [-0.12, 0.48, 0.62, 0.18],
+      [0.24, 0.96, 0.22, 0.24, 0.22],
+      [-0.36, 0.82, -0.18, 0.21, 0.48],
+      [0.54, 0.6, 0.28, 0.22, 0.78],
+      [-0.48, 0.55, 0.42, 0.19, 0.65],
+      [0.08, 0.62, -0.58, 0.22, 0.35],
+      [-0.12, 0.48, 0.62, 0.18, 0.86],
     ];
-    nuggetSpots.forEach(([nx, ny, nz, nr], ni) => {
+    nuggetSpots.forEach(([nx, ny, nz, nr, thr], ni) => {
       const nugget = new THREE.Mesh(new THREE.IcosahedronGeometry(nr * scale, 0), metalMat);
       nugget.scale.set(1.25, 0.82, 1.05);
       nugget.position.set(nx * scale, ny * scale, nz * scale);
@@ -421,10 +446,148 @@ export function createRockMesh(tierConfig, seedIdx) {
       vein.position.set((nx * 0.88) * scale, (ny - 0.08) * scale, (nz * 0.88) * scale);
       vein.rotation.set(0.3 * ni, 0.7 * ni, 0.2);
       g.add(vein);
+
+      detachables.push({
+        mesh: nugget,
+        threshold: thr,
+        color: oreColor,
+        isMineral: true,
+        broken: false,
+        origPos: nugget.position.clone(),
+      });
     });
   }
 
+  g.userData.damageRig = {
+    seedIdx,
+    scale,
+    rockColor: pal.rock,
+    oreColor,
+    plinth,
+    deformables: [mainBoulder, sideA, sideB],
+    detachables,
+  };
+
   return g;
+}
+
+// Progressively fracture & asymmetrically chip rock vein vertices + detach shards as HP drops
+export function applyRockDamageVisual(rockGroup, hpPct, hitLocalPoint = null) {
+  const rig = rockGroup?.userData?.damageRig;
+  if (!rig) return [];
+
+  const pct = Math.max(0, Math.min(1, hpPct));
+  const dmg = 1.0 - pct;
+  const detachedFX = [];
+
+  // 1. Detach rock shelves, crystals, nuggets & rubble chips as thresholds are crossed
+  for (const d of rig.detachables) {
+    if (!d.broken && pct <= d.threshold) {
+      d.broken = true;
+      d.mesh.visible = false;
+      detachedFX.push({
+        localPos: d.origPos.clone(),
+        color: d.color,
+        isMineral: d.isMineral,
+      });
+    }
+  }
+
+  // 2. Asymmetrically dent/chip vertices of main boulder & remaining shelves along fracture planes
+  const hx = hitLocalPoint ? hitLocalPoint.x : Math.cos(rig.seedIdx * 1.7) * 0.6;
+  const hy = hitLocalPoint ? hitLocalPoint.y : 0.65;
+  const hz = hitLocalPoint ? hitLocalPoint.z : Math.sin(rig.seedIdx * 1.7) * 0.6;
+  const hLen = Math.hypot(hx, hy, hz) || 1;
+  const hitDirX = hx / hLen;
+  const hitDirY = hy / hLen;
+  const hitDirZ = hz / hLen;
+
+  // Two seeded oblique fracture planes cut chunks away asymmetrically
+  const p1x = Math.cos(rig.seedIdx * 2.3);
+  const p1y = 0.55;
+  const p1z = Math.sin(rig.seedIdx * 2.3);
+  const p2x = -Math.sin(rig.seedIdx * 1.9);
+  const p2y = 0.35;
+  const p2z = Math.cos(rig.seedIdx * 1.9);
+
+  for (let mIdx = 0; mIdx < rig.deformables.length; mIdx++) {
+    const mesh = rig.deformables[mIdx];
+    if (!mesh || !mesh.visible) continue;
+    const geo = mesh.geometry;
+    const rest = geo.userData.restPos;
+    const pos = geo.attributes.position;
+    if (!rest || !pos) continue;
+
+    const rScale = geo.userData.baseRadius || 0.7;
+    for (let i = 0; i < pos.count; i++) {
+      const rx = rest[i * 3];
+      const ry = rest[i * 3 + 1];
+      const rz = rest[i * 3 + 2];
+      const rLen = Math.hypot(rx, ry, rz) || 1;
+      const nx = rx / rLen;
+      const ny = ry / rLen;
+      const nz = rz / rLen;
+
+      // Directional alignment to strike point + secondary fracture plane
+      const alignHit = Math.max(0, nx * hitDirX + ny * hitDirY + nz * hitDirZ);
+      const alignFrac1 = Math.max(0, nx * p1x + ny * p1y + nz * p1z);
+      const alignFrac2 = Math.max(0, nx * p2x + ny * p2y + nz * p2z);
+
+      let cut = dmg * 0.14;
+      if (alignHit > 0.25) {
+        cut += dmg * (0.22 + alignHit * 0.36);
+      }
+      if (dmg > 0.22 && alignFrac1 > 0.35) {
+        cut += (dmg - 0.22) * alignFrac1 * 0.42;
+      }
+      if (dmg > 0.52 && alignFrac2 > 0.3) {
+        cut += (dmg - 0.52) * alignFrac2 * 0.46;
+      }
+
+      // Jagged angular bevel noise on fracture edges
+      const jag = Math.sin(rx * 13.7 + ry * 9.1 + rz * 11.3 + rig.seedIdx) * 0.06 * dmg;
+      const factor = Math.max(0.26, 1.0 - cut + jag);
+
+      // Preserve grounded bottom slab stability while upper sides crack open
+      const outY = ry < -rScale * 0.25 ? ry : ry * (1.0 - dmg * (0.28 + alignHit * 0.24) + jag * 0.5);
+      pos.setXYZ(i, rx * factor, Math.max(-rScale * 0.38, outY), rz * factor);
+    }
+    pos.needsUpdate = true;
+    geo.computeVertexNormals();
+  }
+
+  // Slightly sink and tilt plinth unevenly as rock breaks down
+  if (rig.plinth) {
+    rig.plinth.scale.set(1 - dmg * 0.14, 1 - dmg * 0.22, 1 - dmg * 0.1);
+  }
+
+  return detachedFX;
+}
+
+export function resetRockDamageVisual(rockGroup) {
+  const rig = rockGroup?.userData?.damageRig;
+  if (!rig) return;
+
+  for (const mesh of rig.deformables) {
+    if (!mesh) continue;
+    mesh.visible = true;
+    const geo = mesh.geometry;
+    const rest = geo.userData.restPos;
+    const pos = geo.attributes.position;
+    if (rest && pos) {
+      pos.array.set(rest);
+      pos.needsUpdate = true;
+      geo.computeVertexNormals();
+    }
+  }
+  for (const d of rig.detachables) {
+    d.broken = false;
+    d.mesh.visible = true;
+    d.mesh.position.copy(d.origPos);
+  }
+  if (rig.plinth) {
+    rig.plinth.scale.set(1, 1, 1);
+  }
 }
 
 export function createDebtCollectorNPC() {
@@ -646,4 +809,93 @@ export function createStalactiteMesh(len = 0.7, rad = 0.16, colorHex = '#64748B'
   cone.position.y = -len * 0.5;
   return cone;
 }
+
+// Rough faceted 3D mineral lump dropped when veins shatter and carried/thrown by hand
+export function createRoughOreNuggetMesh(oreId) {
+  const ore = ORE_MAP[oreId] || ORE_MAP.dong;
+  const g = new THREE.Group();
+
+  const isCrystal = ['thach_anh', 'ngoc_luc_bao', 'hong_ngoc', 'kim_cuong', 'tinh_the_loi', 'obsidian'].includes(ore.id);
+  const metalness = isCrystal ? 0.42 : 0.78;
+  const roughness = isCrystal ? 0.18 : 0.34;
+  const emissiveInt = ore.rarity === 'mythic' ? 0.75 : ore.rarity === 'rare' ? 0.45 : ore.rarity === 'uncommon' ? 0.25 : 0.1;
+
+  const mainMat = flatMat(ore.color, {
+    roughness,
+    metalness,
+    emissive: ore.emissive === '#000000' ? ore.color : ore.emissive,
+    emissiveIntensity: emissiveInt,
+  });
+  const crustMat = flatMat('#4B5563', { roughness: 0.92, metalness: 0.08 });
+
+  // Seed hash from oreId for distinct mineral silhouette per ore type
+  let seed = 13;
+  for (let i = 0; i < ore.id.length; i++) seed += ore.id.charCodeAt(i) * (i + 1);
+
+  const lumpGeo = new THREE.IcosahedronGeometry(0.145, 1);
+  const pos = lumpGeo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const n = Math.sin(x * 16.3 + y * 11.7 + z * 19.1 + seed * 0.7);
+    const s = 0.76 + (n * 0.5 + 0.5) * 0.44;
+    pos.setXYZ(i, x * s * 1.15, y * s * 0.86, z * s);
+  }
+  lumpGeo.computeVertexNormals();
+  const core = new THREE.Mesh(lumpGeo, mainMat);
+  core.position.y = 0.12;
+  g.add(core);
+
+  // Small host-rock crust chunk & protruding mineral facets
+  const crust = new THREE.Mesh(new THREE.DodecahedronGeometry(0.088, 0), crustMat);
+  crust.position.set(-0.07, 0.085, 0.055);
+  crust.rotation.set(0.4, 0.9, 0.2);
+  g.add(crust);
+
+  for (let k = 0; k < 3; k++) {
+    const ang = (k / 3) * Math.PI * 2 + (seed % 5);
+    const shard = isCrystal
+      ? createCrystalSpire(0.036, 0.13, mainMat)
+      : new THREE.Mesh(new THREE.OctahedronGeometry(0.058, 0), mainMat);
+    shard.position.set(Math.cos(ang) * 0.085, 0.14 + (k % 2) * 0.03, Math.sin(ang) * 0.085);
+    shard.rotation.set(0.55, ang, -0.45);
+    g.add(shard);
+  }
+
+  return g;
+}
+
+export function createOilBottleMesh() {
+  const g = new THREE.Group();
+  const glassMat = flatMat('#D97706', {
+    roughness: 0.18,
+    metalness: 0.15,
+    emissive: '#F59E0B',
+    emissiveIntensity: 0.42,
+    transparent: true,
+    opacity: 0.9,
+  });
+  const brassMat = flatMat('#B45309', { metalness: 0.85, roughness: 0.3 });
+  const corkMat = flatMat('#92400E', { roughness: 0.9 });
+
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.078, 0.16, 8), glassMat);
+  body.position.y = 0.09;
+  const shoulder = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.068, 0.05, 8), glassMat);
+  shoulder.position.y = 0.195;
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.03, 0.05, 8), brassMat);
+  neck.position.y = 0.24;
+  const cork = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.02, 0.035, 7), corkMat);
+  cork.position.y = 0.275;
+
+  g.add(body, shoulder, neck, cork);
+  return g;
+}
+
+export function createConsumableMesh(consumableId) {
+  if (consumableId === 'lantern') return createOilLanternMesh();
+  if (consumableId === 'glowstick') return createGlowstickMesh();
+  return createOilBottleMesh();
+}
+
 

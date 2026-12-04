@@ -62,11 +62,11 @@
   <div id="floating-popups"></div>
   <div id="toast-banner" class="hidden"></div>
 
-  <!-- 5s Elevator Travel Overlay -->
+  <!-- 5s Elevator Travel Overlay (non-blocking: player can walk & look freely inside cabin) -->
   <div id="elevator-ride-overlay" class="elevator-ride-overlay hidden">
     <div class="elevator-ride-card">
       <div class="elev-ride-title" id="elev-ride-title">🛗 THANG MÁY ĐANG DI CHUYỂN...</div>
-      <div class="elev-ride-sub" id="elev-ride-sub">Độ sâu: -50m • 5.0s</div>
+      <div class="elev-ride-sub" id="elev-ride-sub">Độ sâu: -50m • 5.0s (Tự do đi lại &amp; nhìn quanh)</div>
       <div class="heat-gauge-wrap" style="height:14px;max-width:280px">
         <div class="heat-gauge-fill" id="elev-ride-bar" style="width:0%;background:linear-gradient(90deg,#38bdf8,#34d399)"></div>
       </div>
@@ -82,6 +82,7 @@
     </div>
     <div id="touch-look-zone"></div>
     <div id="action-pad">
+      <button class="act-btn throw hidden" id="btn-throw-item" aria-label="Ném hoặc thả vật phẩm đang cầm">🎯<span>Ném / Thả</span></button>
       <button class="act-btn hidden" id="btn-swap-left" aria-label="Đổi tay trái">🤛<span>Đổi Trái</span></button>
       <button class="act-btn cyan-btn hidden" id="btn-use-left" aria-label="Cắm hoặc ném gậy sáng">🪄<span>Ném Gậy</span></button>
       <button class="act-btn" id="btn-swap-tool" aria-label="Đổi công cụ">🔄<span>Đổi Tay</span></button>

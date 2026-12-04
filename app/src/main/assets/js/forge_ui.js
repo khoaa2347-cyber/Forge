@@ -40,6 +40,10 @@ export class ForgeAndEnhanceUI {
     onRunTrialCutscene,
     onOpenRackForItem,
     onOpenDebtForItem,
+    onStartEnhance3D,
+    onEnhanceItemChanged3D,
+    onTriggerEnhanceHammer3D,
+    onCloseEnhance3D,
   }) {
     this.onModalClose = onModalClose;
     this.onItemCreated = onItemCreated;
@@ -68,6 +72,10 @@ export class ForgeAndEnhanceUI {
     this.onRunTrialCutscene = onRunTrialCutscene;
     this.onOpenRackForItem = onOpenRackForItem;
     this.onOpenDebtForItem = onOpenDebtForItem;
+    this.onStartEnhance3D = onStartEnhance3D;
+    this.onEnhanceItemChanged3D = onEnhanceItemChanged3D;
+    this.onTriggerEnhanceHammer3D = onTriggerEnhanceHammer3D;
+    this.onCloseEnhance3D = onCloseEnhance3D;
 
     this.modal = document.getElementById('forge-modal');
     this.body = document.getElementById('forge-body');
@@ -84,6 +92,7 @@ export class ForgeAndEnhanceUI {
     this.cleanupFns = [];
     this.forgeSession = null;
     this.selectedEnhanceId = null;
+    this.enhanceBusy = false;
   }
 
   stopAnimations() {
@@ -1370,16 +1379,24 @@ export class ForgeAndEnhanceUI {
     });
   }
 
-  // ============ ENHANCEMENT ANVIL (+1..+10 FORGETAXX STYLE) ============
+  // ============ IN-WORLD 3D ENHANCEMENT ANVIL (+1..+10) ============
   openEnhance(preselectId = null) {
-    this.selectedEnhanceId = preselectId || gameState.state.inventory.find((i) => !i.isScrap)?.id || null;
+    this.enhanceBusy = false;
+    const items = gameState.state.inventory.filter((i) => !i.isScrap);
+    const chosen = items.find((i) => i.id === preselectId) || items[0] || null;
+    this.selectedEnhanceId = chosen?.id || null;
+    this.enhanceModal.classList.add('enhance-3d-mode');
     this.enhanceModal.classList.remove('hidden');
+    this.onStartEnhance3D?.(chosen);
     this._renderEnhance();
     return true;
   }
 
   closeEnhance() {
+    this.enhanceBusy = false;
     this.enhanceModal.classList.add('hidden');
+    this.enhanceModal.classList.remove('enhance-3d-mode');
+    this.onCloseEnhance3D?.();
     this.onModalClose?.();
   }
 
@@ -1389,30 +1406,30 @@ export class ForgeAndEnhanceUI {
     if (current) this.selectedEnhanceId = current.id;
 
     if (!current) {
+      this.onEnhanceItemChanged3D?.(null);
       this.enhanceBody.innerHTML = `
-        <div class="forge-center-col">
-          <p class="muted-text">Chưa có vũ khí hoặc giáp nào trong túi để cường hóa. Hãy rèn đồ ở Lò Rèn trước!</p>
-          ${lastOutcomeMsg ? `<div class="outcome-banner fail">${lastOutcomeMsg.text || lastOutcomeMsg}</div>` : ''}
+        <div class="enhance-3d-shell">
+          ${lastOutcomeMsg ? `<div class="outcome-banner ${lastOutcomeMsg.type || 'fail'} enhance-3d-banner">${lastOutcomeMsg.text || lastOutcomeMsg}</div>` : ''}
+          <div class="enhance-3d-right" style="margin:auto">
+            <p class="muted-text">Chưa có vũ khí hoặc giáp nào trong túi để cường hóa. Hãy rèn đồ ở Lò Rèn trước!</p>
+            <button class="big-action-btn" id="btn-stop-enhance-empty">✅ ĐÓNG BÀN CƯỜNG HÓA</button>
+          </div>
         </div>
       `;
+      document.getElementById('btn-stop-enhance-empty')?.addEventListener('click', () => this.closeEnhance());
       return;
     }
 
     const info = gameState.getEnhanceInfo(current);
     const plusLabel = current.enhanceLevel > 0 ? `+${current.enhanceLevel}` : '+0';
-    const auraLevelClass =
-      current.enhanceLevel >= 7
-        ? 'aura-mythic'
-        : current.enhanceLevel >= 4
-        ? 'aura-rare'
-        : current.enhanceLevel >= 1
-        ? 'aura-glow'
-        : '';
+    const shatterPct = info ? Math.round((info.shatterRate || 0) * 100) : 0;
 
     this.enhanceBody.innerHTML = `
-      <div class="enhance-layout">
-        <div class="enhance-list">
-          <h4>Chọn vật phẩm (${items.length})</h4>
+      <div class="enhance-3d-shell">
+        ${lastOutcomeMsg ? `<div class="outcome-banner ${lastOutcomeMsg.type} enhance-3d-banner">${lastOutcomeMsg.text}</div>` : ''}
+
+        <div class="enhance-3d-left">
+          <div style="font-size:11px;font-weight:800;color:#E9D5FF">Chọn trang bị (${items.length})</div>
           ${items
             .map(
               (it) => `<button class="list-item-btn ${it.id === current.id ? 'active' : ''}" data-pick-enh="${it.id}">
@@ -1423,33 +1440,33 @@ export class ForgeAndEnhanceUI {
             .join('')}
         </div>
 
-        <div class="enhance-stage">
-          ${lastOutcomeMsg ? `<div class="outcome-banner ${lastOutcomeMsg.type}">${lastOutcomeMsg.text}</div>` : ''}
-          <div class="enhance-orb ${auraLevelClass}" style="border-color:${current.primaryColor}">
-            <div class="enhance-plus">${plusLabel}</div>
-            <div class="enhance-item-name">${current.name}</div>
-            <small>${current.category === 'weapon' ? 'Công' : 'Thủ'}: ${current.currentStat} • Giá: ${current.sellValue.toLocaleString()} G</small>
+        <div class="enhance-3d-right">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+            <strong style="color:#F8FAFC;font-size:13px">${current.name} <span style="color:#E879F9">${plusLabel}</span></strong>
+            <span style="font-size:11px;color:#FBBF24;font-weight:800">${current.sellValue.toLocaleString()} G</span>
           </div>
+          <div class="muted-text">${current.category === 'weapon' ? 'Sức Công' : 'Sức Thủ'}: <strong style="color:#38BDF8">${current.currentStat}</strong> • Hoàn hảo: ${current.perfection}%</div>
           ${
             info
               ? `
             <div class="enhance-info-box">
-              <div>Mục tiêu: <strong>+${info.nextLv}</strong> • Tỉ lệ: <strong style="color:#34D399">${info.rate}%</strong></div>
+              <div>Mục tiêu: <strong style="color:#E879F9">+${info.nextLv}</strong> • Thành công: <strong style="color:#34D399">${info.rate}%</strong></div>
               <div>Giá mới: <strong style="color:#FBBF24">${info.nextSell.toLocaleString()} G</strong> (x${info.mul})</div>
               <div class="risk-tag ${info.riskShatter ? 'danger' : 'safe'}">
                 ${
                   info.riskShatter
-                    ? '⚠️ Rủi ro cao (+5 trở lên): Thất bại có thể VỠ THÀNH PHẾ LIỆU hoặc tụt cấp!'
-                    : '🛡️ An toàn (+1 đến +4): Thất bại chỉ tụt 1 cấp, không bị vỡ.'
+                    ? `⚠️ Tỉ lệ vỡ: <strong>${shatterPct}%</strong> (Thất bại còn lại chỉ tụt 1 cấp)`
+                    : '🛡️ An toàn 0% vỡ (+1 đến +4): Thất bại chỉ tụt 1 cấp.'
                 }
               </div>
             </div>
             <div class="row-actions">
-              <button class="big-action-btn purple" id="btn-do-enhance">⚒️ ĐẬP CƯỜNG HÓA +${info.nextLv}</button>
-              <button class="big-action-btn" id="btn-stop-enhance">✅ CHỐT THÀNH QUẢ</button>
+              <button class="big-action-btn purple" id="btn-do-enhance" ${this.enhanceBusy ? 'disabled' : ''}>⚒️ ĐẬP +${info.nextLv} (${info.rate}%)</button>
+              <button class="big-action-btn" id="btn-stop-enhance" ${this.enhanceBusy ? 'disabled' : ''}>✅ CHỐT ĐỒ</button>
             </div>
           `
-              : `<div class="outcome-banner success">🌟 ĐÃ ĐẠT CẤP TỐI ĐA +10 HUYỀN THOẠI!</div>`
+              : `<div class="outcome-banner success">🌟 ĐÃ ĐẠT CẤP TỐI ĐA +10 HUYỀN THOẠI!</div>
+                 <button class="big-action-btn" id="btn-stop-enhance">✅ CHỐT THÀNH QUẢ</button>`
           }
         </div>
       </div>
@@ -1457,40 +1474,67 @@ export class ForgeAndEnhanceUI {
 
     this.enhanceBody.querySelectorAll('[data-pick-enh]').forEach((btn) => {
       btn.addEventListener('click', () => {
+        if (this.enhanceBusy) return;
         this.selectedEnhanceId = btn.dataset.pickEnh;
+        const picked = gameState.state.inventory.find((i) => i.id === this.selectedEnhanceId) || null;
+        this.onEnhanceItemChanged3D?.(picked);
         this._renderEnhance();
       });
     });
 
     document.getElementById('btn-stop-enhance')?.addEventListener('click', () => {
+      if (this.enhanceBusy) return;
       this.closeEnhance();
     });
 
     document.getElementById('btn-do-enhance')?.addEventListener('click', () => {
+      if (this.enhanceBusy) return;
+      this.enhanceBusy = true;
+      const doBtn = document.getElementById('btn-do-enhance');
+      const stopBtn = document.getElementById('btn-stop-enhance');
+      if (doBtn) doBtn.disabled = true;
+      if (stopBtn) stopBtn.disabled = true;
+
       const res = gameState.attemptEnhance(current.id);
-      this.onItemCreated?.(res.item);
-      if (res.outcome === 'success') {
-        sound.playEnhanceSuccess(res.item.enhanceLevel);
-        window.AndroidBridge?.vibrate?.(45, 220);
-        this._renderEnhance({
-          type: 'success',
-          text: `✨ THÀNH CÔNG! ${res.item.name} đã đạt +${res.item.enhanceLevel}!`,
-        });
-      } else if (res.outcome === 'shatter') {
-        sound.playShatter();
-        window.AndroidBridge?.vibrate?.(90, 255);
-        this.selectedEnhanceId = null;
-        this._renderEnhance({
-          type: 'fail',
-          text: `💥 RẮC! Món đồ đã nứt vỡ thành Phế Liệu (${res.item.sellValue} G)!`,
-        });
+      if (!res.ok) {
+        this.enhanceBusy = false;
+        this._renderEnhance();
+        return;
+      }
+
+      const fireOutcome = () => {
+        this.enhanceBusy = false;
+        this.onItemCreated?.(res.item);
+        if (res.outcome === 'success') {
+          sound.playEnhanceSuccess(res.item.enhanceLevel);
+          window.AndroidBridge?.vibrate?.(45, 220);
+          this._renderEnhance({
+            type: 'success',
+            text: `✨ THÀNH CÔNG! ${res.item.name} đã đạt +${res.item.enhanceLevel}!`,
+          });
+        } else if (res.outcome === 'shatter') {
+          sound.playShatter();
+          window.AndroidBridge?.vibrate?.(90, 255);
+          this.selectedEnhanceId = null;
+          this._renderEnhance({
+            type: 'fail',
+            text: `💥 RẮC! Món đồ đã nứt vỡ thành Phế Liệu (${res.item.sellValue} G)!`,
+          });
+        } else {
+          sound.playEnhanceFail();
+          window.AndroidBridge?.vibrate?.(45, 160);
+          this._renderEnhance({
+            type: 'warn',
+            text: `💢 THẤT BẠI! Vật phẩm bị tụt xuống +${res.item.enhanceLevel}.`,
+          });
+        }
+      };
+
+      if (this.onTriggerEnhanceHammer3D) {
+        this.onTriggerEnhanceHammer3D(res.outcome, res.item, fireOutcome);
       } else {
-        sound.playEnhanceFail();
-        window.AndroidBridge?.vibrate?.(45, 160);
-        this._renderEnhance({
-          type: 'warn',
-          text: `💢 THẤT BẠI! Vật phẩm bị tụt xuống +${res.item.enhanceLevel}.`,
-        });
+        this.onEnhanceItemChanged3D?.(res.item);
+        fireOutcome();
       }
     });
   }

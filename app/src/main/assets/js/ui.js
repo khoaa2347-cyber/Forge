@@ -35,9 +35,11 @@ export class GameUI {
     this.leftHandPill = document.getElementById('lefthand-pill');
     this.leftHandText = document.getElementById('lefthand-text');
 
-    // Mobile action pad extra buttons
+    // Mobile action pad & top bag quick-stow buttons
     this.swapLeftBtn = document.getElementById('btn-swap-left');
     this.useLeftBtn = document.getElementById('btn-use-left');
+    this.throwBtn = document.getElementById('btn-throw-item');
+    this.bagBtn = document.getElementById('btn-open-bag');
 
     // 5-second Elevator Transit overlay
     this.elevOverlay = document.getElementById('elevator-ride-overlay');
@@ -71,7 +73,20 @@ export class GameUI {
   }
 
   _bindButtons() {
-    document.getElementById('btn-open-bag')?.addEventListener('click', () => this.openInventory());
+    this.bagBtn?.addEventListener('click', () => {
+      if (gameState.isHoldingStowableItem()) {
+        const res = gameState.storeHeldToBag();
+        if (res.ok) {
+          sound.playItemStow();
+          this.controller.refreshViewmodel();
+          this.controller.refreshLeftHandViewmodel();
+          this.refreshHUD();
+          this.showToast(`🎒 Đã cất ${res.label} vào Balo!`, '#34D399');
+          return;
+        }
+      }
+      this.openInventory();
+    });
     document.getElementById('btn-open-settings')?.addEventListener('click', () => this.openSettings());
     document.getElementById('btn-close-generic')?.addEventListener('click', () => this.closeAllModals());
     document.getElementById('btn-close-forge')?.addEventListener('click', () => this.forgeUI.closeForge());
@@ -93,6 +108,10 @@ export class GameUI {
 
     this.interactBtn?.addEventListener('click', () => {
       this.controller.triggerInteract();
+    });
+
+    this.throwBtn?.addEventListener('click', () => {
+      this.controller.throwHeldItem();
     });
 
     document.getElementById('btn-swap-tool')?.addEventListener('click', () => {
@@ -242,12 +261,29 @@ export class GameUI {
     if (this.debtEl) this.debtEl.textContent = `Nợ: ${st.debtRemaining.toLocaleString()} / ${ms.amount.toLocaleString()} G`;
     if (this.seedEl) this.seedEl.textContent = `#${st.worldSeed}`;
 
+    const consLabels = {
+      oil_bottle: '🛢️ Chai Dầu Lửa',
+      lantern: '🏮 Đèn Dầu',
+      glowstick: '🪄 Gậy Sáng',
+    };
     const toolNames = {
       pickaxe: '⛏️ Cuốc Đào',
       hammer: '🔨 Búa Rèn',
       weapon: '⚔️ Trang Bị',
+      ore: `🧱 ${ORE_MAP[st.heldOreId]?.name || 'Quặng Thô'}`,
+      consumable: consLabels[st.heldConsumableId] || '🎒 Vật Phẩm',
     };
     if (this.toolEl) this.toolEl.textContent = toolNames[st.heldTool] || '⛏️ Cuốc Đào';
+
+    // Quick-stow Bag highlight & Throw button visibility
+    const stowable = gameState.isHoldingStowableItem();
+    if (this.bagBtn) {
+      this.bagBtn.textContent = stowable ? '🎒 Cất Balo' : '🎒 Túi Đồ';
+      this.bagBtn.classList.toggle('stow-ready', stowable);
+    }
+    if (this.throwBtn) {
+      this.throwBtn.classList.toggle('hidden', !gameState.isHoldingThrowableItem());
+    }
 
     // Mobile left-hand buttons
     const ex = st.exploration || {};
@@ -348,7 +384,7 @@ export class GameUI {
     }
   }
 
-  spawnOrePopups(ores) {
+  spawnOrePopups(ores, droppedOnGround = false) {
     let hasMythic = false;
     let hasRare = false;
     ores.forEach((ore, idx) => {
@@ -362,7 +398,9 @@ export class GameUI {
       el.style.borderColor = r.border;
       el.style.background = r.bg;
       el.style.top = `${36 + idx * 7}%`;
-      el.textContent = `+1 ${ore.name} (${r.label})`;
+      el.textContent = droppedOnGround
+        ? `🪨 Rơi: ${ore.name} (${r.label})`
+        : `+1 ${ore.name} (${r.label})`;
       this.floatContainer.appendChild(el);
       setTimeout(() => el.remove(), 1450);
     });
@@ -397,11 +435,19 @@ export class GameUI {
 
   closeAllModals(skipDoorReopen = false) {
     const wasElevator = this.activeModalName === 'mine_gate';
+    const forgeOpen = !document.getElementById('forge-modal')?.classList.contains('hidden');
+    const enhanceOpen = !document.getElementById('enhance-modal')?.classList.contains('hidden');
     this.genericModal.classList.add('hidden');
     this.settingsModal.classList.add('hidden');
-    this.forgeUI.stopAnimations();
-    document.getElementById('forge-modal').classList.add('hidden');
-    document.getElementById('enhance-modal').classList.add('hidden');
+    if (forgeOpen) {
+      this.forgeUI.closeForge();
+    } else if (enhanceOpen) {
+      this.forgeUI.closeEnhance();
+    } else {
+      this.forgeUI.stopAnimations();
+      document.getElementById('forge-modal')?.classList.add('hidden');
+      document.getElementById('enhance-modal')?.classList.add('hidden');
+    }
     this.activeModalName = null;
     this.controller.setModalOpen(false);
 
@@ -418,6 +464,7 @@ export class GameUI {
     this.controller.refillOxygen();
     this.controller.position.set(0, 1.65, 3.6);
     this.controller.yaw = 0;
+    this.controller.refreshViewmodel();
     this.controller.refreshLeftHandViewmodel();
     this.closeAllModals(true);
     sound.playLavaBurn();
@@ -432,6 +479,65 @@ export class GameUI {
 
   handleStationInteract(inter) {
     if (!inter || this.isElevatorTraveling) return;
+    if (inter.type === 'pickup') {
+      const drop = inter.dropObj;
+      if (!drop) return;
+      const pickRes = gameState.pickUpWorldDrop(drop);
+      if (!pickRes.ok) {
+        this.showToast(pickRes.reason || 'Không thể nhặt vật phẩm này!', '#F87171');
+        return;
+      }
+      this.world.removeWorldDrop(drop);
+      sound.playItemPickup();
+      window.AndroidBridge?.vibrate?.(25, 145);
+      this.controller.refreshViewmodel();
+      this.controller.refreshLeftHandViewmodel();
+      this.refreshHUD();
+      this.showToast(`✋ Đã cầm ${pickRes.label}! ([Balo] để cất • [X / Ném] để thả)`, '#34D399');
+      return;
+    }
+
+    if (inter.type === 'elev_floor') {
+      const targetFloor = Number(inter.floor);
+      sound.playElevatorButtonPress();
+      this.world.pressElevatorButtonVisual(targetFloor);
+      const curFloor = this.world.inMine ? this.world.activeTier : 0;
+      if (targetFloor === curFloor) {
+        this.showToast(
+          targetFloor === 0 ? '🔥 Bạn đang ở Xưởng Rèn rồi!' : `⛏️ Bạn đang ở Hầm Mỏ Tầng ${targetFloor}!`,
+          '#38BDF8'
+        );
+        return;
+      }
+      if (targetFloor === 0) {
+        this.startElevatorTravel('workshop');
+        return;
+      }
+      if (targetFloor <= gameState.state.unlockedMineTier) {
+        if (gameState.setActiveMineTier(targetFloor)) {
+          this.startElevatorTravel(targetFloor);
+        }
+        return;
+      }
+      const unlockRes = gameState.unlockMineTier(targetFloor);
+      if (unlockRes.ok) {
+        sound.playEnhanceSuccess(3);
+        this.world.refreshElevatorConsole();
+        this.showToast(`🎉 Đã mở khóa Tầng ${targetFloor}! Đang khởi hành...`, '#34D399');
+        this.startElevatorTravel(targetFloor);
+      } else {
+        this.showToast(unlockRes.reason, '#F87171');
+      }
+      return;
+    }
+
+    if (inter.type === 'elev_minimap') {
+      sound.playElevatorButtonPress();
+      this.world.refreshElevatorConsole();
+      this.openMineGate(this.world.inMine ? this.world.activeTier : gameState.state.activeMineTier);
+      return;
+    }
+
     if (inter.type === 'chest') {
       const chest = inter.chestObj;
       if (!chest || chest.opened) {
@@ -533,13 +639,18 @@ export class GameUI {
 
           <div class="shop-card">
             <div>
-              <strong>🛢️ Bình Dầu Hồi Năng Lượng</strong>
-              <div class="muted-text">Hồi +3 phút (180s) đốt Đèn Dầu (tối đa 5 phút). Giá tăng +300 G mỗi lần mua.</div>
+              <strong>🛢️ Dầu Lửa Đèn (Châm / Chai Cầm Tay)</strong>
+              <div class="muted-text">Châm trực tiếp +3 phút (180s) vào đèn hoặc mua Chai Dầu bỏ túi (hiện có: x${ex.oilBottles || 0} chai).</div>
               <div class="up-bonus">Đã mua ${ex.oilRefillCount} lần • Giá hiện tại: ${oilCost.toLocaleString()} G</div>
             </div>
-            <button class="small-btn ${ex.hasLantern && !oilFull && st.gold >= oilCost ? 'green' : ''}" id="btn-buy-oil" ${
-              !ex.hasLantern || oilFull || st.gold < oilCost ? 'disabled' : ''
-            }>${!ex.hasLantern ? 'Cần Mua Đèn Dầu Trước' : oilFull ? 'Bình Đèn Đã Đầy' : `Châm Dầu (+3p • ${oilCost.toLocaleString()} G)`}</button>
+            <div class="row-actions">
+              <button class="small-btn ${ex.hasLantern && !oilFull && st.gold >= oilCost ? 'green' : ''}" id="btn-buy-oil" ${
+                !ex.hasLantern || oilFull || st.gold < oilCost ? 'disabled' : ''
+              }>${!ex.hasLantern ? 'Cần Đèn Dầu' : oilFull ? 'Đèn Đầy' : `Châm (${oilCost.toLocaleString()} G)`}</button>
+              <button class="small-btn ${st.gold >= oilCost ? 'amber' : ''}" id="btn-buy-oil-bottle" ${
+                st.gold < oilCost ? 'disabled' : ''
+              }>Mua Chai (${oilCost.toLocaleString()} G)</button>
+            </div>
           </div>
 
           <div class="shop-card">
@@ -600,6 +711,17 @@ export class GameUI {
           sound.playLanternClick();
           this.controller.refreshLeftHandViewmodel();
           this.showToast(`🛢️ Đã châm dầu! Thời lượng đèn: ${formatMmSs(res.fuel)}`, '#34D399');
+          this.openDebtCollector(highlightId, 'shop');
+        } else {
+          this.showToast(res.reason, '#F87171');
+        }
+      });
+
+      document.getElementById('btn-buy-oil-bottle')?.addEventListener('click', () => {
+        const res = gameState.buyOilBottle();
+        if (res.ok) {
+          sound.playCoins();
+          this.showToast(`🛢️ Đã mua Chai Dầu Lửa! (Trong túi: x${res.count} — có thể cầm tay trong Balo)`, '#FBBF24');
           this.openDebtCollector(highlightId, 'shop');
         } else {
           this.showToast(res.reason, '#F87171');
@@ -1002,9 +1124,9 @@ export class GameUI {
     this.world.setElevatorTravel(travelDir);
     sound.playElevatorDoor(true);
 
-    // Position player calmly inside closed elevator cabin
-    this.controller.position.set(0, 1.65, 17.85);
-    this.controller.yaw = travelDir < 0 ? Math.PI : 0;
+    // Keep player inside cabin gently without locking look or walking
+    this.controller.position.x = Math.max(-1.08, Math.min(1.08, this.controller.position.x));
+    this.controller.position.z = Math.max(16.82, Math.min(18.92, this.controller.position.z));
 
     if (this.elevOverlay) this.elevOverlay.classList.remove('hidden');
     if (this.elevTitle) {
@@ -1026,7 +1148,7 @@ export class GameUI {
         const depthM = isToWorkshop
           ? Math.round(currentFloor * 60 * (1 - pct / 100))
           : Math.round((currentFloor + (targetTier - currentFloor) * (pct / 100)) * 60);
-        this.elevSub.textContent = `Độ sâu: -${depthM}m • Còn ${remSec.toFixed(1)}s`;
+        this.elevSub.textContent = `Độ sâu: -${depthM}m • Còn ${remSec.toFixed(1)}s (Tự do đi lại & nhìn quanh)`;
       }
 
       if (elapsedMs >= totalMs) {
@@ -1039,16 +1161,17 @@ export class GameUI {
           this.world.exitToWorkshop();
           gameState.clearSessionMined();
           this.controller.refillOxygen();
-          this.controller.position.set(0, 1.65, 17.6);
-          this.controller.yaw = 0; // facing -Z toward workshop corridor
+          this.controller.position.x = Math.max(-1.08, Math.min(1.08, this.controller.position.x));
+          this.controller.position.z = Math.max(16.82, Math.min(18.92, this.controller.position.z));
           this.controller.refreshLeftHandViewmodel();
+          this.world.refreshElevatorConsole();
           sound.playElevatorArrive();
           sound.playElevatorDoor(false);
           this.showToast('🔥 Đã lên tới Xưởng Rèn! Bình Oxy đã nạp đầy.', '#34D399');
         } else {
           this.world.enterMineTier(targetTier);
-          this.controller.position.set(0, 1.65, 18.2);
-          this.controller.yaw = Math.PI; // facing +Z directly into the Voxel Cave entrance!
+          this.controller.position.x = Math.max(-1.08, Math.min(1.08, this.controller.position.x));
+          this.controller.position.z = Math.max(16.82, Math.min(18.92, this.controller.position.z));
           if (targetTier === 1) this.controller.refillOxygen();
 
           const ex = gameState.state.exploration;
@@ -1057,6 +1180,7 @@ export class GameUI {
             gameState.save();
           }
           this.controller.refreshLeftHandViewmodel();
+          this.world.refreshElevatorConsole();
           sound.playElevatorArrive();
           sound.playElevatorDoor(false);
           this.onMineTierChanged?.(targetTier);
@@ -1069,19 +1193,21 @@ export class GameUI {
     }, 50);
   }
 
-  // ============ TÚI ĐỒ & KHO QUẶNG ============
+  // ============ TÚI ĐỒ & KHO QUẶNG (BALO 3 TAB + CẦM TAY / THẢ) ============
   openInventory(tab = 'ores') {
     this.closeAllModals();
     this.controller.setModalOpen(true);
     this.activeModalName = 'inventory';
-    this.genericTitle.textContent = '🎒 Túi Đồ Thợ Rèn';
+    this.genericTitle.textContent = '🎒 Balo & Túi Đồ Thợ Rèn';
     this.genericModal.classList.remove('hidden');
 
     const st = gameState.state;
+    const ex = st.exploration || {};
     this.genericBody.innerHTML = `
       <div class="rack-tabs">
         <button class="tab-pill ${tab === 'ores' ? 'active' : ''}" id="tab-ores">🪨 Quặng (21 loại)</button>
         <button class="tab-pill ${tab === 'gear' ? 'active' : ''}" id="tab-gear">⚔️ Vũ Khí & Giáp (${st.inventory.length})</button>
+        <button class="tab-pill ${tab === 'explore' ? 'active' : ''}" id="tab-explore">🧭 Đồ Thám Hiểm</button>
       </div>
       <div id="inv-tab-content"></div>
     `;
@@ -1093,6 +1219,7 @@ export class GameUI {
           ${ORES.map((o) => {
             const count = st.ores[o.id] || 0;
             const r = RARITIES[o.rarity];
+            const isHoldingThis = st.heldTool === 'ore' && st.heldOreId === o.id;
             return `
               <div class="ore-bag-card ${count === 0 ? 'empty' : ''}" style="border-color:${r.border}">
                 <div class="ore-head">
@@ -1100,11 +1227,115 @@ export class GameUI {
                   <strong style="color:${r.color}">${o.name}</strong>
                 </div>
                 <div class="muted-text">${r.label} • x${count}</div>
+                ${
+                  count > 0
+                    ? `<button class="small-btn ${isHoldingThis ? 'cyan' : 'green'}" style="margin-top:5px;width:100%" data-hold-ore="${o.id}">${
+                        isHoldingThis ? '✓ Đang Cầm' : '✋ Cầm Tay'
+                      }</button>`
+                    : ''
+                }
               </div>
             `;
           }).join('')}
         </div>
       `;
+
+      content.querySelectorAll('[data-hold-ore]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const res = gameState.equipOreFromBag(btn.dataset.holdOre);
+          if (res.ok) {
+            sound.playItemPickup();
+            this.controller.refreshViewmodel();
+            this.refreshHUD();
+            this.closeAllModals();
+            this.showToast(`✋ Đang cầm ${res.ore.name}! ([X / Ném] để thả hoặc [Balo] để cất)`, '#34D399');
+          } else {
+            this.showToast(res.reason, '#F87171');
+          }
+        });
+      });
+    } else if (tab === 'explore') {
+      const holdCons = st.heldTool === 'consumable' ? st.heldConsumableId : null;
+      content.innerHTML = `
+        <div class="cards-list" style="margin-top:8px">
+          <div class="item-row">
+            <div>
+              <strong>🏮 Đèn Dầu Thám Hiểm</strong>
+              <div class="muted-text">${ex.hasLantern ? `Nhiên liệu: ${formatMmSs(ex.lanternFuelSec)} / 05:00` : 'Chưa mua (Gặp Ông Chủ Nợ -> Đồ Thám Hiểm)'}</div>
+            </div>
+            <div class="row-actions">
+              ${
+                ex.hasLantern
+                  ? `<button class="small-btn ${holdCons === 'lantern' ? 'cyan' : 'green'}" data-hold-cons="lantern">${
+                      holdCons === 'lantern' ? '✓ Đang Cầm' : '✋ Cầm Tay Phải'
+                    }</button>`
+                  : ''
+              }
+            </div>
+          </div>
+
+          <div class="item-row">
+            <div>
+              <strong>🪄 Gậy Phát Sáng (Glowstick)</strong>
+              <div class="muted-text">Trong balo: <strong>x${ex.glowsticks || 0} gậy</strong> • Cắm vách hoặc ném để chiếu sáng lâu dài.</div>
+            </div>
+            <div class="row-actions">
+              ${
+                (ex.glowsticks || 0) > 0
+                  ? `<button class="small-btn ${holdCons === 'glowstick' ? 'cyan' : 'green'}" data-hold-cons="glowstick">${
+                      holdCons === 'glowstick' ? '✓ Đang Cầm' : '✋ Cầm Tay Phải'
+                    }</button>`
+                  : ''
+              }
+            </div>
+          </div>
+
+          <div class="item-row">
+            <div>
+              <strong>🛢️ Chai Dầu Lửa Dự Phòng</strong>
+              <div class="muted-text">Trong balo: <strong>x${ex.oilBottles || 0} chai</strong> • Dùng để châm +3 phút cho Đèn Dầu hoặc ném ra đất.</div>
+            </div>
+            <div class="row-actions">
+              ${
+                (ex.oilBottles || 0) > 0
+                  ? `<button class="small-btn ${holdCons === 'oil_bottle' ? 'cyan' : 'green'}" data-hold-cons="oil_bottle">${
+                      holdCons === 'oil_bottle' ? '✓ Đang Cầm' : '✋ Cầm Tay'
+                    }</button>
+                    ${ex.hasLantern ? `<button class="small-btn amber" id="btn-bag-use-oil">⛽ Đổ Vào Đèn</button>` : ''}`
+                  : ''
+              }
+            </div>
+          </div>
+        </div>
+      `;
+
+      content.querySelectorAll('[data-hold-cons]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const res = gameState.equipConsumableFromBag(btn.dataset.holdCons);
+          if (res.ok) {
+            sound.playItemPickup();
+            this.controller.refreshViewmodel();
+            this.refreshHUD();
+            this.closeAllModals();
+            this.showToast(`✋ Đang cầm ${res.label} trên tay phải!`, '#34D399');
+          } else {
+            this.showToast(res.reason, '#F87171');
+          }
+        });
+      });
+
+      document.getElementById('btn-bag-use-oil')?.addEventListener('click', () => {
+        const res = gameState.useOilBottle(false);
+        if (res.ok) {
+          sound.playLanternClick();
+          this.controller.refreshLeftHandViewmodel();
+          this.refreshHUD();
+          this.showToast(`🛢️ Đã đổ dầu! Đèn còn ${formatMmSs(res.fuel)}`, '#34D399');
+          this.openInventory('explore');
+        } else {
+          this.showToast(res.reason, '#F87171');
+        }
+      });
     } else {
       content.innerHTML =
         st.inventory.length === 0
@@ -1113,7 +1344,7 @@ export class GameUI {
               ${st.inventory
                 .map((it) => {
                   const plus = it.enhanceLevel > 0 ? `+${it.enhanceLevel}` : '';
-                  const equipped = st.equippedItemId === it.id;
+                  const equipped = st.heldTool === 'weapon' && st.equippedItemId === it.id;
                   return `
                     <div class="item-row">
                       <div>
@@ -1124,7 +1355,7 @@ export class GameUI {
                         ${
                           !it.isScrap
                             ? `<button class="small-btn ${equipped ? 'cyan' : 'green'}" data-eq="${it.id}">${
-                                equipped ? 'Đang Cầm' : 'Cầm Tay'
+                                equipped ? '✓ Đang Cầm' : '✋ Cầm Tay'
                               }</button>`
                             : ''
                         }
@@ -1143,8 +1374,11 @@ export class GameUI {
       content.querySelectorAll('[data-eq]').forEach((btn) => {
         btn.addEventListener('click', () => {
           gameState.equipItem(btn.dataset.eq);
+          sound.playItemPickup();
           this.controller.refreshViewmodel();
-          this.openInventory('gear');
+          this.refreshHUD();
+          this.closeAllModals();
+          this.showToast('⚔️ Đã cầm trang bị lên tay! ([X / Ném] để thả)', '#38BDF8');
         });
       });
 
@@ -1160,5 +1394,6 @@ export class GameUI {
 
     document.getElementById('tab-ores')?.addEventListener('click', () => this.openInventory('ores'));
     document.getElementById('tab-gear')?.addEventListener('click', () => this.openInventory('gear'));
+    document.getElementById('tab-explore')?.addEventListener('click', () => this.openInventory('explore'));
   }
 }

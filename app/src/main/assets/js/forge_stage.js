@@ -116,6 +116,9 @@ export class ForgeStage3D {
     // Step 6B: Trial cutscene
     this.trialState = null;
 
+    // In-World 3D Enhancement Anvil (+1..+10)
+    this.enhanceState = null;
+
     this._buildPermanentGrindStation();
   }
 
@@ -224,6 +227,7 @@ export class ForgeStage3D {
     this.exitArmorHammerView(true);
     this._clearStep6Quench();
     this._clearTrial();
+    this.exitEnhanceView(true);
     this._clearFxParticles();
 
     this.world.suppressIdleBellows = false;
@@ -1383,6 +1387,207 @@ export class ForgeStage3D {
   }
 
   // ============================================================================
+  // IN-WORLD 3D ENHANCEMENT ANVIL (+1..+10 ON ProductUpgradeTable)
+  // ============================================================================
+  enterEnhanceView(item) {
+    this.startForgeSession();
+    this.exitEnhanceView(true);
+    this.mode = 'enhance';
+
+    const upgradeSword = this.world?.forgeRefs?.upgradeSwordGroup;
+    if (upgradeSword) upgradeSword.visible = false;
+
+    const tableObj = this.scene.getObjectByName('ProductUpgradeTable');
+    const holder = new THREE.Group();
+    if (tableObj) {
+      tableObj.updateMatrixWorld(true);
+      tableObj.getWorldPosition(holder.position);
+      tableObj.getWorldQuaternion(holder.quaternion);
+    } else {
+      holder.position.set(3.3, 0, -2.35);
+      holder.rotation.y = 0.35;
+    }
+    this.scene.add(holder);
+
+    const padLocal = new THREE.Vector3(0, 1.0, 0);
+    if (upgradeSword) {
+      upgradeSword.updateMatrixWorld(true);
+      const swPos = new THREE.Vector3();
+      upgradeSword.getWorldPosition(swPos);
+      holder.updateMatrixWorld(true);
+      const localSw = holder.worldToLocal(swPos);
+      padLocal.x = localSw.x;
+      padLocal.z = localSw.z;
+    }
+
+    const runeMat = new THREE.MeshBasicMaterial({
+      color: '#C084FC',
+      transparent: true,
+      opacity: 0.78,
+      blending: THREE.AdditiveBlending,
+    });
+    const runeRing = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.015, 8, 32), runeMat);
+    runeRing.position.set(padLocal.x, padLocal.y - 0.02, padLocal.z);
+    runeRing.rotation.x = Math.PI / 2;
+    holder.add(runeRing);
+
+    const innerRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.18, 0.01, 6, 24),
+      new THREE.MeshBasicMaterial({
+        color: '#FDE047',
+        transparent: true,
+        opacity: 0.55,
+        blending: THREE.AdditiveBlending,
+      })
+    );
+    innerRing.position.set(padLocal.x, padLocal.y - 0.015, padLocal.z);
+    innerRing.rotation.x = Math.PI / 2;
+    holder.add(innerRing);
+
+    const enhanceLight = new THREE.PointLight('#C084FC', 2.4, 5.2, 1.2);
+    enhanceLight.position.set(padLocal.x, padLocal.y + 0.42, padLocal.z + 0.16);
+    holder.add(enhanceLight);
+
+    const itemPivot = new THREE.Group();
+    itemPivot.position.set(padLocal.x, padLocal.y + 0.14, padLocal.z);
+    holder.add(itemPivot);
+
+    const hammerPivot = new THREE.Group();
+    const idlePos = new THREE.Vector3(padLocal.x + 0.38, padLocal.y + 0.46, padLocal.z + 0.14);
+    hammerPivot.position.copy(idlePos);
+    const hammerMesh = createHammerMesh();
+    hammerMesh.scale.setScalar(1.16);
+    hammerMesh.position.set(0.06, 0.05, 0);
+    hammerMesh.rotation.set(0.08, 0.18, 0.58);
+    hammerPivot.add(hammerMesh);
+    holder.add(hammerPivot);
+
+    this.enhanceState = {
+      holder,
+      padLocal,
+      idlePos,
+      runeRing,
+      innerRing,
+      runeMat,
+      enhanceLight,
+      itemPivot,
+      hammerPivot,
+      currentItem: null,
+      hammerAnim: null,
+      recoil: 0,
+      rings: [],
+      debris: [],
+      bolts: [],
+    };
+
+    this.setEnhanceItem(item);
+
+    holder.updateMatrixWorld(true);
+    const camPos = holder.localToWorld(new THREE.Vector3(padLocal.x + 0.04, 1.66, padLocal.z + 1.38));
+    const lookTarget = holder.localToWorld(new THREE.Vector3(padLocal.x, padLocal.y + 0.1, padLocal.z));
+    this._tweenCameraTo(camPos, lookTarget, 0.62);
+  }
+
+  setEnhanceItem(item) {
+    const st = this.enhanceState;
+    if (!st) return;
+
+    while (st.itemPivot.children.length > 0) {
+      const ch = st.itemPivot.children[0];
+      st.itemPivot.remove(ch);
+      ch.traverse((o) => {
+        if (o.geometry) o.geometry.dispose();
+        if (o.material) {
+          if (Array.isArray(o.material)) o.material.forEach((m) => m.dispose());
+          else o.material.dispose();
+        }
+      });
+    }
+
+    st.currentItem = item || null;
+    if (!item || item.isScrap) {
+      st.runeMat.color.set('#EF4444');
+      st.enhanceLight.color.set('#EF4444');
+      st.enhanceLight.intensity = 1.4;
+      return;
+    }
+
+    const mesh = createForgedItemMesh(item);
+    mesh.scale.setScalar(item.category === 'weapon' ? 0.88 : 1.0);
+    if (item.category === 'weapon') {
+      mesh.rotation.set(0.18, 0.25, -Math.PI / 2 + 0.18);
+    } else {
+      mesh.rotation.set(-0.22, 0.25, 0);
+    }
+    mesh.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(mesh);
+    if (Number.isFinite(box.min.y)) {
+      const midY = (box.min.y + box.max.y) * 0.5;
+      mesh.position.y -= midY;
+    }
+    st.itemPivot.add(mesh);
+
+    const lv = item.enhanceLevel || 0;
+    const auraCol = lv >= 7 ? '#F43F5E' : lv >= 4 ? '#C084FC' : lv >= 1 ? '#FBBF24' : '#38BDF8';
+    st.runeMat.color.set(auraCol);
+    st.enhanceLight.color.set(auraCol);
+    st.enhanceLight.intensity = 1.9 + lv * 0.38;
+  }
+
+  triggerEnhanceHammer(outcome, updatedItem, onImpact) {
+    const st = this.enhanceState;
+    if (!st || this.mode !== 'enhance') {
+      onImpact?.();
+      return;
+    }
+    st.hammerAnim = {
+      elapsed: 0,
+      duration: 0.52,
+      impacted: false,
+      outcome,
+      updatedItem,
+      onImpact,
+    };
+  }
+
+  exitEnhanceView(keepForgeSession = false) {
+    const upgradeSword = this.world?.forgeRefs?.upgradeSwordGroup;
+    if (upgradeSword) upgradeSword.visible = true;
+
+    const st = this.enhanceState;
+    if (st) {
+      for (const rg of st.rings) {
+        this.scene.remove(rg.mesh);
+        rg.mesh.geometry.dispose();
+        rg.mesh.material.dispose();
+      }
+      for (const d of st.debris) {
+        this.scene.remove(d.mesh);
+        d.mesh.geometry.dispose();
+        d.mesh.material.dispose();
+      }
+      for (const lb of st.bolts) {
+        this.scene.remove(lb.line);
+        lb.line.geometry.dispose();
+        lb.line.material.dispose();
+      }
+      this.scene.remove(st.holder);
+      st.holder.traverse((o) => {
+        if (o.geometry) o.geometry.dispose();
+        if (o.material) {
+          if (Array.isArray(o.material)) o.material.forEach((m) => m.dispose());
+          else o.material.dispose();
+        }
+      });
+      this.enhanceState = null;
+    }
+    if (!keepForgeSession && this.mode === 'enhance') {
+      this.mode = null;
+      this.endForgeSession(true);
+    }
+  }
+
+  // ============================================================================
   // POINTER / TOUCH INTERACTION ROUTER FOR IN-WORLD 3D STATIONS
   // ============================================================================
   handlePointerDown(ndcX, ndcY, clientX, clientY) {
@@ -2505,6 +2710,200 @@ export class ForgeStage3D {
           st.onComplete?.();
         }
       }
+    } else if (this.mode === 'enhance' && this.enhanceState) {
+      const st = this.enhanceState;
+      const t = elapsed || 0;
+      const lv = st.currentItem?.enhanceLevel || 0;
+
+      st.runeRing.rotation.z += dt * (0.9 + lv * 0.25);
+      st.innerRing.rotation.z -= dt * (1.4 + lv * 0.3);
+      st.itemPivot.position.y = st.padLocal.y + 0.14 + Math.sin(t * 2.8) * 0.028;
+      st.itemPivot.rotation.y += dt * (0.65 + lv * 0.12);
+
+      if (st.hammerAnim) {
+        const ha = st.hammerAnim;
+        ha.elapsed += dt;
+        const p = Math.min(1, ha.elapsed / ha.duration);
+        const strikeTarget = new THREE.Vector3(st.padLocal.x + 0.04, st.padLocal.y + 0.18, st.padLocal.z + 0.04);
+
+        if (p < 0.36) {
+          const k = p / 0.36;
+          const ease = k * k;
+          st.hammerPivot.position.lerpVectors(st.idlePos, strikeTarget, ease);
+          st.hammerPivot.rotation.set(0, 0, ease * 1.18);
+        } else {
+          if (!ha.impacted) {
+            ha.impacted = true;
+            st.recoil = 1.0;
+            st.holder.updateMatrixWorld(true);
+            const impactWorld = st.holder.localToWorld(st.itemPivot.position.clone());
+            ha.onImpact?.();
+
+            if (ha.outcome === 'success') {
+              this.camState.shakeMag = 0.032;
+              st.enhanceLight.intensity = 10.5;
+              this.setEnhanceItem(ha.updatedItem);
+              for (let i = 0; i < 28; i++) {
+                const col = i % 3 === 0 ? '#FEF08A' : i % 2 === 0 ? '#E879F9' : '#38BDF8';
+                this._spawnFxParticle(
+                  this.sparkGeo,
+                  col,
+                  impactWorld.clone(),
+                  new THREE.Vector3((Math.random() - 0.5) * 4.8, 1.2 + Math.random() * 2.8, (Math.random() - 0.5) * 4.8),
+                  { gravity: 8.5, maxLife: 0.48, scale: 1.1, additive: true, orientToVel: true }
+                );
+              }
+              for (let r = 0; r < 2; r++) {
+                const ringMesh = new THREE.Mesh(
+                  new THREE.TorusGeometry(0.16 + r * 0.08, 0.016, 6, 24),
+                  new THREE.MeshBasicMaterial({
+                    color: r === 0 ? '#E879F9' : '#FEF08A',
+                    transparent: true,
+                    opacity: 0.95,
+                    blending: THREE.AdditiveBlending,
+                  })
+                );
+                ringMesh.position.copy(impactWorld);
+                ringMesh.rotation.x = Math.PI / 2;
+                this.scene.add(ringMesh);
+                st.rings.push({ mesh: ringMesh, age: 0 });
+              }
+              for (let b = 0; b < 4; b++) {
+                const pts = [];
+                let bx = impactWorld.x;
+                let by = impactWorld.y;
+                let bz = impactWorld.z;
+                for (let s = 0; s < 5; s++) {
+                  pts.push(new THREE.Vector3(bx, by, bz));
+                  bx += (Math.random() - 0.5) * 0.34;
+                  by += 0.14 + Math.random() * 0.2;
+                  bz += (Math.random() - 0.5) * 0.34;
+                }
+                const line = new THREE.Line(
+                  new THREE.BufferGeometry().setFromPoints(pts),
+                  new THREE.LineBasicMaterial({ color: b % 2 === 0 ? '#FDE047' : '#E879F9', transparent: true, opacity: 1 })
+                );
+                this.scene.add(line);
+                st.bolts.push({ line, age: 0 });
+              }
+            } else if (ha.outcome === 'shatter') {
+              this.camState.shakeMag = 0.058;
+              st.enhanceLight.color.set('#EF4444');
+              st.enhanceLight.intensity = 11.0;
+              this.setEnhanceItem(null);
+              const shardGeo = new THREE.OctahedronGeometry(0.055, 0);
+              for (let s = 0; s < 14; s++) {
+                const sm = new THREE.Mesh(
+                  shardGeo.clone(),
+                  flatMat(s % 2 === 0 ? '#9CA3AF' : '#EF4444', { metalness: 0.72, roughness: 0.35 })
+                );
+                sm.position.copy(impactWorld);
+                sm.scale.set(0.7 + Math.random() * 0.8, 0.5 + Math.random() * 0.7, 0.7 + Math.random() * 0.8);
+                this.scene.add(sm);
+                st.debris.push({
+                  mesh: sm,
+                  vel: new THREE.Vector3((Math.random() - 0.5) * 5.2, 1.6 + Math.random() * 3.0, (Math.random() - 0.5) * 5.2),
+                  ang: new THREE.Vector3((Math.random() - 0.5) * 14, (Math.random() - 0.5) * 14, (Math.random() - 0.5) * 14),
+                  life: 0,
+                });
+              }
+              shardGeo.dispose();
+              for (let i = 0; i < 20; i++) {
+                this._spawnFxParticle(
+                  this.sparkGeo,
+                  i % 2 === 0 ? '#EF4444' : '#FCA5A5',
+                  impactWorld.clone(),
+                  new THREE.Vector3((Math.random() - 0.5) * 4.4, 1.0 + Math.random() * 2.4, (Math.random() - 0.5) * 4.4),
+                  { gravity: 9.0, maxLife: 0.45, scale: 1.0, additive: true, orientToVel: true }
+                );
+              }
+            } else {
+              // Downgrade
+              this.camState.shakeMag = 0.025;
+              st.enhanceLight.intensity = 5.5;
+              this.setEnhanceItem(ha.updatedItem);
+              for (let i = 0; i < 12; i++) {
+                this._spawnFxParticle(
+                  this.steamGeo,
+                  '#94A3B8',
+                  impactWorld.clone(),
+                  new THREE.Vector3((Math.random() - 0.5) * 1.8, 0.6 + Math.random() * 1.4, (Math.random() - 0.5) * 1.8),
+                  { gravity: 0.8, growRate: 1.4, maxLife: 0.55, scale: 0.65, opacity: 0.5 }
+                );
+              }
+            }
+          }
+
+          const k = (p - 0.36) / 0.64;
+          const easeOut = 1 - Math.pow(1 - k, 2);
+          st.hammerPivot.position.lerpVectors(strikeTarget, st.idlePos, easeOut);
+          st.hammerPivot.rotation.set(0, 0, (1 - easeOut) * 1.18);
+          if (p >= 1) st.hammerAnim = null;
+        }
+      } else {
+        st.hammerPivot.position.copy(st.idlePos);
+        st.hammerPivot.position.y += Math.sin(t * 3.0) * 0.025;
+        st.hammerPivot.rotation.set(0, 0, 0);
+      }
+
+      if (st.recoil > 0) {
+        st.recoil = Math.max(0, st.recoil - dt * 6.0);
+        const sq = Math.sin(st.recoil * Math.PI) * 0.16;
+        st.itemPivot.scale.set(1 + sq * 0.6, 1 - sq, 1 + sq * 0.6);
+      } else {
+        st.itemPivot.scale.set(1, 1, 1);
+      }
+
+      const targetLight = 1.9 + lv * 0.38;
+      st.enhanceLight.intensity = THREE.MathUtils.lerp(st.enhanceLight.intensity, targetLight, Math.min(1, dt * 6));
+
+      for (let i = st.rings.length - 1; i >= 0; i--) {
+        const rg = st.rings[i];
+        rg.age += dt;
+        if (rg.age >= 0.45) {
+          this.scene.remove(rg.mesh);
+          rg.mesh.geometry.dispose();
+          rg.mesh.material.dispose();
+          st.rings.splice(i, 1);
+          continue;
+        }
+        rg.mesh.scale.setScalar(1 + rg.age * 5.8);
+        rg.mesh.material.opacity = Math.max(0, 0.95 - rg.age * 2.1);
+      }
+
+      for (let i = st.bolts.length - 1; i >= 0; i--) {
+        const lb = st.bolts[i];
+        lb.age += dt;
+        if (lb.age >= 0.42) {
+          this.scene.remove(lb.line);
+          lb.line.geometry.dispose();
+          lb.line.material.dispose();
+          st.bolts.splice(i, 1);
+          continue;
+        }
+        lb.line.material.opacity = Math.max(0, 1 - lb.age * 2.4);
+      }
+
+      for (let i = st.debris.length - 1; i >= 0; i--) {
+        const d = st.debris[i];
+        d.life += dt;
+        d.vel.y -= 9.8 * dt;
+        d.mesh.position.addScaledVector(d.vel, dt);
+        if (d.mesh.position.y < 0.05) {
+          d.mesh.position.y = 0.05;
+          d.vel.y *= -0.35;
+          d.vel.x *= 0.7;
+          d.vel.z *= 0.7;
+        }
+        d.mesh.rotation.x += d.ang.x * dt;
+        d.mesh.rotation.y += d.ang.y * dt;
+        if (d.life >= 1.8) {
+          this.scene.remove(d.mesh);
+          d.mesh.geometry.dispose();
+          d.mesh.material.dispose();
+          st.debris.splice(i, 1);
+        }
+      }
     } else if (this.mode === 'trial' && this.trialState) {
       this.trialState.elapsed += dt;
       this.trialState.tick(dt, this.trialState.elapsed);
@@ -2518,3 +2917,4 @@ export class ForgeStage3D {
     }
   }
 }
+

@@ -1,15 +1,15 @@
 import * as THREE from '../vendor/three.module.min.js';
 
 export const VOXEL_SIZE = 1.6;
-export const VOXEL_Y = 0.8; // Half-slab vertical step (0.8m) for smooth up/down cave slopes
+export const VOXEL_Y = 0.8; // Vertical grid step (0.8m)
 export const GRID_NX = 120; // 120 * 1.6 = 192.0m wide
 export const GRID_NY = 26;  // 26 * 0.8 = 20.8m vertical range
 export const GRID_NZ = 120; // 120 * 1.6 = 192.0m deep
 export const ORIGIN_X = -(GRID_NX * VOXEL_SIZE) / 2; // -96.0
-export const BASE_FLOOR_IY = 10; // iy=0..9 solid beneath entrance -> top surface at y = 0.0m
+export const BASE_FLOOR_IY = 10; // Entrance floor top y = 0.0m
 export const ORIGIN_Y = -BASE_FLOOR_IY * VOXEL_Y; // -8.0m
-export const ORIGIN_Z = 19.6; // iz=0 starts right outside rear elevator door
-export const ELEVATOR_DOOR_IX = Math.floor(GRID_NX / 2) - 1; // 59 (doorway ix=59..60 -> world x in [-1.6, 1.6])
+export const ORIGIN_Z = 19.6; // iz=0 connects directly to rear elevator doorway
+export const ELEVATOR_DOOR_IX = Math.floor(GRID_NX / 2) - 1; // 59 (x in [-1.6, 1.6])
 export const MAX_ORE_NODES = 70;
 
 export const BLOCK = {
@@ -24,19 +24,6 @@ export const BLOCK = {
   LAVA: 8,
   AMETHYST: 9,
   WOOD_BEAM: 10,
-};
-
-const BLOCK_DEFS = {
-  [BLOCK.STONE]: { base: '#7B7D82', alt: '#65686E', hi: '#92959B', roughness: 0.9, metalness: 0.05 },
-  [BLOCK.COBBLE]: { base: '#696A6F', alt: '#4D4E53', hi: '#85878D', roughness: 0.94, metalness: 0.04, cobble: true },
-  [BLOCK.GRANITE]: { base: '#9B6556', alt: '#7E4D40', hi: '#BA8373', roughness: 0.88, metalness: 0.06 },
-  [BLOCK.DIORITE]: { base: '#CFCFC9', alt: '#9E9E98', hi: '#EBEBE4', roughness: 0.86, metalness: 0.05, speckle: true },
-  [BLOCK.ANDESITE]: { base: '#5E6268', alt: '#494C52', hi: '#757980', roughness: 0.9, metalness: 0.06 },
-  [BLOCK.DEEPSLATE]: { base: '#2D2F36', alt: '#1D1F25', hi: '#41444E', roughness: 0.82, metalness: 0.14, layered: true },
-  [BLOCK.OBSIDIAN]: { base: '#1E142D', alt: '#120A1E', hi: '#4C2A78', roughness: 0.28, metalness: 0.42 },
-  [BLOCK.LAVA]: { base: '#FF5A1F', alt: '#FACC15', hi: '#EA580C', emissive: '#FF4500', emissiveIntensity: 1.55, roughness: 0.35, metalness: 0.0 },
-  [BLOCK.AMETHYST]: { base: '#7E3AF2', alt: '#5B21B6', hi: '#C084FC', emissive: '#6D28D9', emissiveIntensity: 0.52, roughness: 0.24, metalness: 0.32 },
-  [BLOCK.WOOD_BEAM]: { base: '#6F4827', alt: '#4E3119', hi: '#8C5E35', roughness: 0.88, metalness: 0.03, plank: true },
 };
 
 // Deterministic 32-bit seed hash + Mulberry32 PRNG
@@ -60,9 +47,12 @@ export function createRng(seedValue) {
   };
 }
 
-// Fast deterministic 3D smooth value noise
 function hash3(ix, iy, iz, seedNum) {
-  let n = Math.imul(ix, 374761393) + Math.imul(iy, 668265263) + Math.imul(iz, 1274126177) + Math.imul(seedNum, 1597334677);
+  let n =
+    Math.imul(ix, 374761393) +
+    Math.imul(iy, 668265263) +
+    Math.imul(iz, 1274126177) +
+    Math.imul(seedNum, 1597334677);
   n = (n ^ (n >>> 13)) | 0;
   n = Math.imul(n, 1274126177);
   return ((n ^ (n >>> 16)) >>> 0) / 4294967295;
@@ -100,81 +90,11 @@ export function noise3D(x, y, z, seedNum) {
   return y0v + (y1v - y0v) * fz;
 }
 
-// 16x16 procedural pixel-art CanvasTexture per block type (cached globally)
-const cachedBlockMaterials = new Map();
-
-function createBlockTexture(blockId) {
-  if (typeof document === 'undefined') return null;
-  const def = BLOCK_DEFS[blockId] || BLOCK_DEFS[BLOCK.STONE];
-  const canvas = document.createElement('canvas');
-  canvas.width = 16;
-  canvas.height = 16;
-  const ctx = canvas.getContext('2d');
-  const rng = createRng(blockId * 7919 + 42);
-
-  ctx.fillStyle = def.base;
-  ctx.fillRect(0, 0, 16, 16);
-
-  for (let py = 0; py < 16; py++) {
-    for (let px = 0; px < 16; px++) {
-      const r = rng();
-      if (def.layered) {
-        if (py % 4 === 0 || (r < 0.25 && py % 2 === 0)) ctx.fillStyle = def.alt;
-        else if (r > 0.85) ctx.fillStyle = def.hi;
-        else continue;
-      } else if (def.cobble) {
-        if ((px % 5 === 0 && py < 10) || py % 5 === 0 || r < 0.24) ctx.fillStyle = def.alt;
-        else if (r > 0.82) ctx.fillStyle = def.hi;
-        else continue;
-      } else if (def.plank) {
-        if (px === 0 || px === 8 || r < 0.22) ctx.fillStyle = def.alt;
-        else if (r > 0.84) ctx.fillStyle = def.hi;
-        else continue;
-      } else if (def.speckle) {
-        if (r < 0.24) ctx.fillStyle = def.alt;
-        else if (r > 0.78) ctx.fillStyle = def.hi;
-        else continue;
-      } else {
-        if (r < 0.22) ctx.fillStyle = def.alt;
-        else if (r > 0.84) ctx.fillStyle = def.hi;
-        else continue;
-      }
-      ctx.fillRect(px, py, 1, 1);
-    }
-  }
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.magFilter = THREE.NearestFilter;
-  tex.minFilter = THREE.NearestFilter;
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.needsUpdate = true;
-  return tex;
-}
-
-export function getBlockMaterial(blockId) {
-  if (cachedBlockMaterials.has(blockId)) {
-    return cachedBlockMaterials.get(blockId);
-  }
-  const def = BLOCK_DEFS[blockId] || BLOCK_DEFS[BLOCK.STONE];
-  const tex = createBlockTexture(blockId);
-  const mat = new THREE.MeshStandardMaterial({
-    map: tex,
-    color: tex ? '#FFFFFF' : def.base,
-    vertexColors: true,
-    roughness: def.roughness,
-    metalness: def.metalness,
-    emissive: def.emissive || '#000000',
-    emissiveIntensity: def.emissiveIntensity || 0,
-    flatShading: true,
-  });
-  cachedBlockMaterials.set(blockId, mat);
-  return mat;
-}
-
 export function worldToGrid(wx, wz) {
-  const ix = Math.floor((wx - ORIGIN_X) / VOXEL_SIZE);
-  const iz = Math.floor((wz - ORIGIN_Z) / VOXEL_SIZE);
-  return { ix, iz };
+  return {
+    ix: Math.floor((wx - ORIGIN_X) / VOXEL_SIZE),
+    iz: Math.floor((wz - ORIGIN_Z) / VOXEL_SIZE),
+  };
 }
 
 export function gridToWorld(ix, iz, floorIY = BASE_FLOOR_IY) {
@@ -190,15 +110,211 @@ export function getFloorIYAtGrid(caveData, ix, iz) {
   return caveData.floorHeight[iz * caveData.nx + ix];
 }
 
-export function getCaveFloorYAtWorld(caveData, wx, wz) {
-  if (!caveData) return 0;
-  const { ix, iz } = worldToGrid(wx, wz);
-  if (ix < 0 || ix >= caveData.nx || iz < 0 || iz >= caveData.nz) return 0;
-  const cIdx = iz * caveData.nx + ix;
-  if (!caveData.floorMask[cIdx]) return 0;
-  return ORIGIN_Y + caveData.floorHeight[cIdx] * VOXEL_Y;
+// Smooth floor undulation matching the polygonal cave floor vertices
+function getFloorMicroRelief(seedNum, wx, wz) {
+  if (wz < ORIGIN_Z + 2.4 && Math.abs(wx) < 2.4) return 0;
+  const n1 = noise3D(wx * 0.24, 1.3, wz * 0.24, seedNum + 411) - 0.5;
+  const n2 = noise3D(wx * 0.62, 2.7, wz * 0.62, seedNum + 419) - 0.5;
+  return n1 * 0.14 + n2 * 0.06;
 }
 
+// Smooth bilinear floor elevation across continuous cave ramps & slopes
+export function getCaveFloorYAtWorld(caveData, wx, wz) {
+  if (!caveData) return 0;
+  const { nx, nz, floorMask, floorHeight, extFloorHeight, seedNum } = caveData;
+  const fx = (wx - ORIGIN_X) / VOXEL_SIZE - 0.5;
+  const fz = (wz - ORIGIN_Z) / VOXEL_SIZE - 0.5;
+  const x0 = Math.max(0, Math.min(nx - 2, Math.floor(fx)));
+  const z0 = Math.max(0, Math.min(nz - 2, Math.floor(fz)));
+  const tx = Math.max(0, Math.min(1, fx - x0));
+  const tz = Math.max(0, Math.min(1, fz - z0));
+
+  const sampleH = (x, z) => {
+    const cIdx = z * nx + x;
+    if (floorMask[cIdx]) return floorHeight[cIdx];
+    return extFloorHeight ? extFloorHeight[cIdx] : floorHeight[cIdx];
+  };
+
+  const h00 = sampleH(x0, z0);
+  const h10 = sampleH(x0 + 1, z0);
+  const h01 = sampleH(x0, z0 + 1);
+  const h11 = sampleH(x0 + 1, z0 + 1);
+
+  const hx0 = h00 + (h10 - h00) * tx;
+  const hx1 = h01 + (h11 - h01) * tx;
+  const h = hx0 + (hx1 - hx0) * tz;
+
+  const baseY = ORIGIN_Y + h * VOXEL_Y;
+  return baseY + getFloorMicroRelief(seedNum || 1, wx, wz);
+}
+
+// Sample 2D Signed Distance Field in world meters (+ = inside open cave, - = inside rock wall)
+export function getCaveSdfAtWorld(caveData, wx, wz) {
+  if (!caveData || !caveData.sdf2D) return 1.0;
+  const { nx, nz, sdf2D } = caveData;
+  const gx = (wx - ORIGIN_X) / VOXEL_SIZE - 0.5;
+  const gz = (wz - ORIGIN_Z) / VOXEL_SIZE - 0.5;
+  if (gx < 0 || gx >= nx - 1 || gz < 0 || gz >= nz - 1) return -2.0;
+
+  const x0 = Math.floor(gx);
+  const z0 = Math.floor(gz);
+  const tx = gx - x0;
+  const tz = gz - z0;
+
+  const s00 = sdf2D[z0 * nx + x0];
+  const s10 = sdf2D[z0 * nx + x0 + 1];
+  const s01 = sdf2D[(z0 + 1) * nx + x0];
+  const s11 = sdf2D[(z0 + 1) * nx + x0 + 1];
+
+  const sx0 = s00 + (s10 - s00) * tx;
+  const sx1 = s01 + (s11 - s01) * tx;
+  return sx0 + (sx1 - sx0) * tz;
+}
+
+export function getCaveSdfGradAtWorld(caveData, wx, wz) {
+  const eps = 0.25;
+  const dx = getCaveSdfAtWorld(caveData, wx + eps, wz) - getCaveSdfAtWorld(caveData, wx - eps, wz);
+  const dz = getCaveSdfAtWorld(caveData, wx, wz + eps) - getCaveSdfAtWorld(caveData, wx, wz - eps);
+  const len = Math.hypot(dx, dz) || 1;
+  return { nx: dx / len, nz: dz / len };
+}
+
+export function isVoxelSolidAtWorld(caveData, wx, wz, _refFloorIY = null) {
+  if (!caveData) return false;
+  // Doorway corridor threshold
+  if (wz < ORIGIN_Z + 1.4 && Math.abs(wx) < 1.45) return false;
+  const { ix, iz } = worldToGrid(wx, wz);
+  if (ix < 0 || ix >= caveData.nx || iz < 0 || iz >= caveData.nz) return true;
+  if (caveData.sdf2D) {
+    return getCaveSdfAtWorld(caveData, wx, wz) <= 0.14;
+  }
+  return !caveData.floorMask[iz * caveData.nx + ix];
+}
+
+export function isLavaAtWorld(caveData, wx, wz, playerFeetY = null) {
+  if (!caveData || caveData.lavaCells.size === 0) return false;
+  const { ix, iz } = worldToGrid(wx, wz);
+  if (!caveData.lavaCells.has(`${ix},${iz}`)) return false;
+  if (playerFeetY === null) return true;
+  const lavaTopY = getCaveFloorYAtWorld(caveData, wx, wz);
+  return Math.abs(playerFeetY - lavaTopY) < 1.15;
+}
+
+// ============================================================================
+// 2D SIGNED DISTANCE FIELD + EXTENDED FLOOR/CEIL PROPAGATION
+// ============================================================================
+function computeCaveSdfAndExtendedHeights(nx, nz, floorMask, floorHeight, ceilHeight) {
+  const total = nx * nz;
+  const distOpen = new Float32Array(total);
+  const distWall = new Float32Array(total);
+  const extFloor = new Float32Array(total);
+  const extCeil = new Float32Array(total);
+
+  const INF = 1e6;
+  for (let i = 0; i < total; i++) {
+    extFloor[i] = floorHeight[i];
+    extCeil[i] = ceilHeight[i];
+    if (floorMask[i]) {
+      distOpen[i] = INF;
+      distWall[i] = 0;
+    } else {
+      distOpen[i] = 0;
+      distWall[i] = INF;
+    }
+  }
+
+  // Forward + Backward Chamfer 2D distance transform (< 1.5ms on 120x120)
+  const ortho = 1.0;
+  const diag = 1.4142;
+
+  const relaxField = (arr, propagateHeights = false) => {
+    for (let z = 0; z < nz; z++) {
+      for (let x = 0; x < nx; x++) {
+        const i = z * nx + x;
+        let best = arr[i];
+        let src = -1;
+        if (x > 0) {
+          const ni = i - 1;
+          const cand = arr[ni] + ortho;
+          if (cand < best) { best = cand; src = ni; }
+        }
+        if (z > 0) {
+          const ni = i - nx;
+          const cand = arr[ni] + ortho;
+          if (cand < best) { best = cand; src = ni; }
+        }
+        if (x > 0 && z > 0) {
+          const ni = i - nx - 1;
+          const cand = arr[ni] + diag;
+          if (cand < best) { best = cand; src = ni; }
+        }
+        if (x < nx - 1 && z > 0) {
+          const ni = i - nx + 1;
+          const cand = arr[ni] + diag;
+          if (cand < best) { best = cand; src = ni; }
+        }
+        arr[i] = best;
+        if (propagateHeights && src >= 0 && !floorMask[i]) {
+          extFloor[i] = extFloor[src];
+          extCeil[i] = extCeil[src];
+        }
+      }
+    }
+    for (let z = nz - 1; z >= 0; z--) {
+      for (let x = nx - 1; x >= 0; x--) {
+        const i = z * nx + x;
+        let best = arr[i];
+        let src = -1;
+        if (x < nx - 1) {
+          const ni = i + 1;
+          const cand = arr[ni] + ortho;
+          if (cand < best) { best = cand; src = ni; }
+        }
+        if (z < nz - 1) {
+          const ni = i + nx;
+          const cand = arr[ni] + ortho;
+          if (cand < best) { best = cand; src = ni; }
+        }
+        if (x < nx - 1 && z < nz - 1) {
+          const ni = i + nx + 1;
+          const cand = arr[ni] + diag;
+          if (cand < best) { best = cand; src = ni; }
+        }
+        if (x > 0 && z < nz - 1) {
+          const ni = i + nx - 1;
+          const cand = arr[ni] + diag;
+          if (cand < best) { best = cand; src = ni; }
+        }
+        arr[i] = best;
+        if (propagateHeights && src >= 0 && !floorMask[i]) {
+          extFloor[i] = extFloor[src];
+          extCeil[i] = extCeil[src];
+        }
+      }
+    }
+  };
+
+  relaxField(distOpen, false);
+  relaxField(distWall, true);
+  // Second pass ensures smooth floorHeight propagation deep into thick pillars
+  relaxField(distWall, true);
+
+  const sdf2D = new Float32Array(total);
+  for (let i = 0; i < total; i++) {
+    // Convert cell distance to signed world meters; +0.5 shifts 0-iso slightly inside solid border
+    if (floorMask[i]) {
+      sdf2D[i] = (distOpen[i] - 0.32) * VOXEL_SIZE;
+    } else {
+      sdf2D[i] = -(distWall[i] - 0.68) * VOXEL_SIZE;
+    }
+  }
+
+  return { sdf2D, extFloorHeight: extFloor, extCeilHeight: extCeil };
+}
+
+// ============================================================================
+// CAVE LAYOUT & CARVER (5 TIERS, 120x120 LABYRINTH, UP/DOWN SLOPES, 70 ORES)
+// ============================================================================
 export function generateVoxelCave(worldSeed, tierNum) {
   const seedKey = `${worldSeed}_tier_${tierNum}`;
   const seedNum = hashSeedString(seedKey);
@@ -207,38 +323,7 @@ export function generateVoxelCave(worldSeed, tierNum) {
   const NX = GRID_NX;
   const NY = GRID_NY;
   const NZ = GRID_NZ;
-  const total = NX * NY * NZ;
-  const grid = new Uint8Array(total);
-  const idx = (x, y, z) => (y * NZ + z) * NX + x;
 
-  const baseBlock =
-    tierNum >= 4 ? BLOCK.DEEPSLATE : tierNum === 3 ? BLOCK.ANDESITE : BLOCK.STONE;
-  grid.fill(baseBlock);
-
-  const pickGeologyBlock = (ix, iy, iz) => {
-    const n1 = noise3D(ix * 0.14, iy * 0.18, iz * 0.14, seedNum + 11);
-    const n2 = noise3D(ix * 0.16 + 31, iy * 0.16, iz * 0.16 + 17, seedNum + 29);
-
-    if (tierNum === 1) {
-      return n1 > 0.58 ? BLOCK.COBBLE : BLOCK.STONE;
-    }
-    if (tierNum === 2) {
-      if (n1 < 0.34) return BLOCK.GRANITE;
-      if (n1 > 0.67) return BLOCK.DIORITE;
-      if (n2 > 0.56) return BLOCK.ANDESITE;
-      return BLOCK.STONE;
-    }
-    if (tierNum === 3) {
-      // Transition: Granite/Diorite/Andesite mixing heavily with Deepslate lower down
-      if (iy <= 8 || n2 > 0.45) return BLOCK.DEEPSLATE;
-      if (n1 < 0.32) return BLOCK.GRANITE;
-      if (n1 > 0.66) return BLOCK.DIORITE;
-      return BLOCK.ANDESITE;
-    }
-    return BLOCK.DEEPSLATE;
-  };
-
-  // 2D floor & ceiling heightmaps (in VOXEL_Y = 0.8m slabs)
   const floorMask = new Uint8Array(NX * NZ);
   const floorHeight = new Uint8Array(NX * NZ);
   const ceilHeight = new Uint8Array(NX * NZ);
@@ -246,14 +331,13 @@ export function generateVoxelCave(worldSeed, tierNum) {
   ceilHeight.fill(BASE_FLOOR_IY + 5);
 
   const carveDisk = (cx, cz, radius, targetFloorY, roomAirSlabs) => {
-    const rCeil = Math.ceil(radius + 0.5);
+    const rCeil = Math.ceil(radius + 0.6);
     const baseFY = Math.max(3, Math.min(NY - 7, Math.round(targetFloorY)));
     for (let dz = -rCeil; dz <= rCeil; dz++) {
       for (let dx = -rCeil; dx <= rCeil; dx++) {
         const x = Math.round(cx + dx);
         const z = Math.round(cz + dz);
         if (x < 2 || x >= NX - 2 || z < 2 || z >= NZ - 2) continue;
-        // Keep entrance landing around elevator door safe & steady
         if (z <= 3 && (x < 58 || x > 61)) continue;
 
         const d = Math.hypot(dx, dz);
@@ -262,7 +346,6 @@ export function generateVoxelCave(worldSeed, tierNum) {
           const cIdx = z * NX + x;
           const centerFactor = Math.max(0, 1 - d / (radius + 0.7));
           const airSlabs = Math.max(4, Math.min(11, Math.round(4 + centerFactor * (roomAirSlabs - 4))));
-          // Subtle natural floor bowl/ridge variation inside wide chambers
           const microSlope = radius > 2.4 && d > 1.8 && d > radius * 0.72 ? 1 : 0;
           const localFY = Math.max(3, Math.min(NY - 6, baseFY + microSlope));
 
@@ -271,7 +354,6 @@ export function generateVoxelCave(worldSeed, tierNum) {
             floorHeight[cIdx] = localFY;
             ceilHeight[cIdx] = Math.min(NY - 1, localFY + airSlabs);
           } else {
-            // Smoothly merge overlapping tunnels so junctions form walkable slopes
             const mergedFY = Math.round((floorHeight[cIdx] + localFY) * 0.5);
             floorHeight[cIdx] = mergedFY;
             ceilHeight[cIdx] = Math.min(NY - 1, Math.max(ceilHeight[cIdx], mergedFY + airSlabs));
@@ -293,13 +375,13 @@ export function generateVoxelCave(worldSeed, tierNum) {
   }
   carveDisk(59.5, 6.2, 3.2, BASE_FLOOR_IY, 7);
 
-  // 2. Random Walker Cave Carvers ("Sâu Đào Hầm") with elevation slopes & many narrow side tunnels
+  // 2. Random Walker Cave Carvers ("Sâu Đào Hầm") with elevation slopes & side branches
   const walkers = [
-    { x: 59.5, z: 7.5, angle: Math.PI * 0.5, y: BASE_FLOOR_IY, slope: -0.18, len: 74, radius: 1.85, isMain: true },
-    { x: 58.2, z: 7.0, angle: Math.PI * 0.72, y: BASE_FLOOR_IY, slope: 0.14, len: 68, radius: 1.7, isMain: true },
-    { x: 60.8, z: 7.0, angle: Math.PI * 0.28, y: BASE_FLOOR_IY, slope: -0.12, len: 68, radius: 1.7, isMain: true },
-    { x: 57.5, z: 6.5, angle: Math.PI * 0.88, y: BASE_FLOOR_IY, slope: 0.16, len: 58, radius: 1.55, isMain: true },
-    { x: 61.5, z: 6.5, angle: Math.PI * 0.12, y: BASE_FLOOR_IY, slope: -0.16, len: 58, radius: 1.55, isMain: true },
+    { x: 59.5, z: 7.5, angle: Math.PI * 0.5, y: BASE_FLOOR_IY, slope: -0.18, len: 74, radius: 1.9, isMain: true },
+    { x: 58.2, z: 7.0, angle: Math.PI * 0.72, y: BASE_FLOOR_IY, slope: 0.14, len: 68, radius: 1.75, isMain: true },
+    { x: 60.8, z: 7.0, angle: Math.PI * 0.28, y: BASE_FLOOR_IY, slope: -0.12, len: 68, radius: 1.75, isMain: true },
+    { x: 57.5, z: 6.5, angle: Math.PI * 0.88, y: BASE_FLOOR_IY, slope: 0.16, len: 58, radius: 1.6, isMain: true },
+    { x: 61.5, z: 6.5, angle: Math.PI * 0.12, y: BASE_FLOOR_IY, slope: -0.16, len: 58, radius: 1.6, isMain: true },
   ];
 
   const chamberCenters = [{ x: 59.5, z: 6.2, y: BASE_FLOOR_IY, r: 3.2 }];
@@ -315,7 +397,6 @@ export function generateVoxelCave(worldSeed, tierNum) {
     let slope = w.slope;
 
     for (let step = 0; step < w.len; step++) {
-      // Winding meander via 3D noise + random turn
       const steer =
         (noise3D(x * 0.18, step * 0.14, z * 0.18, seedNum + 97) - 0.5) * (w.isMain ? 0.85 : 1.15) +
         (rng() - 0.5) * 0.42;
@@ -324,7 +405,6 @@ export function generateVoxelCave(worldSeed, tierNum) {
       x += Math.cos(angle) * 1.1;
       z += Math.sin(angle) * 1.1;
 
-      // Soft bounce back from perimeter walls so tunnels keep winding inside 120x120
       if (x < 5) angle = (rng() - 0.5) * 0.85;
       else if (x > NX - 6) angle = Math.PI + (rng() - 0.5) * 0.85;
       if (z < 6) angle = Math.PI / 2 + (rng() - 0.5) * 0.85;
@@ -333,7 +413,6 @@ export function generateVoxelCave(worldSeed, tierNum) {
       x = Math.max(3.5, Math.min(NX - 4.5, x));
       z = Math.max(4.5, Math.min(NZ - 4.5, z));
 
-      // Up & Down slope progression (clamped to smooth walkable step <= 0.42 slab/step)
       const hillWave = (noise3D(x * 0.09, curY * 0.15, z * 0.09, seedNum + 211) - 0.5) * 0.34;
       slope = Math.max(-0.38, Math.min(0.38, slope * 0.82 + hillWave + (rng() - 0.5) * 0.14));
       curY += slope;
@@ -348,14 +427,12 @@ export function generateVoxelCave(worldSeed, tierNum) {
       const domeSlabs = 5.0 + noise3D(x * 0.25, 1, z * 0.25, seedNum + 131) * 2.5;
       carveDisk(x, z, w.radius, curY, domeSlabs);
 
-      // Carve wide multi-tier cathedral chambers periodically
       if (step > 6 && step % 17 === 0 && chamberCenters.length < 30 && rng() < 0.72) {
         const roomR = 2.9 + rng() * 2.1;
         carveDisk(x, z, roomR, curY, 8.2 + rng() * 2.4);
         chamberCenters.push({ x: Math.round(x), z: Math.round(z), y: Math.round(curY), r: roomR });
       }
 
-      // Frequently fork many smaller narrow tunnels ("đường nhỏ") climbing up or diving down
       const branchInterval = w.isMain ? 6 : 8;
       if (step > 3 && step % branchInterval === 0 && totalWalkersSpawned < MAX_TOTAL_WALKERS) {
         const branchDir = angle + (rng() < 0.5 ? 1 : -1) * (Math.PI * 0.34 + rng() * 0.42);
@@ -367,7 +444,7 @@ export function generateVoxelCave(worldSeed, tierNum) {
           y: curY,
           slope: goUp * (0.14 + rng() * 0.22),
           len: 20 + Math.floor(rng() * 26),
-          radius: 1.08 + rng() * 0.32, // narrower side passages (~3.2m wide)
+          radius: 1.15 + rng() * 0.32,
           isMain: false,
         });
         totalWalkersSpawned += 1;
@@ -375,7 +452,7 @@ export function generateVoxelCave(worldSeed, tierNum) {
     }
   }
 
-  // 3. Pin entrance doorway at iz=0..3 BEFORE relaxing so entrance always connects cleanly to the cabin floor
+  // 3. Pin entrance doorway at iz=0..3 so it connects smoothly to the cabin threshold
   for (let z = 0; z <= 3; z++) {
     for (let x = 58; x <= 61; x++) {
       if (z === 0 && (x < 59 || x > 60)) {
@@ -389,8 +466,7 @@ export function generateVoxelCave(worldSeed, tierNum) {
     }
   }
 
-  // Monotonic Pairwise Edge Relaxation: strictly decreases ∑(Δh)² until EVERY adjacent open cell pair
-  // differs by at most 1 slab (0.8m), forming smooth walkable ramps at all hills, valleys & tunnel junctions!
+  // Pairwise slope relaxation so every navigable floor slope is smooth
   const isPinnedEntrance = (x, z) => z <= 3 && x >= 58 && x <= 61;
   for (let pass = 0; pass < 80; pass++) {
     let changed = false;
@@ -431,49 +507,24 @@ export function generateVoxelCave(worldSeed, tierNum) {
     for (let x = 0; x < NX; x++) {
       const cIdx = z * NX + x;
       if (!floorMask[cIdx]) continue;
-      ceilHeight[cIdx] = Math.min(NY - 1, Math.max(floorHeight[cIdx] + 4, ceilHeight[cIdx]));
-    }
-  }
-
-  // 4. Stamp carved floorHeight & ceilHeight into 3D voxel grid
-  for (let z = 0; z < NZ; z++) {
-    for (let x = 0; x < NX; x++) {
-      const cIdx = z * NX + x;
-      if (!floorMask[cIdx]) continue;
       const fy = Math.max(2, Math.min(NY - 5, floorHeight[cIdx]));
-      const cy = Math.max(fy + 4, Math.min(NY - 1, ceilHeight[cIdx]));
       floorHeight[cIdx] = fy;
-      ceilHeight[cIdx] = cy;
-      for (let y = fy; y < cy; y++) {
-        grid[idx(x, y, z)] = BLOCK.AIR;
-      }
+      ceilHeight[cIdx] = Math.min(NY - 1, Math.max(fy + 4, ceilHeight[cIdx]));
     }
   }
 
-  // 5. Fast Surface-Only Geology Coloring (only evaluates 3D noise on exposed shell blocks)
-  if (tierNum <= 3) {
-    for (let y = 1; y < NY; y++) {
-      for (let z = 1; z < NZ - 1; z++) {
-        for (let x = 1; x < NX - 1; x++) {
-          const i = idx(x, y, z);
-          if (grid[i] === BLOCK.AIR) continue;
-          const exposed =
-            grid[idx(x + 1, y, z)] === BLOCK.AIR ||
-            grid[idx(x - 1, y, z)] === BLOCK.AIR ||
-            grid[idx(x, y + 1, z)] === BLOCK.AIR ||
-            (y > 0 && grid[idx(x, y - 1, z)] === BLOCK.AIR) ||
-            grid[idx(x, y, z + 1)] === BLOCK.AIR ||
-            grid[idx(x, y, z - 1)] === BLOCK.AIR;
-          if (exposed) {
-            grid[i] = pickGeologyBlock(x, y, z);
-          }
-        }
-      }
-    }
-  }
+  // 4. Compute 2D SDF + Propagated Floor/Ceiling heights for Marching Tetrahedra
+  const { sdf2D, extFloorHeight, extCeilHeight } = computeCaveSdfAndExtendedHeights(
+    NX,
+    NZ,
+    floorMask,
+    floorHeight,
+    ceilHeight
+  );
 
-  // 6. Tier 5: Glowing Lava Lakes in Sunken Low-Elevation Basins + Obsidian Shorelines
+  // 5. Tier 5: Lava Lakes in sunken low basins + Obsidian perimeter
   const lavaCells = new Set();
+  const obsidianCells = new Set();
   if (tierNum === 5) {
     for (let z = 8; z < NZ - 3; z++) {
       for (let x = 3; x < NX - 3; x++) {
@@ -482,9 +533,7 @@ export function generateVoxelCave(worldSeed, tierNum) {
         if (Math.hypot(x - 59.5, z - 6) < 12) continue;
         const fy = floorHeight[cIdx];
         const nLava = noise3D(x * 0.14, 4.5, z * 0.14, seedNum + 313);
-        // Prefer low basins (fy <= 9) or high lava threshold on medium flats
         if ((fy <= 9 && nLava > 0.56) || nLava > 0.72) {
-          grid[idx(x, fy - 1, z)] = BLOCK.LAVA;
           lavaCells.add(`${x},${z}`);
         }
       }
@@ -496,18 +545,16 @@ export function generateVoxelCave(worldSeed, tierNum) {
           const nx = lx + dx;
           const nz = lz + dz;
           if (nx < 1 || nx >= NX - 1 || nz < 1 || nz >= NZ - 1) continue;
-          const nIdx = nz * NX + nx;
-          if (!floorMask[nIdx]) continue;
-          const nfy = floorHeight[nIdx];
-          if (grid[idx(nx, nfy - 1, nz)] !== BLOCK.LAVA) {
-            grid[idx(nx, nfy - 1, nz)] = BLOCK.OBSIDIAN;
+          const nKey = `${nx},${nz}`;
+          if (!lavaCells.has(nKey)) {
+            obsidianCells.add(nKey);
           }
         }
       }
     }
   }
 
-  // 7. Secondary Structure A: Amethyst Geodes (Hốc Tinh Thể Tím) seated on actual chamber floorHeight
+  // 6. Amethyst Geodes
   const geodes = [];
   const usedStructureZones = [];
   for (const ch of chamberCenters.slice(1)) {
@@ -517,31 +564,13 @@ export function generateVoxelCave(worldSeed, tierNum) {
     const gz = Math.max(8, Math.min(NZ - 5, Math.round(ch.z)));
     if (!floorMask[gz * NX + gx] || lavaCells.has(`${gx},${gz}`)) continue;
     const gfy = floorHeight[gz * NX + gx];
-
-    for (let dz = -2; dz <= 2; dz++) {
-      for (let dx = -2; dx <= 2; dx++) {
-        const ax = gx + dx;
-        const az = gz + dz;
-        if (ax < 1 || ax >= NX - 1 || az < 1 || az >= NZ - 1) continue;
-        const dist = Math.hypot(dx, dz);
-        const afy = floorHeight[az * NX + ax];
-        if (dist >= 1.3 && dist <= 2.4) {
-          for (let dy = 0; dy <= 2; dy++) {
-            const yy = Math.min(NY - 2, afy + dy);
-            if (grid[idx(ax, yy, az)] !== BLOCK.AIR) grid[idx(ax, yy, az)] = BLOCK.AMETHYST;
-          }
-        }
-        if (dist <= 1.6 && floorMask[az * NX + ax] && grid[idx(ax, afy - 1, az)] !== BLOCK.LAVA) {
-          grid[idx(ax, afy - 1, az)] = BLOCK.AMETHYST;
-        }
-      }
-    }
     geodes.push({ ix: gx, iz: gz, floorIY: gfy, world: gridToWorld(gx, gz, gfy) });
     usedStructureZones.push({ x: gx, z: gz });
   }
 
-  // 8. Secondary Structure B: Abandoned Mineshaft Ruins (Cột gỗ chống + Rương Kho Báu)
+  // 7. Abandoned Mineshaft Ruins (Timber Arch + Treasure Chest)
   const beamPillars = [];
+  const beamStructures = [];
   const chests = [];
   for (let z = 10; z < NZ - 6; z += 3) {
     if (chests.length >= 5) break;
@@ -555,21 +584,28 @@ export function generateVoxelCave(worldSeed, tierNum) {
       const fy = floorHeight[cIdx];
       const cy = ceilHeight[cIdx];
       if (leftOpen && rightOpen && cy - fy >= 4 && !lavaCells.has(`${x - 1},${z}`) && !lavaCells.has(`${x + 1},${z}`)) {
-        const topBeamY = Math.min(NY - 2, fy + 3);
-        for (let yy = floorHeight[z * NX + (x - 1)]; yy <= topBeamY; yy++) {
-          grid[idx(x - 1, yy, z)] = BLOCK.WOOD_BEAM;
-        }
-        for (let yy = floorHeight[z * NX + (x + 1)]; yy <= topBeamY; yy++) {
-          grid[idx(x + 1, yy, z)] = BLOCK.WOOD_BEAM;
-        }
-        grid[idx(x, topBeamY, z)] = BLOCK.WOOD_BEAM;
+        const wCenter = gridToWorld(x, z, fy);
+        const wL = gridToWorld(x - 1, z, floorHeight[z * NX + (x - 1)]);
+        const wR = gridToWorld(x + 1, z, floorHeight[z * NX + (x + 1)]);
+        const topY = ORIGIN_Y + Math.min(NY - 1, fy + 3.2) * VOXEL_Y;
+        beamStructures.push({
+          x: wCenter.x,
+          z: wCenter.z,
+          leftX: wL.x,
+          leftY: wL.y,
+          rightX: wR.x,
+          rightY: wR.y,
+          topY,
+        });
         beamPillars.push({ ix: x - 1, iz: z }, { ix: x + 1, iz: z });
 
         const chestZ = z + 1;
         const chIdx = chestZ * NX + x;
         if (floorMask[chIdx] && !lavaCells.has(`${x},${chestZ}`)) {
           const chFY = floorHeight[chIdx];
-          chests.push({ ix: x, iz: chestZ, floorIY: chFY, world: gridToWorld(x, chestZ, chFY) });
+          const cw = gridToWorld(x, chestZ, chFY);
+          cw.y += getFloorMicroRelief(seedNum, cw.x, cw.z);
+          chests.push({ ix: x, iz: chestZ, floorIY: chFY, world: cw });
         }
         usedStructureZones.push({ x, z });
         break;
@@ -577,30 +613,30 @@ export function generateVoxelCave(worldSeed, tierNum) {
     }
   }
 
-  // 9. Ceiling Stalactites (Nhũ đá trần hang) for Tiers 2..5
+  // 8. Ceiling Stalactites (Nhũ đá trần hang) for Tiers 2..5
   const stalactites = [];
   if (tierNum >= 2) {
     for (let z = 4; z < NZ - 3; z += 2) {
       for (let x = 3; x < NX - 3; x += 2) {
         const cIdx = z * NX + x;
-        if (!floorMask[cIdx] || rng() > 0.28) continue;
+        if (!floorMask[cIdx] || rng() > 0.34) continue;
         const fy = floorHeight[cIdx];
         const cy = ceilHeight[cIdx];
         if (cy - fy >= 5) {
           const w = gridToWorld(x, z, cy);
           stalactites.push({
-            x: w.x + (rng() - 0.5) * 0.5,
-            y: w.y,
-            z: w.z + (rng() - 0.5) * 0.5,
-            len: 0.5 + rng() * 0.85,
-            rad: 0.12 + rng() * 0.13,
+            x: w.x + (rng() - 0.5) * 0.65,
+            y: w.y + 0.15,
+            z: w.z + (rng() - 0.5) * 0.65,
+            len: 0.6 + rng() * 0.95,
+            rad: 0.14 + rng() * 0.16,
           });
         }
       }
     }
   }
 
-  // 10. Strict Non-Overlapping 70 Ore Node Spawns across hills, valleys & small tunnels
+  // 9. Strict Non-Overlapping 70 Ore Node Spawns
   const blockedOreKeys = new Set();
   for (const ch of chests) blockedOreKeys.add(`${ch.ix},${ch.iz}`);
   for (const g of geodes) blockedOreKeys.add(`${g.ix},${g.iz}`);
@@ -614,11 +650,9 @@ export function generateVoxelCave(worldSeed, tierNum) {
       if (!floorMask[cIdx]) continue;
       const key = `${x},${z}`;
       if (blockedOreKeys.has(key)) continue;
-      const fy = floorHeight[cIdx];
-      if (grid[idx(x, fy, z)] !== BLOCK.AIR) continue;
-      if (grid[idx(x, fy - 1, z)] === BLOCK.LAVA) continue;
       if (Math.hypot(x - 59.5, z - 2) < 4.2) continue;
-      candidates.push({ ix: x, iz: z, floorIY: fy });
+      if (sdf2D[cIdx] < 0.05) continue;
+      candidates.push({ ix: x, iz: z, floorIY: floorHeight[cIdx] });
     }
   }
 
@@ -629,9 +663,30 @@ export function generateVoxelCave(worldSeed, tierNum) {
     candidates[j] = tmp;
   }
 
+  const caveDataDraft = {
+    seed: worldSeed,
+    seedNum,
+    tier: tierNum,
+    nx: NX,
+    ny: NY,
+    nz: NZ,
+    floorMask,
+    floorHeight,
+    ceilHeight,
+    extFloorHeight,
+    extCeilHeight,
+    sdf2D,
+    lavaCells,
+    obsidianCells,
+    geodes,
+    beamStructures,
+    chests,
+    stalactites,
+    oreSpots: [],
+  };
+
   const oreSpots = [];
   const chosenSet = new Set();
-  // Pass 1: natural spacing across the 120x120 labyrinth (>= 3.4 cells ~ 5.4m apart)
   for (const c of candidates) {
     if (oreSpots.length >= MAX_ORE_NODES) break;
     const key = `${c.ix},${c.iz}`;
@@ -639,9 +694,9 @@ export function generateVoxelCave(worldSeed, tierNum) {
     if (oreSpots.some((o) => Math.hypot(o.ix - c.ix, o.iz - c.iz) < 3.4)) continue;
     chosenSet.add(key);
     const w = gridToWorld(c.ix, c.iz, c.floorIY);
+    w.y = getCaveFloorYAtWorld(caveDataDraft, w.x, w.z);
     oreSpots.push({ ix: c.ix, iz: c.iz, floorIY: c.floorIY, x: w.x, y: w.y, z: w.z });
   }
-  // Pass 2: fill remaining up to 70 still enforcing strict unique coordinates
   if (oreSpots.length < MAX_ORE_NODES) {
     for (const c of candidates) {
       if (oreSpots.length >= MAX_ORE_NODES) break;
@@ -649,222 +704,663 @@ export function generateVoxelCave(worldSeed, tierNum) {
       if (chosenSet.has(key)) continue;
       chosenSet.add(key);
       const w = gridToWorld(c.ix, c.iz, c.floorIY);
+      w.y = getCaveFloorYAtWorld(caveDataDraft, w.x, w.z);
       oreSpots.push({ ix: c.ix, iz: c.iz, floorIY: c.floorIY, x: w.x, y: w.y, z: w.z });
     }
   }
 
-  return {
-    seed: worldSeed,
-    tier: tierNum,
-    nx: NX,
-    ny: NY,
-    nz: NZ,
-    grid,
-    floorMask,
-    floorHeight,
-    ceilHeight,
-    lavaCells,
-    geodes,
-    chests,
-    stalactites,
-    oreSpots,
-  };
+  caveDataDraft.oreSpots = oreSpots;
+  return caveDataDraft;
 }
 
 // ============================================================================
-// FACE-CULLED MESH BUILDER (60 FPS Mobile Optimization)
+// ORGANIC POLYGONAL CAVE MESH (MARCHING TETRAHEDRA + 5-TIER MINERAL SHADING)
 // ============================================================================
-const FACES = [
-  // +Y Top
-  {
-    dir: [0, 1, 0],
-    shade: 1.0,
-    corners: [
-      [0, 1, 1],
-      [1, 1, 1],
-      [1, 1, 0],
-      [0, 1, 0],
-    ],
-  },
-  // -Y Bottom
-  {
-    dir: [0, -1, 0],
-    shade: 0.62,
-    corners: [
-      [0, 0, 0],
-      [1, 0, 0],
-      [1, 0, 1],
-      [0, 0, 1],
-    ],
-  },
-  // +X East
-  {
-    dir: [1, 0, 0],
-    shade: 0.78,
-    corners: [
-      [1, 0, 1],
-      [1, 0, 0],
-      [1, 1, 0],
-      [1, 1, 1],
-    ],
-  },
-  // -X West
-  {
-    dir: [-1, 0, 0],
-    shade: 0.78,
-    corners: [
-      [0, 0, 0],
-      [0, 0, 1],
-      [0, 1, 1],
-      [0, 1, 0],
-    ],
-  },
-  // +Z South
-  {
-    dir: [0, 0, 1],
-    shade: 0.86,
-    corners: [
-      [0, 0, 1],
-      [1, 0, 1],
-      [1, 1, 1],
-      [0, 1, 1],
-    ],
-  },
-  // -Z North
-  {
-    dir: [0, 0, -1],
-    shade: 0.86,
-    corners: [
-      [1, 0, 0],
-      [0, 0, 0],
-      [0, 1, 0],
-      [1, 1, 0],
-    ],
-  },
+const TET_CORNERS = [
+  [0, 0, 0], // 0
+  [1, 0, 0], // 1
+  [1, 1, 0], // 2
+  [0, 1, 0], // 3
+  [0, 0, 1], // 4
+  [1, 0, 1], // 5
+  [1, 1, 1], // 6
+  [0, 1, 1], // 7
 ];
 
-export function buildCulledCaveMeshes(caveData) {
-  const { nx: NX, ny: NY, nz: NZ, grid, floorMask } = caveData;
-  const idx = (x, y, z) => (y * NZ + z) * NX + x;
+// Parity-alternating 5-tetrahedra decomposition guarantees watertight shared faces across all cells
+const TETS_EVEN = [
+  [0, 1, 2, 5],
+  [0, 2, 3, 7],
+  [0, 4, 5, 7],
+  [2, 5, 6, 7],
+  [0, 2, 5, 7],
+];
 
-  const buckets = new Map();
-  const getBucket = (bId) => {
-    if (!buckets.has(bId)) {
-      buckets.set(bId, { pos: [], norm: [], uv: [], col: [], index: [] });
+const TETS_ODD = [
+  [1, 2, 3, 6],
+  [0, 1, 3, 4],
+  [1, 4, 5, 6],
+  [3, 4, 6, 7],
+  [1, 3, 4, 6],
+];
+
+function computeGeologicalVertexColor(tierNum, wx, wy, wz, groundY, seedNum, lavaNear, obsidianNear, geodeNear) {
+  const nMacro = noise3D(wx * 0.14, wy * 0.17, wz * 0.14, seedNum + 811);
+  const nPatch = noise3D(wx * 0.34 + 19, wy * 0.31, wz * 0.34 + 7, seedNum + 853);
+  const nGrain = noise3D(wx * 0.85, wy * 0.85, wz * 0.85, seedNum + 907);
+
+  let r = 0.45;
+  let g = 0.46;
+  let b = 0.49;
+
+  if (geodeNear) {
+    // Rich purple amethyst rock cavity tint
+    const pulse = 0.72 + nPatch * 0.35;
+    r = 0.34 * pulse;
+    g = 0.16 * pulse;
+    b = 0.48 * pulse;
+  } else if (tierNum === 1) {
+    // Stone grey + warm cobblestone variation
+    const base = 0.40 + nMacro * 0.16 + (nGrain - 0.5) * 0.08;
+    r = base * (nPatch > 0.56 ? 1.05 : 0.97);
+    g = base * 0.98;
+    b = base * (nPatch > 0.56 ? 0.94 : 1.03);
+  } else if (tierNum === 2) {
+    // Mineral Strata: Granite (rose-rust), Diorite (light cream-grey), Andesite (cool dark grey)
+    if (nMacro < 0.36) {
+      // Granite
+      const v = 0.85 + (nGrain - 0.5) * 0.18;
+      r = 0.64 * v;
+      g = 0.39 * v;
+      b = 0.34 * v;
+    } else if (nMacro > 0.64) {
+      // Diorite
+      const speck = nPatch > 0.62 ? 0.82 : 1.05;
+      r = 0.72 * speck;
+      g = 0.71 * speck;
+      b = 0.68 * speck;
+    } else {
+      // Andesite
+      const v = 0.88 + (nGrain - 0.5) * 0.16;
+      r = 0.36 * v;
+      g = 0.38 * v;
+      b = 0.41 * v;
     }
-    return buckets.get(bId);
-  };
+  } else if (tierNum === 3) {
+    // Transition Tier: Mineral veins merging into deep dark Deepslate
+    const deepBlend = nPatch * 0.6 + (wy < groundY + 1.2 ? 0.35 : 0.0);
+    if (deepBlend > 0.52) {
+      const v = 0.85 + (nGrain - 0.5) * 0.2;
+      r = 0.17 * v;
+      g = 0.19 * v;
+      b = 0.24 * v;
+    } else if (nMacro < 0.42) {
+      r = 0.52;
+      g = 0.33;
+      b = 0.31;
+    } else {
+      r = 0.34;
+      g = 0.37;
+      b = 0.42;
+    }
+  } else if (tierNum === 4) {
+    // Deep Deepslate: stratified obsidian-charcoal rock layers
+    const strata = Math.sin(wy * 2.8 + nMacro * 3.0) * 0.04;
+    const v = 0.86 + (nGrain - 0.5) * 0.18 + strata;
+    r = 0.12 * v;
+    g = 0.13 * v;
+    b = 0.17 * v;
+  } else {
+    // Tier 5: Cracked Lava Core (black volcanic basalt + bright red/orange magma fissure cracks + Obsidian near lava)
+    const crackNoise = Math.abs(noise3D(wx * 0.46, wy * 0.42, wz * 0.46, seedNum + 991) - 0.5) * 2.0;
+    const fissure = Math.max(0, 1.0 - crackNoise * 4.4); // sharp narrow red magma veins!
+    if (obsidianNear && fissure < 0.35) {
+      r = 0.11 + nPatch * 0.06;
+      g = 0.06 + nPatch * 0.03;
+      b = 0.20 + nPatch * 0.1;
+    } else if (fissure > 0.18 || lavaNear) {
+      const heat = lavaNear ? Math.max(fissure, 0.55) : fissure;
+      r = 0.18 + heat * 0.82;
+      g = 0.07 + heat * heat * 0.42;
+      b = 0.06 + heat * 0.04;
+    } else {
+      const v = 0.85 + (nGrain - 0.5) * 0.2;
+      r = 0.11 * v;
+      g = 0.085 * v;
+      b = 0.105 * v;
+    }
+  }
 
-  let emittedFaces = 0;
+  // Subtle floor-vs-wall shading contrast so slopes read crisply
+  if (wy <= groundY + 0.35) {
+    r *= 1.07;
+    g *= 1.07;
+    b *= 1.07;
+  }
 
+  return [Math.min(1, Math.max(0, r)), Math.min(1, Math.max(0, g)), Math.min(1, Math.max(0, b))];
+}
+
+function getCaveRockMaterial(tierNum) {
+  if (tierNum === 5) {
+    return new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      flatShading: true,
+      roughness: 0.86,
+      metalness: 0.12,
+      emissive: '#3D0D05',
+      emissiveIntensity: 0.28,
+    });
+  }
+  return new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    flatShading: true,
+    roughness: tierNum === 4 ? 0.82 : 0.91,
+    metalness: tierNum >= 4 ? 0.14 : 0.06,
+  });
+}
+
+function buildMineshaftTimbersGroup(beamStructures) {
+  const timberGroup = new THREE.Group();
+  if (!beamStructures || beamStructures.length === 0) return timberGroup;
+
+  const woodMat = new THREE.MeshStandardMaterial({
+    color: '#6F4827',
+    roughness: 0.88,
+    metalness: 0.04,
+    flatShading: true,
+  });
+  const ironMat = new THREE.MeshStandardMaterial({
+    color: '#334155',
+    roughness: 0.48,
+    metalness: 0.72,
+    flatShading: true,
+  });
+
+  for (const b of beamStructures) {
+    const hL = Math.max(1.2, b.topY - b.leftY + 0.15);
+    const postL = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.17, hL, 6), woodMat);
+    postL.position.set(b.leftX, b.leftY + hL * 0.5 - 0.1, b.z);
+    postL.rotation.z = -0.04;
+
+    const hR = Math.max(1.2, b.topY - b.rightY + 0.15);
+    const postR = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.17, hR, 6), woodMat);
+    postR.position.set(b.rightX, b.rightY + hR * 0.5 - 0.1, b.z);
+    postR.rotation.z = 0.04;
+
+    const span = Math.abs(b.rightX - b.leftX) + 0.45;
+    const crossBeam = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, span, 6), woodMat);
+    crossBeam.rotation.z = Math.PI / 2;
+    crossBeam.position.set((b.leftX + b.rightX) * 0.5, b.topY, b.z);
+
+    const braceL = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.85, 0.12), woodMat);
+    braceL.position.set(b.leftX + 0.34, b.topY - 0.32, b.z);
+    braceL.rotation.z = -Math.PI * 0.25;
+
+    const braceR = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.85, 0.12), woodMat);
+    braceR.position.set(b.rightX - 0.34, b.topY - 0.32, b.z);
+    braceR.rotation.z = Math.PI * 0.25;
+
+    const bandL = new THREE.Mesh(new THREE.CylinderGeometry(0.165, 0.165, 0.14, 6), ironMat);
+    bandL.position.set(b.leftX, b.topY - 0.18, b.z);
+    const bandR = bandL.clone();
+    bandR.position.x = b.rightX;
+
+    timberGroup.add(postL, postR, crossBeam, braceL, braceR, bandL, bandR);
+  }
+  return timberGroup;
+}
+
+function buildTier5LavaMesh(caveData) {
+  if (caveData.tier !== 5 || caveData.lavaCells.size === 0) return null;
+  const pos = [];
+  const col = [];
+  const idx = [];
+  const { seedNum } = caveData;
+
+  for (const key of caveData.lavaCells) {
+    const [ix, iz] = key.split(',').map(Number);
+    const wx0 = ORIGIN_X + ix * VOXEL_SIZE;
+    const wz0 = ORIGIN_Z + iz * VOXEL_SIZE;
+    const wx1 = wx0 + VOXEL_SIZE;
+    const wz1 = wz0 + VOXEL_SIZE;
+
+    const corners = [
+      [wx0, wz0],
+      [wx1, wz0],
+      [wx1, wz1],
+      [wx0, wz1],
+    ];
+    const baseV = pos.length / 3;
+    for (const [cx, cz] of corners) {
+      const gy = getCaveFloorYAtWorld(caveData, cx, cz) - 0.08;
+      const n = noise3D(cx * 0.4, 3.1, cz * 0.4, seedNum + 601);
+      pos.push(cx, gy + (n - 0.5) * 0.06, cz);
+      col.push(1.0, 0.36 + n * 0.46, 0.04 + n * 0.12);
+    }
+    idx.push(baseV, baseV + 2, baseV + 1, baseV, baseV + 3, baseV + 2);
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+
+  const mat = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    flatShading: true,
+    emissive: '#FF4500',
+    emissiveIntensity: 1.45,
+    roughness: 0.3,
+    metalness: 0.05,
+  });
+  return new THREE.Mesh(geo, mat);
+}
+
+// Primary Polygonal Cave Builder (replaces old boxy voxel face builder cleanly)
+export function buildCulledCaveMeshes(caveData) {
+  const {
+    nx: NX,
+    ny: NY,
+    nz: NZ,
+    tier: tierNum,
+    seedNum,
+    floorMask,
+    extFloorHeight,
+    extCeilHeight,
+    sdf2D,
+    lavaCells,
+    obsidianCells,
+    geodes,
+    beamStructures,
+  } = caveData;
+
+  const VX = NX + 1;
+  const VY = NY + 1;
+  const VZ = NZ + 1;
+  const vIndex = (x, y, z) => (y * VZ + z) * VX + x;
+
+  // Geode lookup zone for amethyst-tinted wall pockets
+  const geodeLookup = geodes.map((g) => ({ wx: g.world.x, wz: g.world.z }));
+
+  // 1. Pre-mark active columns touching open cave space (major speed win: skips ~75% solid mountain volume)
+  const activeCol = new Uint8Array(NX * NZ);
   for (let z = 0; z < NZ; z++) {
     for (let x = 0; x < NX; x++) {
-      // Fast column skip: only columns touching or containing carved cave space can emit visible faces
-      const c = z * NX + x;
-      const nearOpen =
-        floorMask[c] ||
-        (x > 0 && floorMask[c - 1]) ||
-        (x + 1 < NX && floorMask[c + 1]) ||
-        (z > 0 && floorMask[c - NX]) ||
-        (z + 1 < NZ && floorMask[c + NX]);
-      if (!nearOpen) continue;
-
-      for (let y = 0; y < NY; y++) {
-        const blockId = grid[idx(x, y, z)];
-        if (blockId === BLOCK.AIR) continue;
-
-        const isLava = blockId === BLOCK.LAVA;
-
-        for (const face of FACES) {
-          const nx = x + face.dir[0];
-          const ny = y + face.dir[1];
-          const nz = z + face.dir[2];
-
-          if (nx < 0 || nx >= NX || ny < 0 || ny >= NY || nz < 0 || nz >= NZ) {
-            continue;
+      let near = false;
+      for (let dz = -1; dz <= 1 && !near; dz++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const cx = x + dx;
+          const cz = z + dz;
+          if (cx >= 0 && cx < NX && cz >= 0 && cz < NZ && floorMask[cz * NX + cx]) {
+            near = true;
+            break;
           }
-
-          const neighbor = grid[idx(nx, ny, nz)];
-          const visible = isLava
-            ? neighbor === BLOCK.AIR
-            : neighbor === BLOCK.AIR || neighbor === BLOCK.LAVA;
-          if (!visible) continue;
-
-          if (isLava && face.dir[1] !== 1) continue;
-
-          const b = getBucket(blockId);
-          const baseV = b.pos.length / 3;
-
-          for (let ci = 0; ci < 4; ci++) {
-            const corner = face.corners[ci];
-            const vy = isLava ? y + 0.82 : y + corner[1];
-            b.pos.push(
-              ORIGIN_X + (x + corner[0]) * VOXEL_SIZE,
-              ORIGIN_Y + vy * VOXEL_Y,
-              ORIGIN_Z + (z + corner[2]) * VOXEL_SIZE
-            );
-            b.norm.push(face.dir[0], face.dir[1], face.dir[2]);
-            b.col.push(face.shade, face.shade, face.shade);
-          }
-          b.uv.push(0, 0, 1, 0, 1, 1, 0, 1);
-          b.index.push(baseV, baseV + 1, baseV + 2, baseV, baseV + 2, baseV + 3);
-          emittedFaces += 1;
         }
+      }
+      if (near) activeCol[z * NX + x] = 1;
+    }
+  }
+
+  // Active grid vertices that belong to any active cell
+  const activeVertXZ = new Uint8Array(VX * VZ);
+  for (let z = 0; z < NZ; z++) {
+    for (let x = 0; x < NX; x++) {
+      if (!activeCol[z * NX + x]) continue;
+      activeVertXZ[z * VX + x] = 1;
+      activeVertXZ[z * VX + (x + 1)] = 1;
+      activeVertXZ[(z + 1) * VX + x] = 1;
+      activeVertXZ[(z + 1) * VX + (x + 1)] = 1;
+    }
+  }
+
+  // 2. Evaluate continuous 3D Rock Scalar Field ONLY at active columns
+  const field = new Float32Array(VX * VY * VZ);
+  field.fill(-4.0);
+
+  const vertSdf = new Float32Array(VX * VZ);
+  const vertFloorY = new Float32Array(VX * VZ);
+  const vertCeilY = new Float32Array(VX * VZ);
+
+  for (let vz = 0; vz < VZ; vz++) {
+    for (let vx = 0; vx < VX; vx++) {
+      const xzIdx = vz * VX + vx;
+      if (!activeVertXZ[xzIdx]) continue;
+
+      // Average the 4 adjacent cells cleanly
+      let sSum = 0;
+      let fSum = 0;
+      let cSum = 0;
+      let cnt = 0;
+      for (let dz = -1; dz <= 0; dz++) {
+        for (let dx = -1; dx <= 0; dx++) {
+          const cx = vx + dx;
+          const cz = vz + dz;
+          if (cx >= 0 && cx < NX && cz >= 0 && cz < NZ) {
+            const ci = cz * NX + cx;
+            sSum += sdf2D[ci];
+            fSum += extFloorHeight[ci];
+            cSum += extCeilHeight[ci];
+            cnt += 1;
+          }
+        }
+      }
+      const dWall = cnt > 0 ? sSum / cnt : -2.0;
+      const avgFY = ORIGIN_Y + (cnt > 0 ? fSum / cnt : BASE_FLOOR_IY) * VOXEL_Y;
+      const avgCY = ORIGIN_Y + (cnt > 0 ? cSum / cnt : BASE_FLOOR_IY + 5) * VOXEL_Y;
+      const wx = ORIGIN_X + vx * VOXEL_SIZE;
+      const wz = ORIGIN_Z + vz * VOXEL_SIZE;
+
+      vertSdf[xzIdx] = dWall;
+      vertFloorY[xzIdx] = avgFY + getFloorMicroRelief(seedNum, wx, wz);
+      vertCeilY[xzIdx] = avgCY;
+    }
+  }
+
+  for (let vz = 0; vz < VZ; vz++) {
+    const wz = ORIGIN_Z + vz * VOXEL_SIZE;
+    for (let vx = 0; vx < VX; vx++) {
+      const xzIdx = vz * VX + vx;
+      if (!activeVertXZ[xzIdx]) continue;
+      const wx = ORIGIN_X + vx * VOXEL_SIZE;
+
+      const dWall = vertSdf[xzIdx];
+      const fY = vertFloorY[xzIdx];
+      const cY = vertCeilY[xzIdx];
+      const isOuterShellXZ = vx <= 1 || vx >= VX - 2 || vz >= VZ - 2;
+      const isEntranceMouth = vz <= 1 && Math.abs(wx) <= 1.65;
+
+      for (let vy = 0; vy < VY; vy++) {
+        const vi = vIndex(vx, vy, vz);
+        if (vy === 0 || vy >= VY - 1 || isOuterShellXZ || (vz === 0 && !isEntranceMouth)) {
+          field[vi] = -4.0;
+          continue;
+        }
+
+        const wy = ORIGIN_Y + vy * VOXEL_Y;
+        const dFloor = wy - fY;
+        const dCeil = cY - wy;
+
+        if (isEntranceMouth) {
+          // Clean smooth opening to elevator rear doorway (y in [0, 3.0m])
+          const portalArch = Math.min(1.65 - Math.abs(wx), dFloor * 1.35, 3.15 - wy);
+          field[vi] = portalArch;
+          continue;
+        }
+
+        // Arched organic tunnel cross-section (softens 90-degree ceiling corners into natural cave vaults)
+        let d = Math.min(dWall, dFloor * 1.15, dCeil * 0.95);
+        if (dWall > 0 && dCeil > 0 && dWall < 1.35 && dCeil < 1.65) {
+          const rw = 1.0 - dWall / 1.35;
+          const rc = 1.0 - dCeil / 1.65;
+          d -= 0.42 * rw * rc;
+        }
+        if (dWall > 0 && dFloor > 0 && dWall < 0.85 && dFloor < 0.9) {
+          const rw = 1.0 - dWall / 0.85;
+          const rf = 1.0 - dFloor / 0.9;
+          d -= 0.16 * rw * rf;
+        }
+
+        // Seeded 3D rocky vertex displacement inside the scalar field
+        if (dFloor > 0.35 && wz > ORIGIN_Z + 2.2) {
+          const nCoarse = noise3D(wx * 0.18, wy * 0.22, wz * 0.18, seedNum + 503) - 0.5;
+          const nDetail = noise3D(wx * 0.46, wy * 0.54, wz * 0.46, seedNum + 709) - 0.5;
+          // Attenuate inward bump inside tight passages so corridors stay passable
+          const squeeze = dWall < 1.1 ? 0.55 : 1.0;
+          d += (nCoarse * 0.88 + nDetail * 0.46) * squeeze;
+        }
+
+        field[vi] = d;
       }
     }
   }
 
+  // 3. Extract Iso-Surface via Marching Tetrahedra in spatial chunks (20x20 cells = 6x6 chunks)
+  const CHUNK_SIZE = 20;
+  const CHUNKS_X = Math.ceil(NX / CHUNK_SIZE);
+  const CHUNKS_Z = Math.ceil(NZ / CHUNK_SIZE);
+
   const group = new THREE.Group();
-  let lavaMesh = null;
-  for (const [bId, b] of buckets.entries()) {
-    if (b.pos.length === 0) continue;
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(b.pos, 3));
-    geo.setAttribute('normal', new THREE.Float32BufferAttribute(b.norm, 3));
-    geo.setAttribute('uv', new THREE.Float32BufferAttribute(b.uv, 2));
-    geo.setAttribute('color', new THREE.Float32BufferAttribute(b.col, 3));
-    geo.setIndex(b.index);
-    const mat = getBlockMaterial(bId);
-    const mesh = new THREE.Mesh(geo, mat);
-    group.add(mesh);
-    if (bId === BLOCK.LAVA) {
-      lavaMesh = mesh;
+  const sharedMat = getCaveRockMaterial(tierNum);
+  let totalTriangles = 0;
+
+  const cornerPos = Array.from({ length: 8 }, () => [0, 0, 0]);
+  const cornerVal = new Float32Array(8);
+  const edgeCache = new Map();
+
+  for (let czIdx = 0; czIdx < CHUNKS_Z; czIdx++) {
+    for (let cxIdx = 0; cxIdx < CHUNKS_X; cxIdx++) {
+      const xStart = cxIdx * CHUNK_SIZE;
+      const xEnd = Math.min(NX, xStart + CHUNK_SIZE);
+      const zStart = czIdx * CHUNK_SIZE;
+      const zEnd = Math.min(NZ, zStart + CHUNK_SIZE);
+
+      const pos = [];
+      const col = [];
+      const index = [];
+      edgeCache.clear();
+
+      const getInterpVertex = (x, y, z, cA, cB) => {
+        const va = cornerVal[cA];
+        const vb = cornerVal[cB];
+        const ca = TET_CORNERS[cA];
+        const cb = TET_CORNERS[cB];
+
+        // Global grid vertex coords for shared edge key
+        const gax = x + ca[0];
+        const gay = y + ca[1];
+        const gaz = z + ca[2];
+        const gbx = x + cb[0];
+        const gby = y + cb[1];
+        const gbz = z + cb[2];
+
+        const idA = (gay * VZ + gaz) * VX + gax;
+        const idB = (gby * VZ + gbz) * VX + gbx;
+        const key = idA < idB ? `${idA}_${idB}` : `${idB}_${idA}`;
+
+        const cached = edgeCache.get(key);
+        if (cached !== undefined) return cached;
+
+        const denom = vb - va;
+        const t = Math.abs(denom) > 1e-6 ? Math.max(0.02, Math.min(0.98, -va / denom)) : 0.5;
+        const pa = cornerPos[cA];
+        const pb = cornerPos[cB];
+
+        const wx = pa[0] + (pb[0] - pa[0]) * t;
+        const wy = pa[1] + (pb[1] - pa[1]) * t;
+        const wz = pa[2] + (pb[2] - pa[2]) * t;
+
+        const gCell = worldToGrid(wx, wz);
+        const cKey = `${gCell.ix},${gCell.iz}`;
+        const lavaNear = lavaCells.has(cKey);
+        const obsidianNear = obsidianCells.has(cKey);
+        let geodeNear = false;
+        for (const g of geodeLookup) {
+          if (Math.abs(wx - g.wx) < 3.6 && Math.abs(wz - g.wz) < 3.6) {
+            geodeNear = true;
+            break;
+          }
+        }
+        const groundY = ORIGIN_Y + extFloorHeight[Math.max(0, Math.min(NZ - 1, gCell.iz)) * NX + Math.max(0, Math.min(NX - 1, gCell.ix))] * VOXEL_Y;
+        const [r, g, b] = computeGeologicalVertexColor(
+          tierNum,
+          wx,
+          wy,
+          wz,
+          groundY,
+          seedNum,
+          lavaNear,
+          obsidianNear,
+          geodeNear
+        );
+
+        const newIdx = pos.length / 3;
+        pos.push(wx, wy, wz);
+        col.push(r, g, b);
+        edgeCache.set(key, newIdx);
+        return newIdx;
+      };
+
+      const emitTriWithAirWinding = (i0, i1, i2, airDx, airDy, airDz) => {
+        const ax = pos[i0 * 3];
+        const ay = pos[i0 * 3 + 1];
+        const az = pos[i0 * 3 + 2];
+        const bx = pos[i1 * 3] - ax;
+        const by = pos[i1 * 3 + 1] - ay;
+        const bz = pos[i1 * 3 + 2] - az;
+        const cx = pos[i2 * 3] - ax;
+        const cy = pos[i2 * 3 + 1] - ay;
+        const cz = pos[i2 * 3 + 2] - az;
+
+        const nx = by * cz - bz * cy;
+        const ny = bz * cx - bx * cz;
+        const nz = bx * cy - by * cx;
+
+        // Flip winding if triangle normal points into rock rather than open cave air
+        if (nx * airDx + ny * airDy + nz * airDz >= 0) {
+          index.push(i0, i1, i2);
+        } else {
+          index.push(i0, i2, i1);
+        }
+        totalTriangles += 1;
+      };
+
+      for (let z = zStart; z < zEnd; z++) {
+        for (let x = xStart; x < xEnd; x++) {
+          if (!activeCol[z * NX + x]) continue;
+
+          // Y bounds from lowest floor-2 to highest ceil+2 around this column
+          const cIdx = z * NX + x;
+          const minY = Math.max(0, Math.floor(extFloorHeight[cIdx]) - 3);
+          const maxY = Math.min(NY - 1, Math.ceil(extCeilHeight[cIdx]) + 3);
+
+          const wx0 = ORIGIN_X + x * VOXEL_SIZE;
+          const wx1 = wx0 + VOXEL_SIZE;
+          const wz0 = ORIGIN_Z + z * VOXEL_SIZE;
+          const wz1 = wz0 + VOXEL_SIZE;
+
+          for (let y = minY; y <= maxY; y++) {
+            const wy0 = ORIGIN_Y + y * VOXEL_Y;
+            const wy1 = wy0 + VOXEL_Y;
+
+            cornerVal[0] = field[vIndex(x, y, z)];
+            cornerVal[1] = field[vIndex(x + 1, y, z)];
+            cornerVal[2] = field[vIndex(x + 1, y + 1, z)];
+            cornerVal[3] = field[vIndex(x, y + 1, z)];
+            cornerVal[4] = field[vIndex(x, y, z + 1)];
+            cornerVal[5] = field[vIndex(x + 1, y, z + 1)];
+            cornerVal[6] = field[vIndex(x + 1, y + 1, z + 1)];
+            cornerVal[7] = field[vIndex(x, y + 1, z + 1)];
+
+            let hasAir = false;
+            let hasRock = false;
+            for (let k = 0; k < 8; k++) {
+              if (cornerVal[k] > 0) hasAir = true;
+              else hasRock = true;
+            }
+            if (!hasAir || !hasRock) continue;
+
+            cornerPos[0][0] = wx0; cornerPos[0][1] = wy0; cornerPos[0][2] = wz0;
+            cornerPos[1][0] = wx1; cornerPos[1][1] = wy0; cornerPos[1][2] = wz0;
+            cornerPos[2][0] = wx1; cornerPos[2][1] = wy1; cornerPos[2][2] = wz0;
+            cornerPos[3][0] = wx0; cornerPos[3][1] = wy1; cornerPos[3][2] = wz0;
+            cornerPos[4][0] = wx0; cornerPos[4][1] = wy0; cornerPos[4][2] = wz1;
+            cornerPos[5][0] = wx1; cornerPos[5][1] = wy0; cornerPos[5][2] = wz1;
+            cornerPos[6][0] = wx1; cornerPos[6][1] = wy1; cornerPos[6][2] = wz1;
+            cornerPos[7][0] = wx0; cornerPos[7][1] = wy1; cornerPos[7][2] = wz1;
+
+            const tets = ((x + y + z) & 1) === 0 ? TETS_EVEN : TETS_ODD;
+            for (let ti = 0; ti < 5; ti++) {
+              const tet = tets[ti];
+              const ins = [];
+              const outs = [];
+              for (let k = 0; k < 4; k++) {
+                const c = tet[k];
+                if (cornerVal[c] > 0) ins.push(c);
+                else outs.push(c);
+              }
+              if (ins.length === 0 || outs.length === 0) continue;
+
+              // Direction from rock centroid toward air centroid ensures inside-facing normals
+              let airX = 0, airY = 0, airZ = 0, rockX = 0, rockY = 0, rockZ = 0;
+              for (const c of ins) {
+                airX += cornerPos[c][0];
+                airY += cornerPos[c][1];
+                airZ += cornerPos[c][2];
+              }
+              for (const c of outs) {
+                rockX += cornerPos[c][0];
+                rockY += cornerPos[c][1];
+                rockZ += cornerPos[c][2];
+              }
+              const dx = airX / ins.length - rockX / outs.length;
+              const dy = airY / ins.length - rockY / outs.length;
+              const dz = airZ / ins.length - rockZ / outs.length;
+
+              if (ins.length === 1) {
+                const a = ins[0];
+                const v0 = getInterpVertex(x, y, z, a, outs[0]);
+                const v1 = getInterpVertex(x, y, z, a, outs[1]);
+                const v2 = getInterpVertex(x, y, z, a, outs[2]);
+                emitTriWithAirWinding(v0, v1, v2, dx, dy, dz);
+              } else if (outs.length === 1) {
+                const r = outs[0];
+                const v0 = getInterpVertex(x, y, z, ins[0], r);
+                const v1 = getInterpVertex(x, y, z, ins[1], r);
+                const v2 = getInterpVertex(x, y, z, ins[2], r);
+                emitTriWithAirWinding(v0, v1, v2, dx, dy, dz);
+              } else {
+                // 2 air vs 2 rock -> quad split cleanly along shortest diagonal
+                const a0 = ins[0], a1 = ins[1], r0 = outs[0], r1 = outs[1];
+                const v00 = getInterpVertex(x, y, z, a0, r0);
+                const v01 = getInterpVertex(x, y, z, a0, r1);
+                const v10 = getInterpVertex(x, y, z, a1, r0);
+                const v11 = getInterpVertex(x, y, z, a1, r1);
+                emitTriWithAirWinding(v00, v01, v11, dx, dy, dz);
+                emitTriWithAirWinding(v00, v11, v10, dx, dy, dz);
+              }
+            }
+          }
+        }
+      }
+
+      if (pos.length > 0 && index.length > 0) {
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+        geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+        geo.setIndex(index);
+        geo.computeVertexNormals();
+        geo.computeBoundingSphere();
+
+        const mesh = new THREE.Mesh(geo, sharedMat);
+        group.add(mesh);
+      }
     }
   }
 
-  return { group, lavaMesh, emittedFaces, drawCalls: buckets.size };
+  // Timber mineshaft supports & Tier 5 molten lava pools
+  const timbers = buildMineshaftTimbersGroup(beamStructures);
+  if (timbers.children.length > 0) {
+    group.add(timbers);
+  }
+
+  const lavaMesh = buildTier5LavaMesh(caveData);
+  if (lavaMesh) {
+    group.add(lavaMesh);
+  }
+
+  return {
+    group,
+    lavaMesh,
+    emittedFaces: totalTriangles,
+    drawCalls: group.children.length,
+  };
 }
 
-export function isVoxelSolidAtWorld(caveData, wx, wz, refFloorIY = null) {
-  if (!caveData) return false;
-  const { ix, iz } = worldToGrid(wx, wz);
-  if (ix < 0 || ix >= caveData.nx || iz < 0 || iz >= caveData.nz) return true;
-  const cIdx = iz * caveData.nx + ix;
-  if (!caveData.floorMask[cIdx]) return true;
-
-  const targetFY = caveData.floorHeight[cIdx];
-  const baseFY = refFloorIY !== null ? refFloorIY : targetFY;
-  // Block if cliff step upward is taller than 1 slab (0.8m)
-  if (targetFY - baseFY > 1) return true;
-
-  // Check body clearance (waist + head at baseFY + 1 and baseFY + 2)
-  const checkBase = Math.max(targetFY, baseFY);
-  const yWaist = Math.min(caveData.ny - 1, checkBase + 1);
-  const yHead = Math.min(caveData.ny - 1, checkBase + 2);
-  const i1 = (yWaist * caveData.nz + iz) * caveData.nx + ix;
-  const i2 = (yHead * caveData.nz + iz) * caveData.nx + ix;
-  return caveData.grid[i1] !== BLOCK.AIR || caveData.grid[i2] !== BLOCK.AIR;
-}
-
-export function isLavaAtWorld(caveData, wx, wz, playerFeetY = null) {
-  if (!caveData || caveData.lavaCells.size === 0) return false;
-  const { ix, iz } = worldToGrid(wx, wz);
-  if (!caveData.lavaCells.has(`${ix},${iz}`)) return false;
-  if (playerFeetY === null) return true;
-  const lavaTopY = getCaveFloorYAtWorld(caveData, wx, wz);
-  return Math.abs(playerFeetY - lavaTopY) < 1.1;
-}
-
+// ============================================================================
+// MINIMAP RENDERER (FOR 3D ELEVATOR MONITOR & STATUS)
+// ============================================================================
 export function renderCaveMinimap(canvas, caveData, exploredKeys, playerWorldPos, placedGlowsticks = [], rocks = []) {
   if (!canvas || !caveData) return;
   const ctx = canvas.getContext('2d');
@@ -879,7 +1375,6 @@ export function renderCaveMinimap(canvas, caveData, exploredKeys, playerWorldPos
   const cellH = h / caveData.nz;
   const explored = new Set(exploredKeys || []);
 
-  // Subtle silhouette + explored elevation-shaded corridors
   for (let z = 0; z < caveData.nz; z++) {
     for (let x = 0; x < caveData.nx; x++) {
       const cIdx = z * caveData.nx + x;
@@ -887,7 +1382,7 @@ export function renderCaveMinimap(canvas, caveData, exploredKeys, playerWorldPos
       const isExp = explored.has(`${x},${z}`);
       if (!isExp) {
         if (isOpen) {
-          ctx.fillStyle = 'rgba(30, 41, 59, 0.35)';
+          ctx.fillStyle = 'rgba(30, 41, 59, 0.42)';
           ctx.fillRect(x * cellW, z * cellH, Math.ceil(cellW), Math.ceil(cellH));
         }
         continue;
@@ -898,7 +1393,6 @@ export function renderCaveMinimap(canvas, caveData, exploredKeys, playerWorldPos
       } else if (caveData.lavaCells.has(`${x},${z}`)) {
         ctx.fillStyle = '#F97316';
       } else {
-        // Shade floor elevation: deeper valleys darker slate, higher ridges brighter blue-gray
         const fy = caveData.floorHeight[cIdx];
         const shade = Math.max(70, Math.min(165, Math.round(78 + (fy - 4) * 6.5)));
         ctx.fillStyle = `rgb(${shade}, ${shade + 12}, ${shade + 26})`;
@@ -907,7 +1401,6 @@ export function renderCaveMinimap(canvas, caveData, exploredKeys, playerWorldPos
     }
   }
 
-  // Explored Geodes
   for (const g of caveData.geodes || []) {
     if (!explored.has(`${g.ix},${g.iz}`)) continue;
     ctx.fillStyle = '#E879F9';
@@ -916,14 +1409,12 @@ export function renderCaveMinimap(canvas, caveData, exploredKeys, playerWorldPos
     ctx.fill();
   }
 
-  // Explored Treasure Chests
   for (const ch of caveData.chests || []) {
     if (!explored.has(`${ch.ix},${ch.iz}`)) continue;
     ctx.fillStyle = '#FBBF24';
     ctx.fillRect(ch.ix * cellW - 1, ch.iz * cellH - 1, Math.max(3.5, cellW * 1.4), Math.max(3.5, cellH * 1.4));
   }
 
-  // Explored Active Ore Nodes
   for (const r of rocks || []) {
     if (!r.alive) continue;
     const { ix, iz } = worldToGrid(r.basePos.x, r.basePos.z);
@@ -932,7 +1423,6 @@ export function renderCaveMinimap(canvas, caveData, exploredKeys, playerWorldPos
     ctx.fillRect(ix * cellW, iz * cellH, Math.max(2.2, cellW * 1.2), Math.max(2.2, cellH * 1.2));
   }
 
-  // Active Glowsticks
   for (const gs of placedGlowsticks || []) {
     const { ix, iz } = worldToGrid(gs.pos.x, gs.pos.z);
     ctx.fillStyle = '#22D3EE';
@@ -941,11 +1431,9 @@ export function renderCaveMinimap(canvas, caveData, exploredKeys, playerWorldPos
     ctx.fill();
   }
 
-  // Elevator Door Marker centered at ELEVATOR_DOOR_IX (59..60, 0)
   ctx.fillStyle = '#38BDF8';
   ctx.fillRect((ELEVATOR_DOOR_IX - 1) * cellW, 0, Math.max(6, cellW * 4), Math.max(5, cellH * 2.5));
 
-  // Player dot if inside this floor
   if (playerWorldPos) {
     const { ix, iz } = worldToGrid(playerWorldPos.x, playerWorldPos.z);
     if (ix >= 0 && ix < caveData.nx && iz >= 0 && iz < caveData.nz) {

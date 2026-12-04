@@ -1,11 +1,13 @@
 import * as THREE from '../vendor/three.module.min.js';
 import { sound } from './audio.js';
 import {
+  createConsumableMesh,
   createForgedItemMesh,
   createGlowstickMesh,
   createHammerMesh,
   createOilLanternMesh,
   createPickaxeMesh,
+  createRoughOreNuggetMesh,
 } from './meshes.js';
 import { gameState } from './state.js';
 
@@ -34,6 +36,7 @@ export class FPSController {
     this.lavaCooldown = 0;
     this.insideElevatorTriggered = false;
     this.fuelSaveTimer = 0;
+    this.pulleySoundTimer = 0;
 
     // Touch tracking
     this.joyTouchId = null;
@@ -90,12 +93,7 @@ export class FPSController {
   setElevatorRiding(riding) {
     this.elevatorRiding = Boolean(riding);
     if (riding) {
-      this.joyInput.x = 0;
-      this.joyInput.y = 0;
-      this.keys = {};
-      if (document.pointerLockElement) {
-        document.exitPointerLock();
-      }
+      this.pulleySoundTimer = 0.18;
     }
   }
 
@@ -119,6 +117,14 @@ export class FPSController {
         mesh.scale.setScalar(0.85);
         mesh.rotation.set(0.35, -0.25, 0.2);
       }
+    } else if (tool === 'ore' && gameState.state.heldOreId) {
+      mesh = createRoughOreNuggetMesh(gameState.state.heldOreId);
+      mesh.scale.setScalar(1.15);
+      mesh.rotation.set(0.25, 0.4, -0.15);
+    } else if (tool === 'consumable' && gameState.state.heldConsumableId) {
+      mesh = createConsumableMesh(gameState.state.heldConsumableId);
+      mesh.scale.setScalar(0.95);
+      mesh.rotation.set(0.18, -0.2, 0.1);
     }
     if (!mesh) {
       mesh = createPickaxeMesh();
@@ -209,9 +215,38 @@ export class FPSController {
     return true;
   }
 
+  throwHeldItem() {
+    if (this.modalOpen || this.elevatorRiding) return false;
+    const payload = gameState.consumeHeldForThrow();
+    if (!payload) {
+      this.callbacks.onToast?.('Hãy cầm Quặng, Vật Phẩm hoặc Trang Bị trên tay để ném!', '#94A3B8');
+      return false;
+    }
+
+    const dir = new THREE.Vector3();
+    this.camera.getWorldDirection(dir);
+    const rawOrigin = this.camera.position.clone().addScaledVector(dir, 0.65);
+    const safeXZ = this.world.resolveCollision(rawOrigin.x, rawOrigin.z, 0.24, this.position.y - 1.65);
+    const floorY = this.world.getGroundY(safeXZ.x, safeXZ.z);
+    const origin = new THREE.Vector3(safeXZ.x, Math.max(floorY + 0.35, rawOrigin.y - 0.14), safeXZ.z);
+    const vel = dir.clone().multiplyScalar(9.2);
+    vel.y += 2.8;
+
+    this.world.spawnDroppedPickup(payload, origin, vel);
+    sound.playItemThrow();
+    window.AndroidBridge?.vibrate?.(18, 110);
+    this.refreshViewmodel();
+    this.refreshLeftHandViewmodel();
+    this.callbacks.onToolChanged?.();
+
+    const extraWarn = payload.consumableId === 'lantern' ? ' (nhớ nhặt lại nhé!)' : '';
+    this.callbacks.onToast?.(`🎯 Đã ném ${payload.label} ra đất${extraWarn}`, '#FBBF24');
+    return true;
+  }
+
   _bindEvents() {
     window.addEventListener('keydown', (e) => {
-      if (this.modalOpen || this.elevatorRiding) return;
+      if (this.modalOpen) return;
       this.keys[e.code] = true;
       if (e.code === 'KeyE') {
         this.triggerInteract();
@@ -223,6 +258,8 @@ export class FPSController {
         this.swapLeftHand();
       } else if (e.code === 'KeyG') {
         this.useLeftHand();
+      } else if (e.code === 'KeyX') {
+        this.throwHeldItem();
       }
     });
     window.addEventListener('keyup', (e) => {
@@ -230,7 +267,7 @@ export class FPSController {
     });
 
     this.domElement.addEventListener('click', () => {
-      if (this.modalOpen || this.elevatorRiding) return;
+      if (this.modalOpen) return;
       sound.init();
       if (window.matchMedia('(pointer: fine)').matches && !document.pointerLockElement) {
         this.domElement.requestPointerLock?.();
@@ -238,7 +275,7 @@ export class FPSController {
     });
 
     window.addEventListener('mousemove', (e) => {
-      if (this.modalOpen || this.elevatorRiding) return;
+      if (this.modalOpen) return;
       if (document.pointerLockElement === this.domElement) {
         const sens = 0.0022 * (gameState.state.settings.sensitivity || 1);
         this.yaw -= e.movementX * sens;
@@ -247,7 +284,7 @@ export class FPSController {
     });
 
     window.addEventListener('mousedown', (e) => {
-      if (this.modalOpen || this.elevatorRiding) return;
+      if (this.modalOpen) return;
       if (document.pointerLockElement === this.domElement) {
         if (e.button === 0) this.triggerPrimaryAction();
         else if (e.button === 2) this.useLeftHand();
@@ -281,7 +318,7 @@ export class FPSController {
       joyZone.addEventListener(
         'touchstart',
         (e) => {
-          if (this.modalOpen || this.elevatorRiding) return;
+          if (this.modalOpen) return;
           e.preventDefault();
           sound.init();
           if (this.joyTouchId === null && e.changedTouches.length > 0) {
@@ -298,7 +335,7 @@ export class FPSController {
       joyZone.addEventListener(
         'touchmove',
         (e) => {
-          if (this.modalOpen || this.elevatorRiding) return;
+          if (this.modalOpen) return;
           e.preventDefault();
           for (const t of e.changedTouches) {
             if (t.identifier === this.joyTouchId) {
@@ -327,7 +364,7 @@ export class FPSController {
       lookZone.addEventListener(
         'touchstart',
         (e) => {
-          if (this.modalOpen || this.elevatorRiding) return;
+          if (this.modalOpen) return;
           e.preventDefault();
           sound.init();
           if (this.lookTouchId === null && e.changedTouches.length > 0) {
@@ -342,7 +379,7 @@ export class FPSController {
       lookZone.addEventListener(
         'touchmove',
         (e) => {
-          if (this.modalOpen || this.elevatorRiding) return;
+          if (this.modalOpen) return;
           e.preventDefault();
           const sens = 0.0046 * (gameState.state.settings.sensitivity || 1);
           for (const t of e.changedTouches) {
@@ -371,15 +408,31 @@ export class FPSController {
   }
 
   triggerPrimaryAction() {
-    if (this.modalOpen || this.elevatorRiding || this.swingCooldown > 0) return;
+    if (this.modalOpen || this.swingCooldown > 0) return;
     sound.init();
+
+    // Right-hand Oil Bottle refill use
+    if (gameState.state.heldTool === 'consumable' && gameState.state.heldConsumableId === 'oil_bottle') {
+      const res = gameState.useOilBottle(true);
+      if (res.ok) {
+        sound.playLanternClick();
+        this.refreshViewmodel();
+        this.refreshLeftHandViewmodel();
+        this.callbacks.onToolChanged?.();
+        this.callbacks.onToast?.('🛢️ Đã đổ thêm +3 phút dầu cho Đèn Dầu!', '#FBBF24');
+      } else {
+        this.callbacks.onToast?.(res.reason || 'Không thể dùng chai dầu lúc này.', '#F87171');
+      }
+      return;
+    }
+
     const cooldownSec = gameState.getSwingCooldownMs() / 1000;
     this.swingCooldown = cooldownSec;
     this.swingDuration = Math.min(0.3, cooldownSec * 0.9);
     this.swingTimer = this.swingDuration;
 
     const isWeapon = gameState.state.heldTool === 'weapon' && gameState.state.equippedItemId;
-    const hitRock = this.currentTarget?.type === 'rock';
+    const hitRock = !this.elevatorRiding && this.currentTarget?.type === 'rock';
 
     if (isWeapon) {
       sound.playSwordSlash();
@@ -402,7 +455,7 @@ export class FPSController {
   }
 
   triggerInteract() {
-    if (this.modalOpen || this.elevatorRiding) return;
+    if (this.modalOpen) return;
     if (this.currentTarget && this.currentTarget.type === 'interactable') {
       this.callbacks.onInteract?.(this.currentTarget.interactable);
     }
@@ -412,10 +465,10 @@ export class FPSController {
     if (this.swingCooldown > 0) this.swingCooldown = Math.max(0, this.swingCooldown - dt);
     if (this.lavaCooldown > 0) this.lavaCooldown = Math.max(0, this.lavaCooldown - dt);
 
-    // 1. Movement input
+    // 1. Movement input (stays unlocked during elevator transit so player walks freely inside cabin!)
     let moveForward = 0;
     let moveRight = 0;
-    if (!this.modalOpen && !this.elevatorRiding) {
+    if (!this.modalOpen) {
       if (this.keys['KeyW'] || this.keys['ArrowUp']) moveForward += 1;
       if (this.keys['KeyS'] || this.keys['ArrowDown']) moveForward -= 1;
       if (this.keys['KeyD'] || this.keys['ArrowRight']) moveRight += 1;
@@ -439,9 +492,14 @@ export class FPSController {
       const dx = (-sin * nf + cos * nr) * speed * dt;
       const dz = (-cos * nf - sin * nr) * speed * dt;
 
-      const resolved = this.world.resolveCollision(this.position.x + dx, this.position.z + dz, 0.42, this.position.y - 1.65);
-      this.position.x = resolved.x;
-      this.position.z = resolved.z;
+      if (this.elevatorRiding) {
+        this.position.x = THREE.MathUtils.clamp(this.position.x + dx, -1.16, 1.16);
+        this.position.z = THREE.MathUtils.clamp(this.position.z + dz, 16.65, 19.05);
+      } else {
+        const resolved = this.world.resolveCollision(this.position.x + dx, this.position.z + dz, 0.42, this.position.y - 1.65);
+        this.position.x = resolved.x;
+        this.position.z = resolved.z;
+      }
 
       this.bobPhase += dt * (isSprintKey ? 11.4 : 7.8);
       this.stepTimer -= dt;
@@ -455,18 +513,25 @@ export class FPSController {
       this.stepTimer = Math.min(this.stepTimer, 0.06);
     }
 
+    if (this.elevatorRiding) {
+      this.pulleySoundTimer -= dt;
+      if (this.pulleySoundTimer <= 0) {
+        this.pulleySoundTimer = 0.46;
+        sound.playElevatorPulleyTick();
+      }
+    }
+
     // Smoothly follow sloped cave ground height (steps up/down 0.8m ledges fluidly)
     const targetEyeY = (this.elevatorRiding ? 0 : this.world.getGroundY(this.position.x, this.position.z)) + 1.65;
     const stepRate = targetEyeY > this.position.y ? 14 : 11;
     this.position.y = THREE.MathUtils.lerp(this.position.y, targetEyeY, Math.min(1, dt * stepRate));
 
-    // 2. Elevator Cabin entry trigger & Cave exploration/survival updates
+    // 2. Non-blocking Elevator Cabin Entry (never auto-pops 2D modal; keeps entry door open until ride starts)
     if (!this.modalOpen && !this.elevatorRiding) {
       const inCabin = this.world.isPlayerInElevatorCabin(this.position.x, this.position.z);
       if (inCabin && !this.insideElevatorTriggered) {
         this.insideElevatorTriggered = true;
-        this.world.setElevatorDoors(0, 0);
-        sound.playElevatorDoor(true);
+        this.world.refreshElevatorConsole(this.position);
         this.callbacks.onEnterElevator?.();
       } else if (!inCabin) {
         this.insideElevatorTriggered = false;
@@ -531,19 +596,25 @@ export class FPSController {
       this.oxygenRemaining = gameState.getMaxOxygenSec();
     }
 
-    // Update Left Hand dynamic PointLight (Lantern flicker vs Glowstick glow)
+    // Update Hand dynamic PointLight (Lantern flicker in left OR right hand, or Glowstick glow)
     const nowSec = performance.now() * 0.001;
-    if (ex.leftHandItem === 'lantern' && ex.hasLantern && ex.lanternFuelSec > 0 && inMine) {
+    const rightLanternLit =
+      gameState.state.heldTool === 'consumable' &&
+      gameState.state.heldConsumableId === 'lantern' &&
+      ex.lanternFuelSec > 0;
+    const rightGlowstick =
+      gameState.state.heldTool === 'consumable' && gameState.state.heldConsumableId === 'glowstick';
+
+    if ((ex.leftHandItem === 'lantern' && ex.hasLantern && ex.lanternFuelSec > 0 && inMine) || (rightLanternLit && inMine)) {
       const flicker = 1.0 + Math.sin(nowSec * 14) * 0.06 + Math.cos(nowSec * 23) * 0.04;
       this.leftHandLight.color.set('#FFB35C');
       this.leftHandLight.distance = 20;
       this.leftHandLight.intensity = 10.5 * flicker;
-    } else if (ex.leftHandItem === 'lantern' && ex.hasLantern && ex.lanternFuelSec > 0 && !inMine) {
-      // Gentle ambient warmth if held in workshop
+    } else if ((ex.leftHandItem === 'lantern' && ex.hasLantern && ex.lanternFuelSec > 0 && !inMine) || (rightLanternLit && !inMine)) {
       this.leftHandLight.color.set('#FFB35C');
       this.leftHandLight.distance = 10;
       this.leftHandLight.intensity = 2.4;
-    } else if (ex.leftHandItem === 'glowstick' && ex.glowsticks > 0) {
+    } else if ((ex.leftHandItem === 'glowstick' && ex.glowsticks > 0) || rightGlowstick) {
       this.leftHandLight.color.set('#22D3EE');
       this.leftHandLight.distance = 8;
       this.leftHandLight.intensity = inMine ? 3.8 : 1.4;

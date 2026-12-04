@@ -89,18 +89,22 @@ function bootGame() {
     onRunTrialCutscene: (item, onComplete) => forgeStage?.runTrialCutscene(item, onComplete),
     onOpenRackForItem: (item) => gameUI?.openWallRackForNewItem(item),
     onOpenDebtForItem: (item) => gameUI?.openDebtCollector(item?.id),
+    onStartEnhance3D: (item) => forgeStage?.enterEnhanceView(item),
+    onEnhanceItemChanged3D: (item) => forgeStage?.setEnhanceItem(item),
+    onTriggerEnhanceHammer3D: (outcome, updatedItem, onImpact) => forgeStage?.triggerEnhanceHammer(outcome, updatedItem, onImpact),
+    onCloseEnhance3D: () => forgeStage?.exitEnhanceView(false),
   });
 
   controller = new FPSController(camera, renderer.domElement, world, {
     onTargetChanged: (target, inMine) => gameUI?.updateTargetHUD(target, inMine),
     onRockHit: (_rock, _dmg, res) => {
       if (res.broken && res.drops?.length) {
-        gameUI?.spawnOrePopups(res.drops);
+        gameUI?.spawnOrePopups(res.drops, true);
       }
     },
     onInteract: (inter) => gameUI?.handleStationInteract(inter),
     onToolChanged: () => gameUI?.refreshHUD(),
-    onEnterElevator: () => gameUI?.openMineGate(),
+    onEnterElevator: () => gameUI?.showToast('🛗 Đã vào thang máy! Ngắm nút tầng trên bảng 3D & bấm [E]', '#7DD3FC'),
     onLavaBurn: () => gameUI?.showToast('🔥 BỊ BỎNG DUNG NHAM! Đã đẩy về cửa tầng!', '#EF4444'),
     onSuffocate: () => gameUI?.handleSuffocation(),
     onLeftHandChanged: () => gameUI?.refreshHUD(),
