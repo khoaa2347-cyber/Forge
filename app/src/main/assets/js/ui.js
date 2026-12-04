@@ -37,9 +37,14 @@ export class GameUI {
 
     // Mobile action pad & top bag quick-stow buttons
     this.swapLeftBtn = document.getElementById('btn-swap-left');
-    this.useLeftBtn = document.getElementById('btn-use-left');
+    this.useItemBtn = document.getElementById('btn-use-item');
+    this.useItemLabel = document.getElementById('use-btn-label');
     this.throwBtn = document.getElementById('btn-throw-item');
     this.bagBtn = document.getElementById('btn-open-bag');
+    this.bagBtnLabel = document.getElementById('bag-btn-label');
+    this.sprintBtn = document.getElementById('btn-sprint');
+    this.sprintIcon = document.getElementById('sprint-icon');
+    this.sprintLabel = document.getElementById('sprint-label');
 
     // 5-second Elevator Transit overlay
     this.elevOverlay = document.getElementById('elevator-ride-overlay');
@@ -64,6 +69,7 @@ export class GameUI {
     this.genericBody = document.getElementById('generic-modal-body');
 
     this.settingsModal = document.getElementById('settings-modal');
+    this.menuController = null;
     this.activeModalName = null;
     this.toastTimer = null;
 
@@ -72,8 +78,57 @@ export class GameUI {
     gameState.subscribe(() => this.refreshHUD());
   }
 
+  setMenuController(mc) {
+    this.menuController = mc;
+  }
+
+  syncSprintButton(isSprinting) {
+    const running = Boolean(isSprinting);
+    if (this.sprintBtn) {
+      this.sprintBtn.classList.toggle('active', running);
+    }
+    if (this.sprintIcon) {
+      this.sprintIcon.classList.toggle('icon-run', running);
+      this.sprintIcon.classList.toggle('icon-walk', !running);
+    }
+    if (this.sprintLabel) {
+      this.sprintLabel.textContent = running ? 'Chạy' : 'Đi Bộ';
+    }
+  }
+
+  resetWorldAfterDataChange(isFullReset = false) {
+    if (this.world.inMine) {
+      this.world.exitToWorkshop();
+      this.controller.position.set(0, 1.65, 3.6);
+      this.controller.yaw = 0;
+    }
+    if (isFullReset) {
+      gameState.resetAll();
+    }
+    this.world.resetForNewSeed();
+    this.world.refreshDebtSign();
+    this.world.refreshAllWallRacks();
+    this.world.applyMineTierVisuals(1);
+    this.controller.refillOxygen();
+    this.controller.refreshViewmodel();
+    this.controller.refreshLeftHandViewmodel();
+    this.onFovChange?.(gameState.state.settings.fov);
+    this.refreshHUD();
+  }
+
   _bindButtons() {
+    // Tactile bold-dark press feedback for all HUD & action buttons
+    document.querySelectorAll('.act-btn, .hud-btn').forEach((btn) => {
+      const down = () => btn.classList.add('pressed');
+      const up = () => btn.classList.remove('pressed');
+      btn.addEventListener('pointerdown', down);
+      btn.addEventListener('pointerup', up);
+      btn.addEventListener('pointercancel', up);
+      btn.addEventListener('pointerleave', up);
+    });
+
     this.bagBtn?.addEventListener('click', () => {
+      if (this.menuController?.isEditingHud) return;
       if (gameState.isHoldingStowableItem()) {
         const res = gameState.storeHeldToBag();
         if (res.ok) {
@@ -87,7 +142,13 @@ export class GameUI {
       }
       this.openInventory();
     });
-    document.getElementById('btn-open-settings')?.addEventListener('click', () => this.openSettings());
+    document.getElementById('btn-open-settings')?.addEventListener('click', () => {
+      if (this.menuController?.isEditingHud) return;
+      this.openSettings();
+    });
+    document.getElementById('hud-mp-badge')?.addEventListener('click', () => {
+      this.openMultiplayerInGame();
+    });
     document.getElementById('btn-close-generic')?.addEventListener('click', () => this.closeAllModals());
     document.getElementById('btn-close-forge')?.addEventListener('click', () => this.forgeUI.closeForge());
     document.getElementById('btn-close-enhance')?.addEventListener('click', () => this.forgeUI.closeEnhance());
@@ -96,156 +157,47 @@ export class GameUI {
     // Mobile action buttons
     const mineBtn = document.getElementById('btn-mine');
     mineBtn?.addEventListener('pointerdown', (e) => {
+      if (this.menuController?.isEditingHud) return;
       e.preventDefault();
       this.controller.triggerPrimaryAction();
     });
 
-    const sprintBtn = document.getElementById('btn-sprint');
-    sprintBtn?.addEventListener('click', () => {
-      this.controller.sprinting = !this.controller.sprinting;
-      sprintBtn.classList.toggle('active', this.controller.sprinting);
+    this.sprintBtn?.addEventListener('click', () => {
+      if (this.menuController?.isEditingHud) return;
+      this.controller.setSprinting(!this.controller.sprinting);
+      sound.playUiSelect();
     });
 
     this.interactBtn?.addEventListener('click', () => {
+      if (this.menuController?.isEditingHud) return;
       this.controller.triggerInteract();
     });
 
     this.throwBtn?.addEventListener('click', () => {
+      if (this.menuController?.isEditingHud) return;
       this.controller.throwHeldItem();
     });
 
     document.getElementById('btn-swap-tool')?.addEventListener('click', () => {
+      if (this.menuController?.isEditingHud) return;
       gameState.cycleHeldTool();
       this.controller.refreshViewmodel();
       this.refreshHUD();
+      sound.playUiSelect();
     });
 
     this.swapLeftBtn?.addEventListener('click', () => {
+      if (this.menuController?.isEditingHud) return;
       this.controller.swapLeftHand();
     });
 
-    this.useLeftBtn?.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
-      this.controller.useLeftHand();
+    this.useItemBtn?.addEventListener('click', () => {
+      if (this.menuController?.isEditingHud) return;
+      this.controller.useActiveItem();
     });
 
-    // Settings controls
-    const fovSlider = document.getElementById('set-fov');
-    const fovVal = document.getElementById('set-fov-val');
-    fovSlider?.addEventListener('input', () => {
-      const v = Number(fovSlider.value);
-      gameState.state.settings.fov = v;
-      fovVal.textContent = `${v}°`;
-      this.onFovChange?.(v);
-      gameState.save();
-    });
-
-    const sensSlider = document.getElementById('set-sens');
-    const sensVal = document.getElementById('set-sens-val');
-    sensSlider?.addEventListener('input', () => {
-      const v = Number(sensSlider.value);
-      gameState.state.settings.sensitivity = v;
-      sensVal.textContent = `${v.toFixed(1)}x`;
-      gameState.save();
-    });
-
-    document.getElementById('btn-toggle-fullscreen')?.addEventListener('click', () => {
-      this.toggleFullscreen();
-    });
-
-    document.getElementById('btn-toggle-sound')?.addEventListener('click', () => {
-      const next = !gameState.state.settings.soundEnabled;
-      gameState.state.settings.soundEnabled = next;
-      sound.setEnabled(next);
-      gameState.save();
-      this._syncSettingsUI();
-    });
-
-    document.getElementById('btn-toggle-touch')?.addEventListener('click', () => {
-      gameState.state.settings.alwaysShowTouch = !gameState.state.settings.alwaysShowTouch;
-      gameState.save();
-      this._syncSettingsUI();
-      this.refreshTouchVisibility();
-    });
-
-    document.getElementById('btn-new-seed')?.addEventListener('click', () => {
-      const newSeed = gameState.setNewWorldSeed();
-      if (this.world.inMine) {
-        this.world.exitToWorkshop();
-        this.controller.position.set(0, 1.65, 3.6);
-        this.controller.yaw = 0;
-        this.controller.refillOxygen();
-      }
-      this.world.resetForNewSeed();
-      this._syncSettingsUI();
-      this.refreshHUD();
-      this.closeAllModals();
-      this.showToast(`🌱 Đã tạo Hạt Giống Mỏ Mới: #${newSeed}!`, '#34D399');
-    });
-
-    document.getElementById('btn-reset-data')?.addEventListener('click', () => {
-      if (window.confirm('Bạn có chắc muốn xóa toàn bộ dữ liệu (Vàng, Nợ, Quặng, Vũ khí, Nâng cấp) và chơi lại từ đầu?')) {
-        gameState.resetAll();
-        if (this.world.inMine) {
-          this.world.exitToWorkshop();
-          this.controller.position.set(0, 1.65, 3.6);
-          this.controller.yaw = 0;
-        }
-        this.world.resetForNewSeed();
-        this.world.refreshDebtSign();
-        this.world.refreshAllWallRacks();
-        this.world.applyMineTierVisuals(1);
-        this.controller.refillOxygen();
-        this.controller.refreshViewmodel();
-        this.controller.refreshLeftHandViewmodel();
-        this.onFovChange?.(gameState.state.settings.fov);
-        this.closeAllModals();
-        this.showToast('Đã đặt lại toàn bộ dữ liệu!', '#60A5FA');
-      }
-    });
-
-    this._syncSettingsUI();
     this.refreshTouchVisibility();
-  }
-
-  toggleFullscreen() {
-    const next = !gameState.state.settings.fullscreen;
-    gameState.state.settings.fullscreen = next;
-    gameState.save();
-    if (window.AndroidBridge?.setFullscreen) {
-      window.AndroidBridge.setFullscreen(next);
-    } else {
-      if (next && document.documentElement.requestFullscreen) {
-        document.documentElement.requestFullscreen().catch(() => {});
-      } else if (!next && document.fullscreenElement && document.exitFullscreen) {
-        document.exitFullscreen().catch(() => {});
-      }
-    }
-    this._syncSettingsUI();
-  }
-
-  _syncSettingsUI() {
-    const s = gameState.state.settings;
-    const fovSlider = document.getElementById('set-fov');
-    const fovVal = document.getElementById('set-fov-val');
-    const sensSlider = document.getElementById('set-sens');
-    const sensVal = document.getElementById('set-sens-val');
-    if (fovSlider) fovSlider.value = s.fov;
-    if (fovVal) fovVal.textContent = `${s.fov}°`;
-    if (sensSlider) sensSlider.value = s.sensitivity;
-    if (sensVal) sensVal.textContent = `${Number(s.sensitivity).toFixed(1)}x`;
-
-    const seedSpan = document.getElementById('set-seed-val');
-    if (seedSpan) seedSpan.textContent = `#${gameState.state.worldSeed}`;
-
-    const fsBtn = document.getElementById('btn-toggle-fullscreen');
-    if (fsBtn) fsBtn.textContent = s.fullscreen ? '📺 Toàn Màn Hình: BẬT' : '📺 Toàn Màn Hình: TẮT';
-
-    const sndBtn = document.getElementById('btn-toggle-sound');
-    if (sndBtn) sndBtn.textContent = s.soundEnabled ? '🔊 Âm Thanh: BẬT' : '🔇 Âm Thanh: TẮT';
-
-    const tchBtn = document.getElementById('btn-toggle-touch');
-    if (tchBtn) tchBtn.textContent = s.alwaysShowTouch ? '🎮 Nút Cảm Ứng: HIỆN' : '🎮 Nút Cảm Ứng: TỰ ĐỘNG';
+    this.syncSprintButton(this.controller.sprinting);
   }
 
   refreshTouchVisibility() {
@@ -278,25 +230,34 @@ export class GameUI {
     // Quick-stow Bag highlight & Throw button visibility
     const stowable = gameState.isHoldingStowableItem();
     if (this.bagBtn) {
-      this.bagBtn.textContent = stowable ? '🎒 Cất Balo' : '🎒 Túi Đồ';
+      if (this.bagBtnLabel) {
+        this.bagBtnLabel.textContent = stowable ? 'Cất Balo' : 'Balo';
+      }
       this.bagBtn.classList.toggle('stow-ready', stowable);
     }
     if (this.throwBtn) {
       this.throwBtn.classList.toggle('hidden', !gameState.isHoldingThrowableItem());
     }
 
-    // Mobile left-hand buttons
+    // Mobile left-hand & Use Item labels
     const ex = st.exploration || {};
     const hasAnyLeft = Boolean(ex.hasLantern || ex.glowsticks > 0);
     if (this.swapLeftBtn) {
       this.swapLeftBtn.classList.toggle('hidden', !hasAnyLeft);
     }
-    if (this.useLeftBtn) {
-      const canThrow = ex.leftHandItem === 'glowstick' && ex.glowsticks > 0;
-      this.useLeftBtn.classList.toggle('hidden', !canThrow);
-      this.useLeftBtn.innerHTML = `🪄<span>Gậy (${ex.glowsticks || 0})</span>`;
+    if (this.useItemLabel) {
+      if (st.heldTool === 'consumable' && st.heldConsumableId === 'oil_bottle') {
+        this.useItemLabel.textContent = 'Đổ Dầu';
+      } else if (ex.leftHandItem === 'glowstick' && ex.glowsticks > 0) {
+        this.useItemLabel.textContent = `Gậy (${ex.glowsticks})`;
+      } else if ((ex.oilBottles || 0) > 0 && ex.hasLantern) {
+        this.useItemLabel.textContent = `Dầu (${ex.oilBottles})`;
+      } else {
+        this.useItemLabel.textContent = 'Dùng Đồ';
+      }
     }
 
+    this.menuController?.refreshMultiplayerBadge();
     this.updateSurvivalHUD();
   }
 
@@ -340,12 +301,15 @@ export class GameUI {
       const hasAny = Boolean(ex.hasLantern || ex.glowsticks > 0);
       this.leftHandPill.classList.toggle('hidden', !hasAny);
       if (hasAny) {
+        const rightLantern = st.heldTool === 'consumable' && st.heldConsumableId === 'lantern';
         if (ex.leftHandItem === 'lantern' && ex.hasLantern) {
-          this.leftHandText.textContent = `🤛 Tay trái: 🏮 Đèn Dầu [F đổi]`;
+          this.leftHandText.textContent = rightLantern
+            ? '🤛 Tay trái: (Đèn đang cầm tay phải)'
+            : '🤛 Tay trái: 🏮 Đèn Dầu [F đổi]';
         } else if (ex.leftHandItem === 'glowstick' && ex.glowsticks > 0) {
-          this.leftHandText.textContent = `🤛 Tay trái: 🪄 Gậy Sáng (x${ex.glowsticks}) [G ném]`;
+          this.leftHandText.textContent = `🤛 Tay trái: 🪄 Gậy Sáng (x${ex.glowsticks}) [G dùng]`;
         } else {
-          this.leftHandText.textContent = `🤛 Tay trái: Trống`;
+          this.leftHandText.textContent = '🤛 Tay trái: Trống';
         }
       }
     }
@@ -425,7 +389,9 @@ export class GameUI {
       !this.genericModal.classList.contains('hidden') ||
       !this.settingsModal.classList.contains('hidden') ||
       !document.getElementById('forge-modal').classList.contains('hidden') ||
-      !document.getElementById('enhance-modal').classList.contains('hidden')
+      !document.getElementById('enhance-modal').classList.contains('hidden') ||
+      Boolean(this.menuController?.isEditingHud) ||
+      Boolean(this.menuController?.activeSubscreen)
     );
   }
 
@@ -439,6 +405,12 @@ export class GameUI {
     const enhanceOpen = !document.getElementById('enhance-modal')?.classList.contains('hidden');
     this.genericModal.classList.add('hidden');
     this.settingsModal.classList.add('hidden');
+    if (this.menuController?.isEditingHud) {
+      this.menuController.closeHudEditor(false);
+    }
+    if (this.menuController?.activeSubscreen) {
+      this.menuController.closeMenuSubscreen();
+    }
     if (forgeOpen) {
       this.forgeUI.closeForge();
     } else if (enhanceOpen) {
@@ -577,9 +549,22 @@ export class GameUI {
 
   openSettings() {
     this.closeAllModals();
+    if (this.menuController) {
+      this.menuController.openSettings();
+    } else {
+      this.controller.setModalOpen(true);
+      this.settingsModal.classList.remove('hidden');
+    }
+  }
+
+  openMultiplayerInGame() {
+    if (!this.menuController) return;
+    this.closeAllModals();
     this.controller.setModalOpen(true);
-    this._syncSettingsUI();
-    this.settingsModal.classList.remove('hidden');
+    this.activeModalName = 'multiplayer';
+    this.genericTitle.textContent = '🌐 Phòng Chơi Mạng P2P';
+    this.genericModal.classList.remove('hidden');
+    this.menuController.renderMultiplayerPanel(this.genericBody, false);
   }
 
   // ============ ÔNG CHỦ NỢ & CỬA HÀNG ĐỒ THÁM HIỂM ============

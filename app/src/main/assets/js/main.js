@@ -3,6 +3,8 @@ import { sound } from './audio.js';
 import { FPSController } from './controls.js';
 import { ForgeStage3D } from './forge_stage.js';
 import { ForgeAndEnhanceUI } from './forge_ui.js';
+import { MenuAndSettingsController } from './menu_ui.js';
+import { MultiplayerManager } from './multiplayer.js';
 import { gameState } from './state.js';
 import { GameUI } from './ui.js';
 import { GameWorld } from './world.js';
@@ -10,14 +12,28 @@ import { GameWorld } from './world.js';
 function bootGame() {
   const container = document.getElementById('webgl-container');
   const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-  renderer.setSize(window.innerWidth, window.innerHeight);
+
+  const applyGraphicsQuality = (quality = 'high') => {
+    const dpr = window.devicePixelRatio || 1;
+    if (quality === 'low') {
+      renderer.setPixelRatio(Math.min(dpr, 0.9));
+      renderer.toneMappingExposure = 0.96;
+    } else if (quality === 'medium') {
+      renderer.setPixelRatio(Math.min(dpr, 1.35));
+      renderer.toneMappingExposure = 1.0;
+    } else {
+      renderer.setPixelRatio(Math.min(dpr, 2.0));
+      renderer.toneMappingExposure = 1.02;
+    }
+    renderer.setSize(window.innerWidth, window.innerHeight);
+  };
+
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.02;
+  applyGraphicsQuality(gameState.state.settings.graphicsQuality || 'high');
   container.appendChild(renderer.domElement);
 
   const scene = new THREE.Scene();
-  // Lightweight offline studio environment for metallic PBR reflections (e.g., Damascus longsword)
+  // Lightweight offline studio environment for metallic PBR reflections
   const pmrem = new THREE.PMREMGenerator(renderer);
   const envScene = new THREE.Scene();
   envScene.background = new THREE.Color('#181412');
@@ -49,6 +65,7 @@ function bootGame() {
   scene.add(camera);
 
   sound.setEnabled(gameState.state.settings.soundEnabled);
+  sound.setVolume(gameState.state.settings.sfxVolume ?? 1.0);
   const unlockAudio = () => sound.init();
   window.addEventListener('pointerdown', unlockAudio, { once: true, capture: true });
   window.addEventListener('keydown', unlockAudio, { once: true, capture: true });
@@ -57,6 +74,25 @@ function bootGame() {
   let gameUI = null;
   let controller = null;
   let forgeStage = null;
+  let menuController = null;
+
+  const multiplayer = new MultiplayerManager({
+    onPeerState: (peerId, data) => world.setRemotePlayerState(peerId, data),
+    onPeerLeft: (peerId) => world.removeRemotePlayer(peerId),
+    onRockHit: ({ tier, rockIndex, damage }) => world.applyRemoteRockDamage(tier, rockIndex, damage),
+    onSeedSync: (newSeed) => {
+      gameState.setNewWorldSeed(newSeed);
+      world.resetForNewSeed();
+      gameUI?.refreshHUD();
+      gameUI?.showToast(`🌱 Đã đồng bộ Seed phòng: #${newSeed}`, '#34D399');
+    },
+    onStatusChange: () => menuController?.refreshMultiplayerBadge(),
+    onPeersChanged: () => menuController?.refreshMultiplayerBadge(),
+    onChat: ({ fromName, text }) => {
+      gameUI?.showToast(`💬 ${fromName}: ${text}`, '#38BDF8');
+    },
+  });
+  multiplayer.setLocalName(gameState.state.settings.playerName || 'Thợ Rèn');
 
   const forgeUI = new ForgeAndEnhanceUI({
     onModalClose: () => controller?.setModalOpen(false),
@@ -97,13 +133,15 @@ function bootGame() {
 
   controller = new FPSController(camera, renderer.domElement, world, {
     onTargetChanged: (target, inMine) => gameUI?.updateTargetHUD(target, inMine),
-    onRockHit: (_rock, _dmg, res) => {
+    onRockHit: (rock, dmg, res) => {
+      multiplayer.broadcastRockHit(rock.tier, rock.index, dmg);
       if (res.broken && res.drops?.length) {
         gameUI?.spawnOrePopups(res.drops, true);
       }
     },
     onInteract: (inter) => gameUI?.handleStationInteract(inter),
     onToolChanged: () => gameUI?.refreshHUD(),
+    onSprintChanged: (running) => gameUI?.syncSprintButton(running),
     onEnterElevator: () => gameUI?.showToast('🛗 Đã vào thang máy! Ngắm nút tầng trên bảng 3D & bấm [E]', '#7DD3FC'),
     onLavaBurn: () => gameUI?.showToast('🔥 BỊ BỎNG DUNG NHAM! Đã đẩy về cửa tầng!', '#EF4444'),
     onSuffocate: () => gameUI?.handleSuffocation(),
@@ -126,6 +164,41 @@ function bootGame() {
     },
   });
 
+  menuController = new MenuAndSettingsController({
+    world,
+    controller,
+    multiplayer,
+    onEnterGame: () => {
+      controller.position.set(0, 1.65, 3.6);
+      controller.yaw = 0;
+      controller.pitch = -0.05;
+      if (world.inMine) {
+        world.exitToWorkshop();
+      }
+      world.refreshDebtSign();
+      world.refreshAllWallRacks();
+    },
+    onReturnMainMenu: () => {
+      if (world.inMine) world.exitToWorkshop();
+      gameUI?.closeAllModals(true);
+    },
+    onFovChange: (fov) => {
+      camera.fov = fov;
+      camera.updateProjectionMatrix();
+    },
+    onGraphicsQualityChange: (q) => applyGraphicsQuality(q),
+    onResetWorldRequested: (isFullReset) => gameUI?.resetWorldAfterDataChange(isFullReset),
+    onNewSeedRequested: () => {
+      const newSeed = gameState.setNewWorldSeed();
+      gameUI?.resetWorldAfterDataChange(false);
+      gameUI?.showToast(`🌱 Đã tạo Hạt Giống Mỏ Mới: #${newSeed}!`, '#34D399');
+    },
+    onRefreshHUD: () => gameUI?.refreshHUD(),
+    onRefreshTouch: () => gameUI?.refreshTouchVisibility(),
+    onShowToast: (msg, color) => gameUI?.showToast(msg, color),
+  });
+  gameUI.setMenuController(menuController);
+
   // Sync initial fullscreen state on Android
   if (window.AndroidBridge?.setFullscreen) {
     window.AndroidBridge.setFullscreen(Boolean(gameState.state.settings.fullscreen));
@@ -135,6 +208,16 @@ function bootGame() {
   window.saveGameNow = () => gameState.save();
   window.handleAndroidBack = () => {
     if (forgeStage.isLockedCutscene() || gameUI.isElevatorLocked()) return;
+    if (menuController.isEditingHud) {
+      menuController.closeHudEditor(true);
+      return;
+    }
+    if (menuController.inMainMenu) {
+      if (menuController.activeSubscreen) {
+        menuController.closeMenuSubscreen();
+      }
+      return;
+    }
     if (gameUI.isAnyModalOpen()) {
       gameUI.closeAllModals();
     } else {
@@ -145,13 +228,38 @@ function bootGame() {
   window.addEventListener('resize', () => {
     camera.aspect = window.innerWidth / window.innerHeight;
     camera.updateProjectionMatrix();
-    renderer.setSize(window.innerWidth, window.innerHeight);
+    applyGraphicsQuality(gameState.state.settings.graphicsQuality || 'high');
+    menuController?.applyHudLayout();
   });
 
-  window.addEventListener('beforeunload', () => gameState.save());
+  window.addEventListener('beforeunload', () => {
+    gameState.save();
+    multiplayer.disconnect();
+  });
+
+  // Subtle drag parallax on Main Menu 3D background
+  let menuDragPan = 0;
+  let menuTouchX = null;
+  const menuStageEl = document.getElementById('main-menu-overlay');
+  menuStageEl?.addEventListener('pointerdown', (e) => {
+    if (e.target === menuStageEl || e.target.classList.contains('main-menu-stage')) {
+      menuTouchX = e.clientX;
+    }
+  });
+  window.addEventListener('pointermove', (e) => {
+    if (menuController.inMainMenu && menuTouchX !== null) {
+      const dx = e.clientX - menuTouchX;
+      menuTouchX = e.clientX;
+      menuDragPan = THREE.MathUtils.clamp(menuDragPan + dx * 0.004, -0.75, 0.75);
+    }
+  });
+  window.addEventListener('pointerup', () => {
+    menuTouchX = null;
+  });
 
   let lastTime = performance.now();
   const clockStart = lastTime;
+  let mpSyncTimer = 0;
 
   function animate(now) {
     requestAnimationFrame(animate);
@@ -159,12 +267,44 @@ function bootGame() {
     lastTime = now;
     const elapsed = (now - clockStart) / 1000;
 
+    if (menuController.inMainMenu) {
+      // Moody slow atmospheric forge hearth & anvil camera sweep
+      const sweep = Math.sin(elapsed * 0.24) * 0.65 + menuDragPan;
+      camera.position.set(
+        -1.35 + Math.sin(sweep) * 1.4,
+        1.78 + Math.sin(elapsed * 0.42) * 0.14,
+        1.9 + Math.cos(sweep) * 0.85
+      );
+      camera.lookAt(0.1, 1.15, -2.05);
+      world.update(dt, elapsed, null);
+      renderer.render(scene, camera);
+      return;
+    }
+
     if (!forgeStage.isActive()) {
       controller.update(dt);
     }
     forgeStage.update(dt, elapsed);
     world.update(dt, elapsed, controller.position);
     gameUI.updateSurvivalHUD();
+
+    mpSyncTimer += dt;
+    if (mpSyncTimer >= 0.066) {
+      mpSyncTimer = 0;
+      if (multiplayer.connected) {
+        multiplayer.broadcastPlayerState({
+          x: controller.position.x,
+          y: controller.position.y,
+          z: controller.position.z,
+          yaw: controller.yaw,
+          inMine: world.inMine,
+          tier: world.activeTier,
+          heldTool: gameState.state.heldTool,
+          swingSeq: controller.swingSeq,
+        });
+      }
+    }
+
     renderer.render(scene, camera);
   }
   requestAnimationFrame(animate);

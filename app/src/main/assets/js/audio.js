@@ -23,6 +23,7 @@ class SoundEngine {
     this.masterGain = null;
     this.compressor = null;
     this.enabled = true;
+    this.volume = 1.0;
     this.noiseBuffer = null;
     this.grindNodes = null;
     this.buffers = {
@@ -57,7 +58,7 @@ class SoundEngine {
     this.compressor.release.setValueAtTime(0.14, this.ctx.currentTime);
 
     this.masterGain = this.ctx.createGain();
-    this.masterGain.gain.setValueAtTime(this.enabled ? 0.92 : 0, this.ctx.currentTime);
+    this.masterGain.gain.setValueAtTime(this.enabled ? 0.92 * this.volume : 0, this.ctx.currentTime);
     this.compressor.connect(this.masterGain);
     this.masterGain.connect(this.ctx.destination);
 
@@ -102,11 +103,22 @@ class SoundEngine {
   setEnabled(val) {
     this.enabled = Boolean(val);
     if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setValueAtTime(this.enabled ? 0.92 : 0, this.ctx.currentTime);
+      this.masterGain.gain.setValueAtTime(this.enabled ? 0.92 * this.volume : 0, this.ctx.currentTime);
     }
     if (!this.enabled) {
       this.stopGrindLoop();
     }
+  }
+
+  setVolume(vol) {
+    this.volume = Math.max(0, Math.min(1, Number(vol) || 0));
+    if (this.masterGain && this.ctx) {
+      this.masterGain.gain.setValueAtTime(this.enabled ? 0.92 * this.volume : 0, this.ctx.currentTime);
+    }
+  }
+
+  playUiSelect() {
+    this._tone(520, 680, 0.045, 'triangle', 0.08);
   }
 
   _ready() {

@@ -338,9 +338,9 @@ export function createRockMesh(tierConfig, seedIdx) {
   const stoneMat = flatMat(pal.rock, { roughness: 0.88, metalness: 0.08 });
   const baseMat = flatMat(pal.base, { roughness: 0.94, metalness: 0.04 });
 
-  // 1. Stepped Rocky Pedestal + Main Craggy Boulder + Flanking Boulders
-  const plinth = new THREE.Mesh(new THREE.CylinderGeometry(0.92 * scale, 1.12 * scale, 0.28 * scale, 7), baseMat);
-  plinth.position.y = 0.14 * scale;
+  // 1. Stepped Rocky Pedestal with deep underground skirt so veins never float on slopes
+  const plinth = new THREE.Mesh(new THREE.CylinderGeometry(0.94 * scale, 1.24 * scale, 0.82 * scale, 7), baseMat);
+  plinth.position.y = -0.13 * scale;
   g.add(plinth);
 
   const mainBoulder = createCraggyStone(0.78 * scale, seedIdx, stoneMat, true);
@@ -766,6 +766,13 @@ export function createTreasureChestMesh(isOpen = false) {
   bandR.position.x = 0.28;
   g.add(base, bandL, bandR);
 
+  const stoneBase = new THREE.Mesh(
+    new THREE.BoxGeometry(0.94, 0.36, 0.66),
+    flatMat('#44403C', { roughness: 0.92, metalness: 0.05 })
+  );
+  stoneBase.position.y = -0.16;
+  g.add(stoneBase);
+
   const lidPivot = new THREE.Group();
   lidPivot.position.set(0, 0.44, -0.28);
   const lid = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.18, 0.6), woodMat);
@@ -783,6 +790,11 @@ export function createTreasureChestMesh(isOpen = false) {
 
 export function createAmethystClusterMesh() {
   const g = new THREE.Group();
+  const baseMat = flatMat('#3B2452', { roughness: 0.9, metalness: 0.08 });
+  const baseRock = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.52, 0.58, 7), baseMat);
+  baseRock.position.y = -0.21;
+  g.add(baseRock);
+
   const mat = flatMat('#C084FC', {
     roughness: 0.16,
     metalness: 0.38,
@@ -896,6 +908,99 @@ export function createConsumableMesh(consumableId) {
   if (consumableId === 'lantern') return createOilLanternMesh();
   if (consumableId === 'glowstick') return createGlowstickMesh();
   return createOilBottleMesh();
+}
+
+export function createRemoteMinerAvatar(name = 'Đồng Đội') {
+  const g = new THREE.Group();
+  const coatMat = flatMat('#78350F', { roughness: 0.8 });
+  const armorMat = flatMat('#475569', { metalness: 0.72, roughness: 0.35 });
+  const skinMat = flatMat('#F1C29B', { roughness: 0.78 });
+  const bootMat = flatMat('#1E1B18', { roughness: 0.9 });
+  const helmMat = flatMat('#B45309', { metalness: 0.65, roughness: 0.32 });
+  const lampMat = flatMat('#FEF08A', { emissive: '#FBBF24', emissiveIntensity: 1.4 });
+
+  const legL = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.56, 0.2), bootMat);
+  legL.position.set(-0.12, 0.28, 0);
+  const legR = legL.clone();
+  legR.position.x = 0.12;
+  g.add(legL, legR);
+
+  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.62, 0.28), coatMat);
+  torso.position.y = 0.87;
+  const chestPlate = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.28, 0.31), armorMat);
+  chestPlate.position.y = 0.98;
+  g.add(torso, chestPlate);
+
+  const head = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.32, 0.32), skinMat);
+  head.position.y = 1.36;
+  const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.22, 8, 6, 0, Math.PI * 2, 0, Math.PI * 0.58), helmMat);
+  helmet.position.y = 1.44;
+  const lamp = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.055, 0.06, 8), lampMat);
+  lamp.rotation.x = Math.PI / 2;
+  lamp.position.set(0, 1.48, -0.2);
+  g.add(head, helmet, lamp);
+
+  const armL = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.48, 0.14), coatMat);
+  armL.position.set(-0.32, 0.92, 0);
+  const leftLantern = createOilLanternMesh();
+  leftLantern.scale.setScalar(0.65);
+  leftLantern.position.set(0, -0.26, -0.06);
+  armL.add(leftLantern);
+  g.add(armL);
+
+  const rightArmPivot = new THREE.Group();
+  rightArmPivot.position.set(0.32, 1.12, 0);
+  const armR = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.48, 0.14), coatMat);
+  armR.position.set(0, -0.2, 0);
+  const pick = createPickaxeMesh();
+  pick.scale.setScalar(0.75);
+  pick.position.set(0, -0.4, -0.15);
+  pick.rotation.set(0.35, 0, 0);
+  rightArmPivot.add(armR, pick);
+  g.add(rightArmPivot);
+
+  // Crisp floating nameplate above head
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = 'rgba(12, 10, 9, 0.82)';
+  ctx.fillRect(10, 10, 236, 44);
+  ctx.strokeStyle = '#fbbf24';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(10, 10, 236, 44);
+  ctx.fillStyle = '#fef3c7';
+  ctx.font = 'bold 24px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(String(name || 'Đồng Đội').slice(0, 16), 128, 33);
+
+  const labelTex = new THREE.CanvasTexture(canvas);
+  const labelMat = new THREE.SpriteMaterial({ map: labelTex, transparent: true, depthTest: false });
+  const labelSprite = new THREE.Sprite(labelMat);
+  labelSprite.scale.set(1.25, 0.31, 1);
+  labelSprite.position.set(0, 1.88, 0);
+  g.add(labelSprite);
+
+  g.userData.rightArmPivot = rightArmPivot;
+  g.userData.legL = legL;
+  g.userData.legR = legR;
+  g.userData.labelSprite = labelSprite;
+  g.userData.setName = (nextName) => {
+    ctx.clearRect(0, 0, 256, 64);
+    ctx.fillStyle = 'rgba(12, 10, 9, 0.82)';
+    ctx.fillRect(10, 10, 236, 44);
+    ctx.strokeStyle = '#fbbf24';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(10, 10, 236, 44);
+    ctx.fillStyle = '#fef3c7';
+    ctx.font = 'bold 24px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(String(nextName || 'Đồng Đội').slice(0, 16), 128, 33);
+    labelTex.needsUpdate = true;
+  };
+  return g;
 }
 
 

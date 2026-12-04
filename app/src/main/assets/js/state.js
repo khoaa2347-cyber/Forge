@@ -52,7 +52,15 @@ function createDefaultState() {
       sensitivity: 1.0,
       fullscreen: true,
       soundEnabled: true,
+      sfxVolume: 1.0,
+      graphicsQuality: 'high',
       alwaysShowTouch: true,
+      playerName: 'Thợ Rèn',
+      hudLayout: {
+        globalScale: 1.0,
+        opacity: 0.95,
+        items: {},
+      },
     },
     worldSeed: generateRandomWorldSeed(),
     exploredMap: { 1: [], 2: [], 3: [], 4: [], 5: [] },
@@ -80,6 +88,7 @@ class GameStateManager {
     this.state = createDefaultState();
     this.listeners = new Set();
     this.sessionMinedOres = {}; // Ores gathered during the current underground dive
+    this.hasSaveFile = false;
     this.load();
   }
 
@@ -97,9 +106,15 @@ class GameStateManager {
   load() {
     try {
       const raw = window.localStorage.getItem(STORAGE_KEY);
-      if (!raw) return;
+      if (!raw) {
+        this.hasSaveFile = false;
+        return;
+      }
+      this.hasSaveFile = true;
       const parsed = JSON.parse(raw);
       const def = createDefaultState();
+      const parsedSettings = parsed.settings || {};
+      const parsedHud = parsedSettings.hudLayout || {};
       this.state = {
         ...def,
         ...parsed,
@@ -109,7 +124,15 @@ class GameStateManager {
         exploration: { ...def.exploration, ...(parsed.exploration || {}) },
         stats: { ...def.stats, ...(parsed.stats || {}) },
         ores: { ...def.ores, ...(parsed.ores || {}) },
-        settings: { ...def.settings, ...(parsed.settings || {}) },
+        settings: {
+          ...def.settings,
+          ...parsedSettings,
+          hudLayout: {
+            globalScale: typeof parsedHud.globalScale === 'number' ? parsedHud.globalScale : 1.0,
+            opacity: typeof parsedHud.opacity === 'number' ? parsedHud.opacity : 0.95,
+            items: parsedHud.items && typeof parsedHud.items === 'object' ? parsedHud.items : {},
+          },
+        },
         lifetimeStats: { ...def.lifetimeStats, ...(parsed.lifetimeStats || {}) },
         inventory: Array.isArray(parsed.inventory) ? parsed.inventory : [],
         wallRacks:
@@ -119,15 +142,71 @@ class GameStateManager {
       };
     } catch (_e) {
       this.state = createDefaultState();
+      this.hasSaveFile = false;
     }
   }
 
   save() {
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(this.state));
+      this.hasSaveFile = true;
     } catch (_e) {
       // Ignore storage quota errors
     }
+  }
+
+  startNewGame({ seed = null, difficulty = 'normal', playerName = null } = {}) {
+    const prevSettings = this.state.settings ? JSON.parse(JSON.stringify(this.state.settings)) : createDefaultState().settings;
+    if (playerName && String(playerName).trim()) {
+      prevSettings.playerName = String(playerName).trim().slice(0, 18);
+    }
+    const fresh = createDefaultState();
+    fresh.settings = prevSettings;
+    if (seed && String(seed).trim()) {
+      fresh.worldSeed = String(seed).trim().slice(0, 16);
+    }
+    if (difficulty === 'relaxed') {
+      fresh.gold = 450;
+      fresh.ores.dong = 6;
+      fresh.ores.sat_non = 4;
+      fresh.exploration.glowsticks = 2;
+    } else if (difficulty === 'hardcore') {
+      fresh.gold = 60;
+      fresh.ores.dong = 1;
+      fresh.ores.sat_non = 0;
+      fresh.debtRemaining = 15000;
+    }
+    this.state = fresh;
+    this.sessionMinedOres = {};
+    this.save();
+    this.emit();
+    return this.state;
+  }
+
+  updateHudLayoutItem(hudId, patch) {
+    if (!this.state.settings.hudLayout) {
+      this.state.settings.hudLayout = { globalScale: 1.0, opacity: 0.95, items: {} };
+    }
+    if (!this.state.settings.hudLayout.items) {
+      this.state.settings.hudLayout.items = {};
+    }
+    const prev = this.state.settings.hudLayout.items[hudId] || {};
+    this.state.settings.hudLayout.items[hudId] = { ...prev, ...patch };
+    this.save();
+  }
+
+  resetHudLayout(hudId = null) {
+    if (!this.state.settings.hudLayout) {
+      this.state.settings.hudLayout = { globalScale: 1.0, opacity: 0.95, items: {} };
+    }
+    if (hudId) {
+      if (this.state.settings.hudLayout.items) {
+        delete this.state.settings.hudLayout.items[hudId];
+      }
+    } else {
+      this.state.settings.hudLayout = { globalScale: 1.0, opacity: 0.95, items: {} };
+    }
+    this.save();
   }
 
   resetAll() {

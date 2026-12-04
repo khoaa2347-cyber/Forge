@@ -9,6 +9,7 @@ import {
   createForgedItemMesh,
   createGlowstickMesh,
   createNameplateTexture,
+  createRemoteMinerAvatar,
   createRockMesh,
   createRoughOreNuggetMesh,
   createSignTexture,
@@ -174,6 +175,7 @@ export class GameWorld {
     this.tierStates = new Map();
     this.rocks = [];
     this.workshopDrops = [];
+    this.remotePlayers = new Map();
 
     // Mobile-friendly pooled PointLights for cave features & placed glowsticks (max 6 lights -> 60 FPS)
     this.glowLightPool = [];
@@ -1226,7 +1228,46 @@ export class GameWorld {
     voxelGroup.traverse((o) => {
       if (o.material) o.material.isSharedBlockMat = true;
     });
+    voxelGroup.updateMatrixWorld(true);
     rootGroup.add(voxelGroup);
+
+    // Sample exact polygonal cave floor Y across a footprint so props never hover on ridges or slopes
+    const downRay = new THREE.Raycaster();
+    const downDir = new THREE.Vector3(0, -1, 0);
+    const rayOrigin = new THREE.Vector3();
+    const sampleMeshFloorY = (wx, wz, approxY, radius = 0.6, sink = 0.08) => {
+      const offsets =
+        radius > 0
+          ? [
+              [0, 0],
+              [radius, 0],
+              [-radius, 0],
+              [0, radius],
+              [0, -radius],
+            ]
+          : [[0, 0]];
+      let centerY = null;
+      let minEdgeY = Infinity;
+      for (let i = 0; i < offsets.length; i++) {
+        const [ox, oz] = offsets[i];
+        rayOrigin.set(wx + ox, approxY + 1.85, wz + oz);
+        downRay.set(rayOrigin, downDir);
+        downRay.near = 0.05;
+        downRay.far = 4.6;
+        const hits = downRay.intersectObject(voxelGroup, true);
+        const floorHit = hits.find((h) => h.face && h.face.normal.y > 0.15);
+        if (floorHit) {
+          if (i === 0) centerY = floorHit.point.y;
+          if (floorHit.point.y < minEdgeY) minEdgeY = floorHit.point.y;
+        }
+      }
+      if (centerY !== null && Number.isFinite(minEdgeY)) {
+        return Math.min(centerY, minEdgeY + 0.12) - sink;
+      }
+      if (centerY !== null) return centerY - sink;
+      if (Number.isFinite(minEdgeY)) return minEdgeY - sink;
+      return approxY - sink;
+    };
 
     for (const st of caveData.stalactites) {
       const colHex = tierNum >= 4 ? '#333640' : tierNum === 2 ? '#8B7973' : '#636873';
@@ -1236,6 +1277,8 @@ export class GameWorld {
     }
 
     for (const g of caveData.geodes) {
+      const approxY = getCaveFloorYAtWorld(caveData, g.world.x, g.world.z);
+      g.world.y = sampleMeshFloorY(g.world.x, g.world.z, approxY, 0.36, 0.05);
       const cluster = createAmethystClusterMesh();
       cluster.position.set(g.world.x, g.world.y, g.world.z);
       rootGroup.add(cluster);
@@ -1244,6 +1287,8 @@ export class GameWorld {
     const chests = [];
     for (const ch of caveData.chests) {
       const alreadyOpened = gameState.isChestOpened(tierNum, ch.ix, ch.iz);
+      const approxY = getCaveFloorYAtWorld(caveData, ch.world.x, ch.world.z);
+      ch.world.y = sampleMeshFloorY(ch.world.x, ch.world.z, approxY, 0.35, 0.02);
       const mesh = createTreasureChestMesh(alreadyOpened);
       mesh.position.set(ch.world.x, ch.world.y, ch.world.z);
       rootGroup.add(mesh);
@@ -1267,6 +1312,7 @@ export class GameWorld {
 
     const rocks = [];
     caveData.oreSpots.forEach((spot, idx) => {
+      spot.y = sampleMeshFloorY(spot.x, spot.z, spot.y, 0.72, 0.08);
       const group = createRockMesh(tierCfg, idx + tierNum * 13);
       group.position.set(spot.x, spot.y, spot.z);
       rootGroup.add(group);
@@ -1771,6 +1817,56 @@ export class GameWorld {
     return { broken: false, drops: [] };
   }
 
+  setRemotePlayerState(peerId, data) {
+    if (!peerId || !data) return;
+    let entry = this.remotePlayers.get(peerId);
+    if (!entry) {
+      const mesh = createRemoteMinerAvatar(data.name || 'Đồng Đội');
+      this.scene.add(mesh);
+      entry = {
+        id: peerId,
+        mesh,
+        targetPos: new THREE.Vector3(data.x || 0, Math.max(0, (data.y || 1.65) - 1.65), data.z || 3.6),
+        targetYaw: data.yaw || 0,
+        inMine: Boolean(data.inMine),
+        tier: Number(data.tier) || 1,
+        swingSeq: Number(data.swingSeq) || 0,
+        swingAnim: 0,
+        walkPhase: 0,
+        name: data.name || 'Đồng Đội',
+      };
+      mesh.position.copy(entry.targetPos);
+      this.remotePlayers.set(peerId, entry);
+    } else {
+      if (data.name && data.name !== entry.name) {
+        entry.name = data.name;
+        entry.mesh.userData.setName?.(data.name);
+      }
+      entry.targetPos.set(data.x || 0, Math.max(0, (data.y || 1.65) - 1.65), data.z || 3.6);
+      entry.targetYaw = data.yaw || 0;
+      entry.inMine = Boolean(data.inMine);
+      entry.tier = Number(data.tier) || 1;
+      if ((Number(data.swingSeq) || 0) > entry.swingSeq) {
+        entry.swingSeq = Number(data.swingSeq);
+        entry.swingAnim = 0.28;
+      }
+    }
+  }
+
+  removeRemotePlayer(peerId) {
+    const entry = this.remotePlayers.get(peerId);
+    if (!entry) return;
+    this.scene.remove(entry.mesh);
+    this.remotePlayers.delete(peerId);
+  }
+
+  applyRemoteRockDamage(tierNum, rockIndex, damage) {
+    const ts = this._getOrBuildTierState(tierNum);
+    const rock = ts?.rocks?.[rockIndex];
+    if (!rock || !rock.alive) return;
+    this.damageRock(rock, damage, rock.basePos.clone().add(new THREE.Vector3(0, 0.7, 0)));
+  }
+
   _updateWorkshopDoor(dt, playerPos) {
     const door = this.workshopDoor;
     if (!door.group || !playerPos || this.inMine) return;
@@ -1992,6 +2088,35 @@ export class GameWorld {
     if (!this.inMine) {
       this._updateWorkshopDoor(dt, playerPos);
       this._updateWorkshopAnimationsAndVFX(dt, elapsed, playerPos);
+    }
+
+    // Animate remote multiplayer miners
+    for (const rp of this.remotePlayers.values()) {
+      const sameZone = this.inMine ? rp.inMine && rp.tier === this.activeTier : !rp.inMine;
+      rp.mesh.visible = sameZone;
+      if (!sameZone) continue;
+
+      const moveDist = rp.mesh.position.distanceTo(rp.targetPos);
+      rp.mesh.position.lerp(rp.targetPos, Math.min(1, dt * 12));
+      const dyaw = Math.atan2(Math.sin(rp.targetYaw - rp.mesh.rotation.y), Math.cos(rp.targetYaw - rp.mesh.rotation.y));
+      rp.mesh.rotation.y += dyaw * Math.min(1, dt * 12);
+
+      if (moveDist > 0.03) {
+        rp.walkPhase += dt * 11;
+      }
+      const legSwing = moveDist > 0.03 ? Math.sin(rp.walkPhase) * 0.45 : 0;
+      if (rp.mesh.userData.legL) rp.mesh.userData.legL.rotation.x = legSwing;
+      if (rp.mesh.userData.legR) rp.mesh.userData.legR.rotation.x = -legSwing;
+
+      if (rp.swingAnim > 0) {
+        rp.swingAnim = Math.max(0, rp.swingAnim - dt);
+        const prog = Math.sin((1 - rp.swingAnim / 0.28) * Math.PI);
+        if (rp.mesh.userData.rightArmPivot) {
+          rp.mesh.userData.rightArmPivot.rotation.x = -prog * 1.4;
+        }
+      } else if (rp.mesh.userData.rightArmPivot) {
+        rp.mesh.userData.rightArmPivot.rotation.x = -legSwing * 0.35;
+      }
     }
 
     // Animate Elevator sliding double doors & shaft motion strips

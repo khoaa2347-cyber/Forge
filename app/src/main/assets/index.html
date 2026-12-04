@@ -19,11 +19,20 @@
       <div class="hud-pill debt">📜 <span id="hud-debt">Nợ: 10,000 G</span></div>
       <div class="hud-pill zone"><span id="hud-zone">🔥 Xưởng Rèn</span></div>
       <div class="hud-pill seed">🌱 <span id="hud-seed">#000000</span></div>
+      <button class="hud-pill mp-pill hidden" id="hud-mp-badge" aria-label="Trạng thái chơi mạng">
+        🌐 <span id="hud-mp-text">Phòng: 1</span>
+      </button>
     </div>
     <div class="hud-group">
       <div class="hud-pill"><span id="hud-tool-label">⛏️ Cuốc Đào</span></div>
-      <button class="hud-btn" id="btn-open-bag" aria-label="Mở Túi Đồ">🎒 Túi Đồ</button>
-      <button class="hud-btn" id="btn-open-settings" aria-label="Mở Cài Đặt">⚙️ Cài Đặt</button>
+      <button class="hud-btn hud-btn-bag" id="btn-open-bag" data-hud-id="bag" aria-label="Mở Balo">
+        <span class="hud-icon icon-bag" aria-hidden="true"></span>
+        <span id="bag-btn-label">Balo</span>
+      </button>
+      <button class="hud-btn hud-btn-settings" id="btn-open-settings" data-hud-id="settings" aria-label="Mở Cài Đặt">
+        <span class="hud-icon icon-settings" aria-hidden="true"></span>
+        <span class="hud-btn-label">Cài Đặt</span>
+      </button>
     </div>
   </header>
 
@@ -76,19 +85,114 @@
   <!-- Mobile Touch Controls -->
   <div id="touch-controls">
     <div id="touch-joy-zone">
-      <div id="joy-base">
+      <div id="joy-base" data-hud-id="joy">
         <div id="joy-knob"></div>
       </div>
     </div>
     <div id="touch-look-zone"></div>
     <div id="action-pad">
-      <button class="act-btn throw hidden" id="btn-throw-item" aria-label="Ném hoặc thả vật phẩm đang cầm">🎯<span>Ném / Thả</span></button>
-      <button class="act-btn hidden" id="btn-swap-left" aria-label="Đổi tay trái">🤛<span>Đổi Trái</span></button>
-      <button class="act-btn cyan-btn hidden" id="btn-use-left" aria-label="Cắm hoặc ném gậy sáng">🪄<span>Ném Gậy</span></button>
-      <button class="act-btn" id="btn-swap-tool" aria-label="Đổi công cụ">🔄<span>Đổi Tay</span></button>
-      <button class="act-btn interact" id="btn-interact" aria-label="Tương tác">✋<span>[E] Dùng</span></button>
-      <button class="act-btn" id="btn-sprint" aria-label="Chạy nhanh">⚡<span>Chạy</span></button>
-      <button class="act-btn primary" id="btn-mine" aria-label="Đập hoặc đào">⛏️<span>ĐẬP</span></button>
+      <button class="act-btn act-btn-throw hidden" id="btn-throw-item" data-hud-id="throw" aria-label="Ném hoặc thả vật phẩm đang cầm">
+        <span class="hud-mini-glyph">🎯</span>
+        <span>Ném</span>
+      </button>
+      <button class="act-btn act-btn-swapleft hidden" id="btn-swap-left" data-hud-id="swap_left" aria-label="Đổi tay trái">
+        <span class="hud-mini-glyph">🤛</span>
+        <span>Tay Trái</span>
+      </button>
+      <button class="act-btn act-btn-use" id="btn-use-item" data-hud-id="use" aria-label="Dùng đồ">
+        <span class="hud-icon icon-use" aria-hidden="true"></span>
+        <span id="use-btn-label">Dùng Đồ</span>
+      </button>
+      <button class="act-btn act-btn-swap" id="btn-swap-tool" data-hud-id="swap" aria-label="Đổi trang bị">
+        <span class="hud-icon icon-swap" aria-hidden="true"></span>
+        <span>Đổi Đồ</span>
+      </button>
+      <button class="act-btn act-btn-interact interact" id="btn-interact" data-hud-id="interact" aria-label="Tương tác">
+        <span class="hud-icon icon-interact" aria-hidden="true"></span>
+        <span>Tương Tác</span>
+      </button>
+      <button class="act-btn act-btn-sprint" id="btn-sprint" data-hud-id="sprint" aria-label="Đi bộ hoặc chạy nhanh">
+        <span class="hud-icon icon-walk" id="sprint-icon" aria-hidden="true"></span>
+        <span id="sprint-label">Đi Bộ</span>
+      </button>
+      <button class="act-btn act-btn-mine primary" id="btn-mine" data-hud-id="mine" aria-label="Đào hoặc đập">
+        <span class="hud-icon icon-mine" aria-hidden="true"></span>
+        <span>ĐÀO</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- HUD Layout Customizer Floating Toolbar -->
+  <div id="hud-editor-overlay" class="hidden">
+    <div class="hud-editor-bar">
+      <div class="hud-editor-info">
+        <strong>📐 Tùy Chỉnh Vị Trí &amp; Cỡ Nút</strong>
+        <span id="hud-editor-selected">Chạm &amp; kéo nút bất kỳ trên màn hình</span>
+      </div>
+      <div class="hud-editor-controls">
+        <label class="hud-editor-slider-wrap">
+          <span>Cỡ: <strong id="hud-editor-scale-val">100%</strong></span>
+          <input type="range" id="hud-editor-scale" min="0.7" max="1.6" step="0.05" value="1.0" />
+        </label>
+        <button class="small-btn" id="btn-hud-reset-one">↺ Đặt Lại Nút</button>
+        <button class="small-btn danger" id="btn-hud-reset-all">Mặc Định Hết</button>
+        <button class="small-btn green" id="btn-hud-save-exit">✓ Lưu &amp; Thoát</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Outside-Game Main Menu (Atmospheric Dark Forge Title Screen) -->
+  <div id="main-menu-overlay" class="main-menu-overlay">
+    <div class="menu-embers" aria-hidden="true">
+      <span></span><span></span><span></span><span></span><span></span>
+      <span></span><span></span><span></span><span></span><span></span>
+    </div>
+    <div class="main-menu-vignette"></div>
+
+    <div class="main-menu-stage" id="main-menu-stage">
+      <div class="title-stack">
+        <div class="game-title-crimson">THỢ RÈN</div>
+        <div class="game-subtitle-gold">HẦM MỎ 3D</div>
+        <div class="title-brush-ribbon" id="menu-version-ribbon">PHIÊN BẢN XƯỞNG RÈN CỔ ĐIỂN</div>
+
+        <nav class="main-menu-nav" aria-label="Menu chính">
+          <button class="ornate-menu-btn selected" id="menu-btn-new">
+            <span class="filigree left" aria-hidden="true"></span>
+            <span class="ornate-label">CHƠI MỚI</span>
+            <span class="filigree right" aria-hidden="true"></span>
+          </button>
+          <button class="ornate-menu-btn" id="menu-btn-continue">
+            <span class="filigree left" aria-hidden="true"></span>
+            <span class="ornate-label">TIẾP TỤC</span>
+            <span class="filigree right" aria-hidden="true"></span>
+          </button>
+          <button class="ornate-menu-btn" id="menu-btn-multi">
+            <span class="filigree left" aria-hidden="true"></span>
+            <span class="ornate-label">CHƠI MẠNG</span>
+            <span class="filigree right" aria-hidden="true"></span>
+          </button>
+        </nav>
+
+        <div class="menu-bottom-hints">
+          <span>◈ Chạm chọn chế độ</span>
+          <span>◆ Kéo để ngắm xưởng rèn</span>
+        </div>
+        <div class="menu-copyright" id="menu-save-hint">Xưởng Rèn Hầm Mỏ 3D • Dữ liệu lưu cục bộ trên máy</div>
+      </div>
+    </div>
+
+    <!-- Main Menu Sub-Screen Panel (New Play / Continue / Multiplayer) -->
+    <div id="menu-subpanel" class="menu-subpanel hidden">
+      <div class="rpg-window">
+        <div class="rpg-window-header">
+          <div class="rpg-window-brand">
+            <span class="rpg-brand-kicker">THỢ RÈN HẦM MỎ 3D</span>
+            <h2 id="menu-sub-title">TÙY CHỌN</h2>
+          </div>
+          <button class="rpg-back-btn" id="btn-menu-sub-back">✕ Quay Lại</button>
+        </div>
+        <div class="rpg-window-body" id="menu-sub-body"></div>
+      </div>
     </div>
   </div>
 
@@ -96,7 +200,7 @@
   <div id="forge-modal" class="modal-backdrop hidden">
     <div class="modal-card">
       <div class="modal-header">
-        <h2 id="forge-step-title">🔥 Lò Rèn 6 Bước — The Forge</h2>
+        <h2 id="forge-step-title">🔥 Lò Rèn 6 Bước — Xưởng Cổ Điển</h2>
         <button class="close-btn" id="btn-close-forge" aria-label="Đóng">✕</button>
       </div>
       <div id="forge-progress-bar" class="forge-progress-bar"></div>
@@ -120,7 +224,7 @@
     </div>
   </div>
 
-  <!-- Generic Modal (Debt & Exploration Shop, Upgrades, Wall Rack, Elevator Map, Bag) -->
+  <!-- Generic Modal (Debt & Exploration Shop, Upgrades, Wall Rack, Elevator Map, Bag, MP Room) -->
   <div id="generic-modal" class="modal-backdrop hidden">
     <div class="modal-card">
       <div class="modal-header">
@@ -131,36 +235,57 @@
     </div>
   </div>
 
-  <!-- Settings Modal -->
+  <!-- Dark RPG Settings Modal (3-Column Witcher 3 / Wukong / Wuthering Waves Hybrid) -->
   <div id="settings-modal" class="modal-backdrop hidden">
-    <div class="modal-card compact">
-      <div class="modal-header">
-        <h2>⚙️ Cài Đặt Hệ Thống</h2>
-        <button class="close-btn" id="btn-close-settings" aria-label="Đóng">✕</button>
-      </div>
-      <div class="modal-body">
-        <div class="settings-grid">
-          <div class="settings-col">
-            <div class="settings-row">
-              <label for="set-fov">Góc Nhìn FOV (60° - 110°): <span id="set-fov-val">75°</span></label>
-              <input type="range" id="set-fov" min="60" max="110" step="1" value="75" />
-            </div>
-            <div class="settings-row">
-              <label for="set-sens">Độ Nhạy Xoay Camera: <span id="set-sens-val">1.0x</span></label>
-              <input type="range" id="set-sens" min="0.3" max="3.0" step="0.1" value="1.0" />
-            </div>
-            <div class="settings-row">
-              <div>🌱 World Seed: <strong id="set-seed-val" style="color:#6ee7b7">#000000</strong></div>
-              <button class="small-btn green" id="btn-new-seed">🎲 Tạo Mỏ Mới (New Seed)</button>
-            </div>
-          </div>
-          <div class="settings-col">
-            <button class="big-action-btn cyan" id="btn-toggle-fullscreen">📺 Toàn Màn Hình: BẬT</button>
-            <button class="small-btn" id="btn-toggle-sound">🔊 Âm Thanh: BẬT</button>
-            <button class="small-btn" id="btn-toggle-touch">🎮 Nút Cảm Ứng: HIỆN</button>
-            <button class="small-btn danger" id="btn-reset-data">🗑️ Đặt Lại Toàn Bộ Dữ Liệu</button>
-          </div>
+    <div class="rpg-window settings-rpg-window">
+      <div class="rpg-window-header">
+        <div class="rpg-window-brand">
+          <span class="rpg-brand-kicker">HỆ THỐNG</span>
+          <h2>CÀI ĐẶT TRÒ CHƠI</h2>
         </div>
+        <div class="rpg-header-meta">
+          <span class="rpg-meta-seed" id="set-header-seed">Seed #000000</span>
+          <button class="rpg-back-btn" id="btn-close-settings" aria-label="Đóng">✕ Quay Lại</button>
+        </div>
+      </div>
+
+      <div class="rpg-settings-shell">
+        <aside class="rpg-cat-rail" id="settings-cat-rail" aria-label="Danh mục cài đặt">
+          <button class="rpg-cat-btn active" data-set-cat="display">
+            <span class="cat-icon">🖥️</span>
+            <span>Hiển Thị</span>
+          </button>
+          <button class="rpg-cat-btn" data-set-cat="controls">
+            <span class="cat-icon">🎮</span>
+            <span>Điều Khiển</span>
+          </button>
+          <button class="rpg-cat-btn" data-set-cat="audio">
+            <span class="cat-icon">🔊</span>
+            <span>Âm Thanh</span>
+          </button>
+          <button class="rpg-cat-btn" data-set-cat="hud">
+            <span class="cat-icon">📐</span>
+            <span>Bố Cục Nút</span>
+          </button>
+          <button class="rpg-cat-btn" data-set-cat="system">
+            <span class="cat-icon">⚒️</span>
+            <span>Hồ Sơ &amp; Mỏ</span>
+          </button>
+        </aside>
+
+        <section class="rpg-options-col" id="settings-options-list"></section>
+
+        <aside class="rpg-desc-col" id="settings-desc-pane">
+          <div class="rpg-load-box" id="settings-gpu-load">
+            <span>Tải Đồ Họa: <strong id="gpu-load-label">Cao</strong></span>
+            <div class="rpg-load-segments" id="gpu-load-bars">
+              <i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i></i>
+            </div>
+          </div>
+          <h3 id="set-desc-title">Cài Đặt Hệ Thống</h3>
+          <p id="set-desc-body">Chạm vào từng mục bên trái để tùy chỉnh hiển thị, độ nhạy xoay camera, âm thanh và bố cục vị trí các nút điều khiển.</p>
+          <div class="rpg-desc-value" id="set-desc-val"></div>
+        </aside>
       </div>
     </div>
   </div>

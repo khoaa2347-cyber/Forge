@@ -28,7 +28,9 @@ export class FPSController {
     this.joyInput = { x: 0, y: 0 }; // -1..1
     this.sprinting = false;
     this.modalOpen = false;
+    this.mainMenuActive = false;
     this.elevatorRiding = false;
+    this.hudEditing = false;
 
     // Survival & Exploration state
     this.oxygenRemaining = gameState.getMaxOxygenSec();
@@ -65,6 +67,7 @@ export class FPSController {
     this.swingTimer = 0;
     this.swingDuration = 0.28;
     this.swingCooldown = 0;
+    this.swingSeq = 0;
     this.bobPhase = 0;
     this.stepTimer = 0;
 
@@ -75,6 +78,37 @@ export class FPSController {
     this.refreshViewmodel();
     this.refreshLeftHandViewmodel();
     this._bindEvents();
+  }
+
+  _isInputBlocked() {
+    return this.modalOpen || this.mainMenuActive || this.hudEditing;
+  }
+
+  setMainMenuActive(active) {
+    this.mainMenuActive = Boolean(active);
+    this.viewmodelRoot.visible = !this.mainMenuActive;
+    if (this.mainMenuActive && document.pointerLockElement) {
+      document.exitPointerLock();
+    }
+    this.joyInput.x = 0;
+    this.joyInput.y = 0;
+    this.joyTouchId = null;
+    this.lookTouchId = null;
+    this.keys = {};
+  }
+
+  setHudEditing(editing) {
+    this.hudEditing = Boolean(editing);
+    this.joyInput.x = 0;
+    this.joyInput.y = 0;
+    this.joyTouchId = null;
+    this.lookTouchId = null;
+    this.keys = {};
+  }
+
+  setSprinting(val) {
+    this.sprinting = Boolean(val);
+    this.callbacks.onSprintChanged?.(this.sprinting);
   }
 
   setModalOpen(open) {
@@ -137,14 +171,19 @@ export class FPSController {
     while (this.leftHandNode.children.length > 0) {
       this.leftHandNode.remove(this.leftHandNode.children[0]);
     }
-    const ex = gameState.state.exploration;
+    const st = gameState.state;
+    const ex = st.exploration;
     const item = ex.leftHandItem;
 
-    // Only visibly hold Oil Lantern / Glowstick when player owns them (and especially inside mine or manually selected)
+    // Never show duplicate unique Oil Lantern (or duplicate empty glowstick) when it is already held in right hand
+    const rightHoldingLantern = st.heldTool === 'consumable' && st.heldConsumableId === 'lantern';
+    if (item === 'lantern' && rightHoldingLantern) {
+      return;
+    }
+
     const shouldHold =
-      this.world.inMine
-        ? (item === 'lantern' && ex.hasLantern) || (item === 'glowstick' && ex.glowsticks > 0)
-        : (item === 'glowstick' && ex.glowsticks > 0) || (item === 'lantern' && ex.hasLantern);
+      (item === 'lantern' && ex.hasLantern) ||
+      (item === 'glowstick' && ex.glowsticks > 0);
 
     if (!shouldHold) {
       this.leftHandLight.intensity = 0;
@@ -173,7 +212,7 @@ export class FPSController {
   }
 
   useLeftHand() {
-    if (this.modalOpen || this.elevatorRiding) return false;
+    if (this._isInputBlocked() || this.elevatorRiding) return false;
     const ex = gameState.state.exploration;
     if (ex.leftHandItem !== 'glowstick' || ex.glowsticks <= 0) {
       return false;
@@ -215,8 +254,90 @@ export class FPSController {
     return true;
   }
 
+  useActiveItem() {
+    if (this._isInputBlocked() || this.elevatorRiding) return false;
+    const st = gameState.state;
+    const ex = st.exploration;
+
+    // 1. Right-hand Oil Bottle -> pour into lantern
+    if (st.heldTool === 'consumable' && st.heldConsumableId === 'oil_bottle') {
+      const res = gameState.useOilBottle(true);
+      if (res.ok) {
+        sound.playLanternClick();
+        this.refreshViewmodel();
+        this.refreshLeftHandViewmodel();
+        this.callbacks.onToolChanged?.();
+        this.callbacks.onToast?.('🛢️ Đã đổ thêm +3 phút dầu cho Đèn Dầu!', '#FBBF24');
+        return true;
+      }
+      this.callbacks.onToast?.(res.reason || 'Không thể dùng chai dầu.', '#F87171');
+      return false;
+    }
+
+    // 2. Right-hand Glowstick -> throw/plant glowstick
+    if (st.heldTool === 'consumable' && st.heldConsumableId === 'glowstick') {
+      if (!this.world.inMine) {
+        this.callbacks.onToast?.('Hãy xuống Hầm Mỏ để cắm hoặc ném Gậy Phát Sáng!', '#38BDF8');
+        return false;
+      }
+      const dir = new THREE.Vector3();
+      this.camera.getWorldDirection(dir);
+      const startPos = this.camera.position.clone().addScaledVector(dir, 0.55);
+      startPos.y -= 0.15;
+      const throwVel = dir.clone().multiplyScalar(11.5);
+      throwVel.y += 2.6;
+      this.world.spawnGlowstickInWorld(startPos, throwVel, false);
+      sound.playGlowstickThrow();
+      window.AndroidBridge?.vibrate?.(20, 120);
+      st.heldConsumableId = null;
+      st.heldTool = 'pickaxe';
+      gameState.save();
+      this.refreshViewmodel();
+      this.refreshLeftHandViewmodel();
+      this.callbacks.onToolChanged?.();
+      this.callbacks.onToast?.('🪄 Đã ném Gậy Phát Sáng!', '#22D3EE');
+      return true;
+    }
+
+    // 3. Left-hand active Glowstick -> throw/plant
+    if (ex.leftHandItem === 'glowstick' && ex.glowsticks > 0) {
+      return this.useLeftHand();
+    }
+
+    // 4. Oil bottle in bag while lantern is owned -> quick refill!
+    if ((ex.oilBottles || 0) > 0 && ex.hasLantern) {
+      const res = gameState.useOilBottle(false);
+      if (res.ok) {
+        sound.playLanternClick();
+        this.refreshLeftHandViewmodel();
+        this.callbacks.onToolChanged?.();
+        this.callbacks.onToast?.('🛢️ Đã dùng 1 Chai Dầu trong Balo (+3 phút đèn)!', '#FBBF24');
+        return true;
+      }
+      this.callbacks.onToast?.(res.reason || 'Đèn Dầu đang đầy.', '#FBBF24');
+      return false;
+    }
+
+    // 5. Fallback glowstick from bag if available in mine
+    if (ex.glowsticks > 0 && this.world.inMine) {
+      ex.leftHandItem = 'glowstick';
+      return this.useLeftHand();
+    }
+
+    if (ex.hasLantern) {
+      const rem = Math.ceil(ex.lanternFuelSec || 0);
+      const mm = Math.floor(rem / 60);
+      const ss = String(rem % 60).padStart(2, '0');
+      this.callbacks.onToast?.(`🏮 Đèn Dầu còn ${mm}:${ss}. Mua thêm Chai Dầu hoặc Gậy Sáng ở Ông Chủ Nợ!`, '#38BDF8');
+      return false;
+    }
+
+    this.callbacks.onToast?.('🎒 Chưa có vật phẩm tiêu hao (Chai Dầu / Gậy Sáng)!', '#94A3B8');
+    return false;
+  }
+
   throwHeldItem() {
-    if (this.modalOpen || this.elevatorRiding) return false;
+    if (this._isInputBlocked() || this.elevatorRiding) return false;
     const payload = gameState.consumeHeldForThrow();
     if (!payload) {
       this.callbacks.onToast?.('Hãy cầm Quặng, Vật Phẩm hoặc Trang Bị trên tay để ném!', '#94A3B8');
@@ -246,7 +367,7 @@ export class FPSController {
 
   _bindEvents() {
     window.addEventListener('keydown', (e) => {
-      if (this.modalOpen) return;
+      if (this._isInputBlocked()) return;
       this.keys[e.code] = true;
       if (e.code === 'KeyE') {
         this.triggerInteract();
@@ -257,17 +378,22 @@ export class FPSController {
       } else if (e.code === 'KeyF') {
         this.swapLeftHand();
       } else if (e.code === 'KeyG') {
-        this.useLeftHand();
+        this.useActiveItem();
       } else if (e.code === 'KeyX') {
         this.throwHeldItem();
+      } else if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
+        this.callbacks.onSprintChanged?.(true);
       }
     });
     window.addEventListener('keyup', (e) => {
       this.keys[e.code] = false;
+      if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
+        this.callbacks.onSprintChanged?.(this.sprinting);
+      }
     });
 
     this.domElement.addEventListener('click', () => {
-      if (this.modalOpen) return;
+      if (this._isInputBlocked()) return;
       sound.init();
       if (window.matchMedia('(pointer: fine)').matches && !document.pointerLockElement) {
         this.domElement.requestPointerLock?.();
@@ -275,7 +401,7 @@ export class FPSController {
     });
 
     window.addEventListener('mousemove', (e) => {
-      if (this.modalOpen) return;
+      if (this._isInputBlocked()) return;
       if (document.pointerLockElement === this.domElement) {
         const sens = 0.0022 * (gameState.state.settings.sensitivity || 1);
         this.yaw -= e.movementX * sens;
@@ -284,10 +410,10 @@ export class FPSController {
     });
 
     window.addEventListener('mousedown', (e) => {
-      if (this.modalOpen) return;
+      if (this._isInputBlocked()) return;
       if (document.pointerLockElement === this.domElement) {
         if (e.button === 0) this.triggerPrimaryAction();
-        else if (e.button === 2) this.useLeftHand();
+        else if (e.button === 2) this.useActiveItem();
       }
     });
 
@@ -315,36 +441,30 @@ export class FPSController {
         this.joyInput.y = ky / maxR;
       };
 
-      joyZone.addEventListener(
-        'touchstart',
-        (e) => {
-          if (this.modalOpen) return;
-          e.preventDefault();
-          sound.init();
-          if (this.joyTouchId === null && e.changedTouches.length > 0) {
-            const t = e.changedTouches[0];
-            this.joyTouchId = t.identifier;
-            const rect = joyBase.getBoundingClientRect();
-            this.joyOrigin = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+      const startJoy = (e) => {
+        if (this._isInputBlocked()) return;
+        e.preventDefault();
+        e.stopPropagation();
+        sound.init();
+        if (this.joyTouchId === null && e.changedTouches.length > 0) {
+          const t = e.changedTouches[0];
+          this.joyTouchId = t.identifier;
+          const rect = joyBase.getBoundingClientRect();
+          this.joyOrigin = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+          updateJoy(t.clientX, t.clientY);
+        }
+      };
+
+      const moveJoy = (e) => {
+        if (this._isInputBlocked()) return;
+        e.preventDefault();
+        e.stopPropagation();
+        for (const t of e.changedTouches) {
+          if (t.identifier === this.joyTouchId) {
             updateJoy(t.clientX, t.clientY);
           }
-        },
-        { passive: false }
-      );
-
-      joyZone.addEventListener(
-        'touchmove',
-        (e) => {
-          if (this.modalOpen) return;
-          e.preventDefault();
-          for (const t of e.changedTouches) {
-            if (t.identifier === this.joyTouchId) {
-              updateJoy(t.clientX, t.clientY);
-            }
-          }
-        },
-        { passive: false }
-      );
+        }
+      };
 
       const endJoy = (e) => {
         for (const t of e.changedTouches) {
@@ -356,15 +476,24 @@ export class FPSController {
           }
         }
       };
+
+      joyZone.addEventListener('touchstart', startJoy, { passive: false });
+      joyZone.addEventListener('touchmove', moveJoy, { passive: false });
       joyZone.addEventListener('touchend', endJoy);
       joyZone.addEventListener('touchcancel', endJoy);
+
+      // Bind directly on joyBase too so relocating joystick anywhere on screen still works cleanly
+      joyBase.addEventListener('touchstart', startJoy, { passive: false });
+      joyBase.addEventListener('touchmove', moveJoy, { passive: false });
+      joyBase.addEventListener('touchend', endJoy);
+      joyBase.addEventListener('touchcancel', endJoy);
     }
 
     if (lookZone) {
       lookZone.addEventListener(
         'touchstart',
         (e) => {
-          if (this.modalOpen) return;
+          if (this._isInputBlocked()) return;
           e.preventDefault();
           sound.init();
           if (this.lookTouchId === null && e.changedTouches.length > 0) {
@@ -379,7 +508,7 @@ export class FPSController {
       lookZone.addEventListener(
         'touchmove',
         (e) => {
-          if (this.modalOpen) return;
+          if (this._isInputBlocked()) return;
           e.preventDefault();
           const sens = 0.0046 * (gameState.state.settings.sensitivity || 1);
           for (const t of e.changedTouches) {
@@ -408,7 +537,7 @@ export class FPSController {
   }
 
   triggerPrimaryAction() {
-    if (this.modalOpen || this.swingCooldown > 0) return;
+    if (this._isInputBlocked() || this.swingCooldown > 0) return;
     sound.init();
 
     // Right-hand Oil Bottle refill use
@@ -430,6 +559,7 @@ export class FPSController {
     this.swingCooldown = cooldownSec;
     this.swingDuration = Math.min(0.3, cooldownSec * 0.9);
     this.swingTimer = this.swingDuration;
+    this.swingSeq += 1;
 
     const isWeapon = gameState.state.heldTool === 'weapon' && gameState.state.equippedItemId;
     const hitRock = !this.elevatorRiding && this.currentTarget?.type === 'rock';
@@ -455,7 +585,7 @@ export class FPSController {
   }
 
   triggerInteract() {
-    if (this.modalOpen) return;
+    if (this._isInputBlocked()) return;
     if (this.currentTarget && this.currentTarget.type === 'interactable') {
       this.callbacks.onInteract?.(this.currentTarget.interactable);
     }
@@ -464,11 +594,12 @@ export class FPSController {
   update(dt) {
     if (this.swingCooldown > 0) this.swingCooldown = Math.max(0, this.swingCooldown - dt);
     if (this.lavaCooldown > 0) this.lavaCooldown = Math.max(0, this.lavaCooldown - dt);
+    if (this.mainMenuActive) return;
 
     // 1. Movement input (stays unlocked during elevator transit so player walks freely inside cabin!)
     let moveForward = 0;
     let moveRight = 0;
-    if (!this.modalOpen) {
+    if (!this._isInputBlocked()) {
       if (this.keys['KeyW'] || this.keys['ArrowUp']) moveForward += 1;
       if (this.keys['KeyS'] || this.keys['ArrowDown']) moveForward -= 1;
       if (this.keys['KeyD'] || this.keys['ArrowRight']) moveRight += 1;
@@ -622,8 +753,8 @@ export class FPSController {
       this.leftHandLight.intensity = 0;
     }
 
-    // Update lantern core brightness visually when fuel empties
-    this.leftHandNode.traverse((o) => {
+    // Update lantern core brightness visually in whichever hand holds it when fuel empties
+    this.viewmodelRoot.traverse((o) => {
       if (o.isMesh && o.userData.isLanternFlame) {
         const lit = ex.lanternFuelSec > 0;
         o.material.emissiveIntensity = lit ? 1.5 : 0;

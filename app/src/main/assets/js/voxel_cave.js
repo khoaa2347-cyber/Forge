@@ -878,14 +878,14 @@ function buildMineshaftTimbersGroup(beamStructures) {
   });
 
   for (const b of beamStructures) {
-    const hL = Math.max(1.2, b.topY - b.leftY + 0.15);
+    const hL = Math.max(1.4, b.topY - b.leftY + 0.65);
     const postL = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.17, hL, 6), woodMat);
-    postL.position.set(b.leftX, b.leftY + hL * 0.5 - 0.1, b.z);
+    postL.position.set(b.leftX, b.topY - hL * 0.5 + 0.05, b.z);
     postL.rotation.z = -0.04;
 
-    const hR = Math.max(1.2, b.topY - b.rightY + 0.15);
+    const hR = Math.max(1.4, b.topY - b.rightY + 0.65);
     const postR = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.17, hR, 6), woodMat);
-    postR.position.set(b.rightX, b.rightY + hR * 0.5 - 0.1, b.z);
+    postR.position.set(b.rightX, b.topY - hR * 0.5 + 0.05, b.z);
     postR.rotation.z = 0.04;
 
     const span = Math.abs(b.rightX - b.leftX) + 0.45;
@@ -1202,7 +1202,7 @@ export function buildCulledCaveMeshes(caveData) {
         return newIdx;
       };
 
-      const emitTriWithAirWinding = (i0, i1, i2, airDx, airDy, airDz) => {
+      const emitTriWithGradWinding = (i0, i1, i2, gradX, gradY, gradZ) => {
         const ax = pos[i0 * 3];
         const ay = pos[i0 * 3 + 1];
         const az = pos[i0 * 3 + 2];
@@ -1217,8 +1217,8 @@ export function buildCulledCaveMeshes(caveData) {
         const ny = bz * cx - bx * cz;
         const nz = bx * cy - by * cx;
 
-        // Flip winding if triangle normal points into rock rather than open cave air
-        if (nx * airDx + ny * airDy + nz * airDz >= 0) {
+        // Orient triangle normal along scalar gradient (rock < 0 -> cave air > 0)
+        if (nx * gradX + ny * gradY + nz * gradZ >= 0) {
           index.push(i0, i1, i2);
         } else {
           index.push(i0, i2, i1);
@@ -1230,10 +1230,22 @@ export function buildCulledCaveMeshes(caveData) {
         for (let x = xStart; x < xEnd; x++) {
           if (!activeCol[z * NX + x]) continue;
 
-          // Y bounds from lowest floor-2 to highest ceil+2 around this column
-          const cIdx = z * NX + x;
-          const minY = Math.max(0, Math.floor(extFloorHeight[cIdx]) - 3);
-          const maxY = Math.min(NY - 1, Math.ceil(extCeilHeight[cIdx]) + 3);
+          // Compute generous Y bounds across 3x3 neighbors so steep floor/wall transitions never clip cells
+          let localMinF = extFloorHeight[z * NX + x];
+          let localMaxC = extCeilHeight[z * NX + x];
+          for (let dz = -1; dz <= 1; dz++) {
+            const nz = z + dz;
+            if (nz < 0 || nz >= NZ) continue;
+            for (let dx = -1; dx <= 1; dx++) {
+              const nx = x + dx;
+              if (nx < 0 || nx >= NX) continue;
+              const ni = nz * NX + nx;
+              if (extFloorHeight[ni] < localMinF) localMinF = extFloorHeight[ni];
+              if (extCeilHeight[ni] > localMaxC) localMaxC = extCeilHeight[ni];
+            }
+          }
+          const minY = Math.max(0, Math.floor(localMinF) - 4);
+          const maxY = Math.min(NY - 1, Math.ceil(localMaxC) + 4);
 
           const wx0 = ORIGIN_X + x * VOXEL_SIZE;
           const wx1 = wx0 + VOXEL_SIZE;
@@ -1282,43 +1294,69 @@ export function buildCulledCaveMeshes(caveData) {
               }
               if (ins.length === 0 || outs.length === 0) continue;
 
-              // Direction from rock centroid toward air centroid ensures inside-facing normals
-              let airX = 0, airY = 0, airZ = 0, rockX = 0, rockY = 0, rockZ = 0;
-              for (const c of ins) {
-                airX += cornerPos[c][0];
-                airY += cornerPos[c][1];
-                airZ += cornerPos[c][2];
+              // Exact linear scalar gradient inside this tetrahedron ensures zero flipped triangles
+              const p0 = cornerPos[tet[0]];
+              const p1 = cornerPos[tet[1]];
+              const p2 = cornerPos[tet[2]];
+              const p3 = cornerPos[tet[3]];
+              const e1x = p1[0] - p0[0], e1y = p1[1] - p0[1], e1z = p1[2] - p0[2];
+              const e2x = p2[0] - p0[0], e2y = p2[1] - p0[1], e2z = p2[2] - p0[2];
+              const e3x = p3[0] - p0[0], e3y = p3[1] - p0[1], e3z = p3[2] - p0[2];
+
+              const c23x = e2y * e3z - e2z * e3y;
+              const c23y = e2z * e3x - e2x * e3z;
+              const c23z = e2x * e3y - e2y * e3x;
+
+              const c31x = e3y * e1z - e3z * e1y;
+              const c31y = e3z * e1x - e3x * e1z;
+              const c31z = e3x * e1y - e3y * e1x;
+
+              const c12x = e1y * e2z - e1z * e2y;
+              const c12y = e1z * e2x - e1x * e2z;
+              const c12z = e1x * e2y - e1y * e2x;
+
+              const det = e1x * c23x + e1y * c23y + e1z * c23z;
+              const dv1 = cornerVal[tet[1]] - cornerVal[tet[0]];
+              const dv2 = cornerVal[tet[2]] - cornerVal[tet[0]];
+              const dv3 = cornerVal[tet[3]] - cornerVal[tet[0]];
+
+              let dx = (dv1 * c23x + dv2 * c31x + dv3 * c12x) * (det >= 0 ? 1 : -1);
+              let dy = (dv1 * c23y + dv2 * c31y + dv3 * c12y) * (det >= 0 ? 1 : -1);
+              let dz = (dv1 * c23z + dv2 * c31z + dv3 * c12z) * (det >= 0 ? 1 : -1);
+
+              if (dx * dx + dy * dy + dz * dz < 1e-10) {
+                let airX = 0, airY = 0, airZ = 0, rockX = 0, rockY = 0, rockZ = 0;
+                for (const c of ins) {
+                  airX += cornerPos[c][0]; airY += cornerPos[c][1]; airZ += cornerPos[c][2];
+                }
+                for (const c of outs) {
+                  rockX += cornerPos[c][0]; rockY += cornerPos[c][1]; rockZ += cornerPos[c][2];
+                }
+                dx = airX / ins.length - rockX / outs.length;
+                dy = airY / ins.length - rockY / outs.length;
+                dz = airZ / ins.length - rockZ / outs.length;
               }
-              for (const c of outs) {
-                rockX += cornerPos[c][0];
-                rockY += cornerPos[c][1];
-                rockZ += cornerPos[c][2];
-              }
-              const dx = airX / ins.length - rockX / outs.length;
-              const dy = airY / ins.length - rockY / outs.length;
-              const dz = airZ / ins.length - rockZ / outs.length;
 
               if (ins.length === 1) {
                 const a = ins[0];
                 const v0 = getInterpVertex(x, y, z, a, outs[0]);
                 const v1 = getInterpVertex(x, y, z, a, outs[1]);
                 const v2 = getInterpVertex(x, y, z, a, outs[2]);
-                emitTriWithAirWinding(v0, v1, v2, dx, dy, dz);
+                emitTriWithGradWinding(v0, v1, v2, dx, dy, dz);
               } else if (outs.length === 1) {
                 const r = outs[0];
                 const v0 = getInterpVertex(x, y, z, ins[0], r);
                 const v1 = getInterpVertex(x, y, z, ins[1], r);
                 const v2 = getInterpVertex(x, y, z, ins[2], r);
-                emitTriWithAirWinding(v0, v1, v2, dx, dy, dz);
+                emitTriWithGradWinding(v0, v1, v2, dx, dy, dz);
               } else {
-                // 2 air vs 2 rock -> quad split cleanly along shortest diagonal
                 const a0 = ins[0], a1 = ins[1], r0 = outs[0], r1 = outs[1];
                 const v00 = getInterpVertex(x, y, z, a0, r0);
                 const v01 = getInterpVertex(x, y, z, a0, r1);
                 const v10 = getInterpVertex(x, y, z, a1, r0);
                 const v11 = getInterpVertex(x, y, z, a1, r1);
-                emitTriWithAirWinding(v00, v01, v11, dx, dy, dz);
-                emitTriWithAirWinding(v00, v11, v10, dx, dy, dz);
+                emitTriWithGradWinding(v00, v01, v11, dx, dy, dz);
+                emitTriWithGradWinding(v00, v11, v10, dx, dy, dz);
               }
             }
           }
