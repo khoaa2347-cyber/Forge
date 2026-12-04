@@ -145,17 +145,23 @@ function bootGame() {
     onToolChanged: () => gameUI?.refreshHUD(),
     onSprintChanged: (running) => gameUI?.syncSprintButton(running),
     onEnterElevator: () => gameUI?.showToast(`${svgIcon('elevator')} Đã vào thang máy! Ngắm nút tầng trên bảng 3D & bấm [E]`, '#7DD3FC'),
-    onLavaBurn: () => {
-      gameUI?.triggerDangerAlert('NHIỆT DUNG NHAM THIÊU ĐỐT!', 'stinger', 2200);
-      gameUI?.showToast(`${svgIcon('flame')} BỊ BỎNG DUNG NHAM! Đã đẩy về cửa tầng!`, '#EF4444');
+    onLavaBurn: (remHp) => {
+      gameUI?.triggerDangerAlert(`NHIỆT DUNG NHAM THIÊU ĐỐT! (-35 HP • Còn ${Math.ceil(remHp || 0)})`, 'stinger', 2200);
+      gameUI?.showToast(`${svgIcon('flame')} BỊ BỎNG DUNG NHAM! (-35 HP) Đã đẩy về cửa tầng!`, '#EF4444');
     },
     onLowOxygenWarn: (remSec) => {
-      gameUI?.triggerDangerAlert(`NGẠT THỞ — OXY CHỈ CÒN ${Math.max(1, Math.ceil(remSec))}s!`, 'danger', 1450);
+      gameUI?.triggerDangerAlert(
+        remSec <= 0 ? 'CẠN SẠCH OXY — ĐANG MẤT MÁU!' : `NGẠT THỞ — OXY CHỈ CÒN ${Math.max(1, Math.ceil(remSec))}s!`,
+        'danger',
+        1450
+      );
     },
     onLanternOut: () => {
       gameUI?.triggerDangerAlert('NGỌN ĐÈN ĐÃ TẮT... BÓNG TỐI ĐANG NUỐT CHỬNG!', 'stinger', 2600);
     },
     onSuffocate: () => gameUI?.handleSuffocation(),
+    onPlayerCollapse: (cause) => gameUI?.handleCollapse(cause),
+    onVitalsChanged: (hp, maxHp, sta, maxSta, ex) => gameUI?.updateVitalsHUD(hp, maxHp, sta, maxSta, ex),
     onLeftHandChanged: () => gameUI?.refreshHUD(),
     onToast: (msg, color) => gameUI?.showToast(msg, color),
   });

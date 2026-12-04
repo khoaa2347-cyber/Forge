@@ -25,7 +25,13 @@ export class GameUI {
     this.seedEl = document.getElementById('hud-seed');
     this.toolEl = document.getElementById('hud-tool-label');
 
-    // Survival HUD elements
+    // Survival, Vitals & Left-Hand HUD elements
+    this.vitalsGauge = document.getElementById('vitals-gauge');
+    this.hpArcFill = document.getElementById('hp-arc-fill');
+    this.staminaArcFill = document.getElementById('stamina-arc-fill');
+    this.vitalsHpNum = document.getElementById('vitals-hp-num');
+    this._lastVitalsKey = '';
+
     this.survivalHud = document.getElementById('survival-hud');
     this.oxyPill = document.getElementById('oxy-pill');
     this.oxyBarFill = document.getElementById('oxy-bar-fill');
@@ -36,7 +42,9 @@ export class GameUI {
     this.leftHandPill = document.getElementById('lefthand-pill');
     this.leftHandText = document.getElementById('lefthand-text');
 
-    // Mobile action pad & top bag quick-stow buttons
+    // Mobile action pad, 4-slot hotbar & top bag quick-stow buttons
+    this.hotbarEl = document.getElementById('hotbar');
+    this.hotbarSlots = Array.from(document.querySelectorAll('#hotbar .hotbar-slot'));
     this.swapLeftBtn = document.getElementById('btn-swap-left');
     this.useItemBtn = document.getElementById('btn-use-item');
     this.useItemLabel = document.getElementById('use-btn-label');
@@ -122,7 +130,7 @@ export class GameUI {
     this.world.refreshDebtSign();
     this.world.refreshAllWallRacks();
     this.world.applyMineTierVisuals(1);
-    this.controller.refillOxygen();
+    this.controller.resetVitals();
     this.controller.refreshViewmodel();
     this.controller.refreshLeftHandViewmodel();
     this.onFovChange?.(gameState.state.settings.fov);
@@ -189,12 +197,16 @@ export class GameUI {
       this.controller.throwHeldItem();
     });
 
-    document.getElementById('btn-swap-tool')?.addEventListener('click', () => {
-      if (this.menuController?.isEditingHud) return;
-      gameState.cycleHeldTool();
-      this.controller.refreshViewmodel();
-      this.refreshHUD();
-      sound.playUiSelect();
+    this.hotbarSlots.forEach((slotBtn) => {
+      slotBtn.addEventListener('click', () => {
+        if (this.menuController?.isEditingHud) return;
+        const idx = Number(slotBtn.dataset.slot);
+        gameState.selectHotbarSlot(idx);
+        this.controller.refreshViewmodel();
+        this.controller.refreshLeftHandViewmodel();
+        this.refreshHUD();
+        sound.playUiSelect();
+      });
     });
 
     this.swapLeftBtn?.addEventListener('click', () => {
@@ -217,6 +229,84 @@ export class GameUI {
     document.getElementById('touch-controls')?.classList.toggle('hidden', !show);
   }
 
+  updateVitalsHUD(hp, maxHp = 100, stamina = 100, maxStamina = 100, staminaExhausted = false) {
+    const hpPct = Math.max(0, Math.min(100, (hp / Math.max(1, maxHp)) * 100));
+    const staPct = Math.max(0, Math.min(100, (stamina / Math.max(1, maxStamina)) * 100));
+    const hpRound = Math.ceil(hp);
+    const key = `${Math.round(hpPct)}|${Math.round(staPct)}|${hpRound}|${staminaExhausted ? 1 : 0}`;
+    if (key === this._lastVitalsKey) return;
+    this._lastVitalsKey = key;
+
+    if (this.hpArcFill) {
+      this.hpArcFill.style.strokeDashoffset = (100 - hpPct).toFixed(1);
+    }
+    if (this.staminaArcFill) {
+      this.staminaArcFill.style.strokeDashoffset = (100 - staPct).toFixed(1);
+    }
+    if (this.vitalsHpNum) {
+      this.vitalsHpNum.textContent = String(hpRound);
+    }
+    if (this.vitalsGauge) {
+      this.vitalsGauge.classList.toggle('hp-low', hpPct <= 35);
+      this.vitalsGauge.classList.toggle('sta-exhausted', Boolean(staminaExhausted));
+    }
+  }
+
+  renderHotbar() {
+    if (!this.hotbarSlots || this.hotbarSlots.length === 0) return;
+    const st = gameState.state;
+    const slots = st.hotbar || [null, null, null, null];
+    const active = Math.max(0, Math.min(3, st.activeSlot || 0));
+
+    this.hotbarSlots.forEach((btn, idx) => {
+      const entry = slots[idx] || null;
+      btn.classList.toggle('active', idx === active);
+      btn.classList.toggle('empty', !entry);
+
+      let inner = `<span class="hotbar-key">${idx + 1}</span>`;
+      if (!entry) {
+        btn.setAttribute('aria-label', `Ô ${idx + 1}: Trống`);
+        btn.innerHTML = inner;
+        return;
+      }
+
+      if (entry.kind === 'pickaxe') {
+        btn.setAttribute('aria-label', `Ô ${idx + 1}: Cuốc Đào`);
+        inner += `<span class="hotbar-ico" style="color:#fde68a">${svgIcon('pickaxe')}</span>`;
+      } else if (entry.kind === 'hammer') {
+        btn.setAttribute('aria-label', `Ô ${idx + 1}: Búa Rèn`);
+        inner += `<span class="hotbar-ico" style="color:#fdba74">${svgIcon('hammer')}</span>`;
+      } else if (entry.kind === 'weapon') {
+        const it = st.inventory.find((i) => i.id === entry.itemId);
+        const icoName = it?.category === 'armor' ? 'shield' : 'sword';
+        btn.setAttribute('aria-label', `Ô ${idx + 1}: ${it?.name || 'Trang Bị'}`);
+        inner += `<span class="hotbar-ico" style="color:${it?.emissiveColor || '#93c5fd'}">${svgIcon(icoName)}</span>`;
+        if (it?.enhanceLevel > 0) {
+          inner += `<span class="hotbar-sub">+${it.enhanceLevel}</span>`;
+        }
+      } else if (entry.kind === 'ore') {
+        const ore = ORE_MAP[entry.oreId];
+        btn.setAttribute('aria-label', `Ô ${idx + 1}: ${ore?.name || 'Quặng Thô'}`);
+        inner += `<span class="hotbar-ico" style="color:${ore?.color || '#d6c8ad'}">${svgIcon('ore')}</span>`;
+        if (ore?.color) {
+          inner += `<span class="hotbar-ore-dot" style="background:${ore.color}"></span>`;
+        }
+      } else if (entry.kind === 'consumable') {
+        if (entry.consumableId === 'lantern') {
+          btn.setAttribute('aria-label', `Ô ${idx + 1}: Đèn Dầu`);
+          inner += `<span class="hotbar-ico" style="color:#fbbf24">${svgIcon('lantern')}</span>`;
+        } else if (entry.consumableId === 'glowstick') {
+          btn.setAttribute('aria-label', `Ô ${idx + 1}: Gậy Phát Sáng`);
+          inner += `<span class="hotbar-ico" style="color:#22d3ee">${svgIcon('glowstick')}</span>`;
+        } else if (entry.consumableId === 'oil_bottle') {
+          btn.setAttribute('aria-label', `Ô ${idx + 1}: Chai Dầu Lửa`);
+          inner += `<span class="hotbar-ico" style="color:#fb923c">${svgIcon('oil')}</span>`;
+        }
+      }
+      btn.innerHTML = inner;
+    });
+  }
+
   refreshHUD() {
     const st = gameState.state;
     const ms = gameState.getCurrentDebtMilestone();
@@ -229,14 +319,18 @@ export class GameUI {
       lantern: `${svgIcon('lantern')} Đèn Dầu`,
       glowstick: `${svgIcon('glowstick')} Gậy Sáng`,
     };
+    const eqWeapon = st.heldTool === 'weapon' ? st.inventory.find((i) => i.id === st.equippedItemId) : null;
     const toolHtml = {
+      none: `${svgIcon('hand')} Tay Không`,
       pickaxe: `${svgIcon('pickaxe')} Cuốc Đào`,
       hammer: `${svgIcon('hammer')} Búa Rèn`,
-      weapon: `${svgIcon('sword')} Trang Bị`,
+      weapon: `${svgIcon(eqWeapon?.category === 'armor' ? 'shield' : 'sword')} ${eqWeapon ? eqWeapon.name : 'Trang Bị'}`,
       ore: `${svgIcon('ore')} ${ORE_MAP[st.heldOreId]?.name || 'Quặng Thô'}`,
       consumable: consLabels[st.heldConsumableId] || `${svgIcon('bag')} Vật Phẩm`,
     };
-    if (this.toolEl) this.toolEl.innerHTML = toolHtml[st.heldTool] || `${svgIcon('pickaxe')} Cuốc Đào`;
+    if (this.toolEl) this.toolEl.innerHTML = toolHtml[st.heldTool] || `${svgIcon('hand')} Tay Không`;
+
+    this.renderHotbar();
 
     const stowable = gameState.isHoldingStowableItem();
     if (this.bagBtn) {
@@ -307,13 +401,13 @@ export class GameUI {
       const hasAny = Boolean(ex.hasLantern || ex.glowsticks > 0);
       this.leftHandPill.classList.toggle('hidden', !hasAny);
       if (hasAny) {
-        const rightLantern = st.heldTool === 'consumable' && st.heldConsumableId === 'lantern';
-        if (ex.leftHandItem === 'lantern' && ex.hasLantern) {
-          this.leftHandText.innerHTML = rightLantern
-            ? `${svgIcon('lefthand')} Tay trái: (Đèn đang cầm tay phải)`
-            : `${svgIcon('lefthand')} Tay trái: ${svgIcon('lantern')} Đèn Dầu [F đổi]`;
+        const rightLantern = gameState.isLanternInHotbar() || (st.heldTool === 'consumable' && st.heldConsumableId === 'lantern');
+        if (ex.leftHandItem === 'lantern' && ex.hasLantern && !rightLantern) {
+          this.leftHandText.innerHTML = `${svgIcon('lefthand')} Tay trái: ${svgIcon('lantern')} Đèn Dầu [F đổi]`;
         } else if (ex.leftHandItem === 'glowstick' && ex.glowsticks > 0) {
           this.leftHandText.innerHTML = `${svgIcon('lefthand')} Tay trái: ${svgIcon('glowstick')} Gậy Sáng (x${ex.glowsticks}) [G dùng]`;
+        } else if (rightLantern) {
+          this.leftHandText.innerHTML = `${svgIcon('lefthand')} Tay trái: Trống ([F] lấy lại Đèn)`;
         } else {
           this.leftHandText.innerHTML = `${svgIcon('lefthand')} Tay trái: Trống`;
         }
@@ -521,11 +615,11 @@ export class GameUI {
     }
   }
 
-  handleSuffocation() {
+  handleCollapse(cause = 'oxygen') {
     if (this.isElevatorTraveling) return;
     const lost = gameState.applySuffocationPenalty();
     this.world.exitToWorkshop();
-    this.controller.refillOxygen();
+    this.controller.resetVitals();
     this.controller.position.set(0, 1.65, 3.6);
     this.controller.yaw = 0;
     this.controller.refreshViewmodel();
@@ -536,10 +630,23 @@ export class GameUI {
     const lostText =
       lost.length > 0
         ? `Rơi mất: ${lost.map((l) => `${l.count} ${l.ore?.name || ''}`).join(', ')}`
-        : 'Hãy nâng cấp Bình Oxy ở quầy Ông Chủ Nợ!';
-    this.triggerDangerAlert('CẠN KIỆT OXY — BÓNG TỐI ĐANG NUỐT CHỬNG!', 'stinger', 3000);
-    this.showToast(`${svgIcon('skull')} HẾT OXY! Được đưa khẩn cấp về Xưởng Rèn (${lostText})`, '#EF4444');
+        : cause === 'lava'
+          ? 'Cẩn thận hồ dung nham ở Tầng 5!'
+          : 'Hãy nâng cấp Bình Oxy ở quầy Ông Chủ Nợ!';
+    this.triggerDangerAlert(
+      cause === 'lava' ? 'KIỆT SỨC VÌ DUNG NHAM — CỨU HỘ KHẨN CẤP!' : 'CẠN KIỆT OXY — BÓNG TỐI ĐANG NUỐT CHỬNG!',
+      'stinger',
+      3000
+    );
+    this.showToast(
+      `${svgIcon('skull')} ${cause === 'lava' ? 'GỤC NGÃ DO DUNG NHAM!' : 'HẾT OXY!'} Đưa về Xưởng Rèn (${lostText})`,
+      '#EF4444'
+    );
     this.refreshHUD();
+  }
+
+  handleSuffocation() {
+    this.handleCollapse('oxygen');
   }
 
   handleStationInteract(inter) {
@@ -713,7 +820,7 @@ export class GameUI {
             </div>
             ${
               ex.hasLantern
-                ? `<button class="small-btn cyan" id="btn-equip-lantern">${ex.leftHandItem === 'lantern' ? `${svgIcon('check')} Đang Cầm Tay Trái` : 'Cầm Lên Tay Trái'}</button>`
+                ? `<button class="small-btn cyan" id="btn-equip-lantern">${ex.leftHandItem === 'lantern' && !gameState.isLanternInHotbar() ? `${svgIcon('check')} Đang Cầm Tay Trái` : 'Cầm Lên Tay Trái'}</button>`
                 : `<button class="small-btn ${st.gold >= EXPLORATION_SHOP.LANTERN_COST ? 'amber' : ''}" id="btn-buy-lantern" ${
                     st.gold < EXPLORATION_SHOP.LANTERN_COST ? 'disabled' : ''
                   }>Mua Đèn Dầu (${EXPLORATION_SHOP.LANTERN_COST.toLocaleString()} G)</button>`
@@ -762,16 +869,49 @@ export class GameUI {
               !nextO2 || st.gold < nextO2.cost ? 'disabled' : ''
             }>${nextO2 ? `Nâng ${nextO2.label} (${nextO2.cost.toLocaleString()} G)` : `${svgIcon('check')} ĐÃ ĐẠT CẤP 4 TỐI ĐA`}</button>
           </div>
+            ${
+              !st.tools?.hasPickaxe || !st.tools?.hasHammer
+                ? `<div class="shop-card" style="grid-column:1 / -1;border-color:#F59E0B">
+                    <div>
+                      <strong>${svgIcon('pickaxe')} Nhận Lại Dụng Cụ Đã Đánh Rơi</strong>
+                      <div class="muted-text">Bạn đã ném Cuốc Đào hoặc Búa Rèn ra ngoài đất và để thất lạc. Xưởng cho mượn lại miễn phí!</div>
+                    </div>
+                    <div class="row-actions">
+                      ${!st.tools?.hasPickaxe ? `<button class="small-btn amber" id="btn-reclaim-pick">${svgIcon('pickaxe')} Nhận Cuốc Đào (0 G)</button>` : ''}
+                      ${!st.tools?.hasHammer ? `<button class="small-btn amber" id="btn-reclaim-hammer">${svgIcon('hammer')} Nhận Búa Rèn (0 G)</button>` : ''}
+                    </div>
+                  </div>`
+                : ''
+            }
         </div>
       `;
 
       document.getElementById('tab-owner-debt')?.addEventListener('click', () => this.openDebtCollector(highlightId, 'debt'));
       document.getElementById('tab-owner-shop')?.addEventListener('click', () => this.openDebtCollector(highlightId, 'shop'));
 
+      document.getElementById('btn-reclaim-pick')?.addEventListener('click', () => {
+        gameState.reclaimMissingTool('pickaxe');
+        sound.playItemPickup();
+        this.controller.refreshViewmodel();
+        this.refreshHUD();
+        this.showToast(`${svgIcon('pickaxe')} Đã nhận lại Cuốc Đào lên Hotbar!`, '#34D399');
+        this.openDebtCollector(highlightId, 'shop');
+      });
+
+      document.getElementById('btn-reclaim-hammer')?.addEventListener('click', () => {
+        gameState.reclaimMissingTool('hammer');
+        sound.playItemPickup();
+        this.controller.refreshViewmodel();
+        this.refreshHUD();
+        this.showToast(`${svgIcon('hammer')} Đã nhận lại Búa Rèn lên Hotbar!`, '#34D399');
+        this.openDebtCollector(highlightId, 'shop');
+      });
+
       document.getElementById('btn-buy-lantern')?.addEventListener('click', () => {
         const res = gameState.buyOilLantern();
         if (res.ok) {
           sound.playCoins();
+          this.controller.refreshViewmodel();
           this.controller.refreshLeftHandViewmodel();
           this.showToast(`${svgIcon('lantern')} Đã mua Đèn Dầu! Tự động thắp sáng khi xuống hầm mỏ!`, '#FBBF24');
           this.openDebtCollector(highlightId, 'shop');
@@ -781,8 +921,8 @@ export class GameUI {
       });
 
       document.getElementById('btn-equip-lantern')?.addEventListener('click', () => {
-        gameState.state.exploration.leftHandItem = 'lantern';
-        gameState.save();
+        gameState.equipLanternLeftHand();
+        this.controller.refreshViewmodel();
         this.controller.refreshLeftHandViewmodel();
         this.refreshHUD();
         this.openDebtCollector(highlightId, 'shop');
@@ -1259,10 +1399,11 @@ export class GameUI {
           if (targetTier === 1) this.controller.refillOxygen();
 
           const ex = gameState.state.exploration;
-          if (ex.hasLantern) {
+          if (ex.hasLantern && !gameState.isLanternInHotbar()) {
             ex.leftHandItem = 'lantern';
             gameState.save();
           }
+          this.controller.refreshViewmodel();
           this.controller.refreshLeftHandViewmodel();
           this.world.refreshElevatorConsole();
           sound.playElevatorArrive();
@@ -1330,6 +1471,7 @@ export class GameUI {
           if (res.ok) {
             sound.playItemPickup();
             this.controller.refreshViewmodel();
+            this.controller.refreshLeftHandViewmodel();
             this.refreshHUD();
             this.closeAllModals();
             this.showToast(`${svgIcon('hand')} Đang cầm ${res.ore.name}! ([X / Ném] để thả hoặc [Balo] để cất)`, '#34D399');
@@ -1340,12 +1482,46 @@ export class GameUI {
       });
     } else if (tab === 'explore') {
       const holdCons = st.heldTool === 'consumable' ? st.heldConsumableId : null;
+      const pickInBar = gameState.isToolInHotbar('pickaxe');
+      const hamInBar = gameState.isToolInHotbar('hammer');
       content.innerHTML = `
         <div class="cards-list" style="margin-top:8px">
           <div class="item-row">
             <div>
+              <strong>${svgIcon('pickaxe')} Cuốc Đào Thợ Mỏ</strong>
+              <div class="muted-text">${!st.tools?.hasPickaxe ? 'Đã ném ra đất! Nhặt lại hoặc nhận tại Ông Chủ Nợ.' : pickInBar ? 'Đang gắn trên thanh Hotbar.' : 'Đang cất trong Balo.'}</div>
+            </div>
+            <div class="row-actions">
+              ${
+                st.tools?.hasPickaxe
+                  ? `<button class="small-btn ${st.heldTool === 'pickaxe' ? 'cyan' : 'green'}" data-hold-tool="pickaxe">${
+                      st.heldTool === 'pickaxe' ? `${svgIcon('check')} Đang Cầm` : `${svgIcon('hand')} Đưa Lên Hotbar`
+                    }</button>`
+                  : ''
+              }
+            </div>
+          </div>
+
+          <div class="item-row">
+            <div>
+              <strong>${svgIcon('hammer')} Búa Rèn Thủ Công</strong>
+              <div class="muted-text">${!st.tools?.hasHammer ? 'Đã ném ra đất! Nhặt lại hoặc nhận tại Ông Chủ Nợ.' : hamInBar ? 'Đang gắn trên thanh Hotbar.' : 'Đang cất trong Balo.'}</div>
+            </div>
+            <div class="row-actions">
+              ${
+                st.tools?.hasHammer
+                  ? `<button class="small-btn ${st.heldTool === 'hammer' ? 'cyan' : 'green'}" data-hold-tool="hammer">${
+                      st.heldTool === 'hammer' ? `${svgIcon('check')} Đang Cầm` : `${svgIcon('hand')} Đưa Lên Hotbar`
+                    }</button>`
+                  : ''
+              }
+            </div>
+          </div>
+
+          <div class="item-row">
+            <div>
               <strong>${svgIcon('lantern')} Đèn Dầu Thám Hiểm</strong>
-              <div class="muted-text">${ex.hasLantern ? `Nhiên liệu: ${formatMmSs(ex.lanternFuelSec)} / 05:00` : 'Chưa mua (Gặp Ông Chủ Nợ -> Đồ Thám Hiểm)'}</div>
+              <div class="muted-text">${ex.hasLantern ? `Nhiên liệu: ${formatMmSs(ex.lanternFuelSec)} / 05:00 • Chỉ có 1 chiếc (chuyển tay phải sẽ bỏ khỏi tay trái)` : 'Chưa mua (Gặp Ông Chủ Nợ -> Đồ Thám Hiểm)'}</div>
             </div>
             <div class="row-actions">
               ${
@@ -1393,12 +1569,29 @@ export class GameUI {
         </div>
       `;
 
+      content.querySelectorAll('[data-hold-tool]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const res = gameState.equipToolFromBag(btn.dataset.holdTool);
+          if (res.ok) {
+            sound.playItemPickup();
+            this.controller.refreshViewmodel();
+            this.controller.refreshLeftHandViewmodel();
+            this.refreshHUD();
+            this.closeAllModals();
+            this.showToast(`${svgIcon('hand')} Đang cầm ${res.label}! ([X / Ném] để thả)`, '#34D399');
+          } else {
+            this.showToast(res.reason, '#F87171');
+          }
+        });
+      });
+
       content.querySelectorAll('[data-hold-cons]').forEach((btn) => {
         btn.addEventListener('click', () => {
           const res = gameState.equipConsumableFromBag(btn.dataset.holdCons);
           if (res.ok) {
             sound.playItemPickup();
             this.controller.refreshViewmodel();
+            this.controller.refreshLeftHandViewmodel();
             this.refreshHUD();
             this.closeAllModals();
             this.showToast(`${svgIcon('hand')} Đang cầm ${res.label} trên tay phải!`, '#34D399');
@@ -1460,6 +1653,7 @@ export class GameUI {
           gameState.equipItem(btn.dataset.eq);
           sound.playItemPickup();
           this.controller.refreshViewmodel();
+          this.controller.refreshLeftHandViewmodel();
           this.refreshHUD();
           this.closeAllModals();
           this.showToast(`${svgIcon('sword')} Đã cầm trang bị lên tay! ([X / Ném] để thả)`, '#38BDF8');

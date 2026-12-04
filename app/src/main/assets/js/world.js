@@ -8,7 +8,9 @@ import {
   createConsumableMesh,
   createForgedItemMesh,
   createGlowstickMesh,
+  createHammerMesh,
   createNameplateTexture,
+  createPickaxeMesh,
   createRemoteMinerAvatar,
   createRockMesh,
   createRoughOreNuggetMesh,
@@ -1717,6 +1719,18 @@ export class GameWorld {
       mesh.scale.setScalar(0.68);
       label = `${spec.itemData.name}${spec.itemData.enhanceLevel > 0 ? ` +${spec.itemData.enhanceLevel}` : ''}`;
       glowColor = spec.itemData.emissiveColor || '#FBBF24';
+    } else if (spec.kind === 'pickaxe') {
+      mesh = createPickaxeMesh();
+      mesh.scale.setScalar(0.92);
+      mesh.rotation.set(Math.PI / 2, 0.3, 0);
+      label = 'Cuốc Đào Thợ Mỏ';
+      glowColor = '#F59E0B';
+    } else if (spec.kind === 'hammer') {
+      mesh = createHammerMesh();
+      mesh.scale.setScalar(0.92);
+      mesh.rotation.set(Math.PI / 2, -0.25, 0);
+      label = 'Búa Rèn Thủ Công';
+      glowColor = '#FB923C';
     }
     if (!mesh) return null;
 

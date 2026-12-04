@@ -43,8 +43,14 @@ function createDefaultState() {
     ores,
     inventory: [], // Array of forged gear items
     wallRacks: [null, null, null, null, null, null], // 6 slots storing item objects
+    tools: {
+      hasPickaxe: true,
+      hasHammer: true,
+    },
+    hotbar: [{ kind: 'pickaxe' }, { kind: 'hammer' }, null, null], // 4-slot hotbar
+    activeSlot: 0,
     equippedItemId: null, // Item currently held in FPS viewmodel if player equips it
-    heldTool: 'pickaxe', // 'pickaxe' | 'hammer' | 'weapon' | 'ore' | 'consumable'
+    heldTool: 'pickaxe', // 'pickaxe' | 'hammer' | 'weapon' | 'ore' | 'consumable' | 'none'
     heldOreId: null, // Raw ore id currently carried in right hand
     heldConsumableId: null, // 'lantern' | 'glowstick' | 'oil_bottle' currently carried in right hand
     settings: {
@@ -139,7 +145,14 @@ class GameStateManager {
           Array.isArray(parsed.wallRacks) && parsed.wallRacks.length === 6
             ? parsed.wallRacks
             : [null, null, null, null, null, null],
+        tools: {
+          hasPickaxe: parsed.tools && typeof parsed.tools.hasPickaxe === 'boolean' ? parsed.tools.hasPickaxe : true,
+          hasHammer: parsed.tools && typeof parsed.tools.hasHammer === 'boolean' ? parsed.tools.hasHammer : true,
+        },
+        activeSlot: Number.isInteger(parsed.activeSlot) ? Math.max(0, Math.min(3, parsed.activeSlot)) : 0,
       };
+      this._migrateAndSanitizeHotbar(parsed.hotbar);
+      this._syncActiveHandFromHotbar();
     } catch (_e) {
       this.state = createDefaultState();
       this.hasSaveFile = false;
@@ -410,8 +423,7 @@ class GameStateManager {
   }
 
   applySuffocationPenalty() {
-    this._stowTemporaryHandSilently();
-    this.state.heldTool = 'pickaxe';
+    this._syncActiveHandFromHotbar();
     const lost = [];
     const entries = Object.entries(this.sessionMinedOres || {}).filter(([, c]) => c > 0);
     if (entries.length > 0) {
@@ -472,7 +484,9 @@ class GameStateManager {
     this.state.gold -= EXPLORATION_SHOP.LANTERN_COST;
     ex.hasLantern = true;
     ex.lanternFuelSec = EXPLORATION_SHOP.LANTERN_MAX_SEC;
+    this._removeLanternFromHotbar();
     ex.leftHandItem = 'lantern';
+    this._syncActiveHandFromHotbar();
     this.save();
     this.emit();
     return { ok: true };
@@ -518,8 +532,8 @@ class GameStateManager {
       if (this.state.heldTool !== 'consumable' || this.state.heldConsumableId !== 'oil_bottle') {
         return { ok: false, reason: 'Không cầm chai dầu trên tay!' };
       }
-      this.state.heldTool = 'pickaxe';
-      this.state.heldConsumableId = null;
+      this.state.hotbar[this.state.activeSlot] = null;
+      this._syncActiveHandFromHotbar();
     } else {
       if ((ex.oilBottles || 0) <= 0) return { ok: false, reason: 'Không có chai dầu trong balo!' };
       ex.oilBottles -= 1;
@@ -557,6 +571,17 @@ class GameStateManager {
     return { ok: true, upgrade: next };
   }
 
+  equipLanternLeftHand() {
+    const ex = this.state.exploration;
+    if (!ex.hasLantern) return false;
+    this._removeLanternFromHotbar();
+    ex.leftHandItem = 'lantern';
+    this._syncActiveHandFromHotbar();
+    this.save();
+    this.emit();
+    return true;
+  }
+
   cycleLeftHandItem() {
     const ex = this.state.exploration;
     const opts = [];
@@ -564,20 +589,38 @@ class GameStateManager {
     if (ex.glowsticks > 0) opts.push('glowstick');
     if (opts.length === 0) {
       ex.leftHandItem = 'none';
+      this.save();
+      this.emit();
       return 'none';
     }
     const idx = opts.indexOf(ex.leftHandItem);
-    ex.leftHandItem = opts[(idx + 1) % opts.length];
+    const next = idx === -1 ? opts[0] : opts[(idx + 1) % opts.length];
+    if (next === 'lantern') {
+      // Single unique Oil Lantern: moving it to Left Hand removes it from Right-Hand Hotbar
+      this._removeLanternFromHotbar();
+    }
+    ex.leftHandItem = next;
+    this._syncActiveHandFromHotbar();
     this.save();
     this.emit();
     return ex.leftHandItem;
+  }
+
+  consumeActiveRightGlowstick() {
+    const slot = this.state.hotbar?.[this.state.activeSlot];
+    if (!slot || slot.kind !== 'consumable' || slot.consumableId !== 'glowstick') return false;
+    this.state.hotbar[this.state.activeSlot] = null;
+    this._syncActiveHandFromHotbar();
+    this.save();
+    this.emit();
+    return true;
   }
 
   consumeGlowstick() {
     const ex = this.state.exploration;
     if (ex.glowsticks <= 0) return false;
     ex.glowsticks -= 1;
-    if (ex.glowsticks <= 0 && ex.hasLantern) {
+    if (ex.glowsticks <= 0 && ex.hasLantern && !this.isLanternInHotbar()) {
       ex.leftHandItem = 'lantern';
     } else if (ex.glowsticks <= 0) {
       ex.leftHandItem = 'none';
@@ -780,10 +823,11 @@ class GameStateManager {
       item.currentStat = 1;
       item.sellValue = Math.max(12, Math.round(item.baseSellValue * 0.12));
       item.name = `Phế Liệu (${item.name.replace(/^Phế Liệu\s*/, '')})`;
+      this._removeWeaponFromHotbar(item.id);
       if (this.state.equippedItemId === item.id) {
         this.state.equippedItemId = null;
-        this.state.heldTool = 'pickaxe';
       }
+      this._syncActiveHandFromHotbar();
       this.save();
       this.emit();
       return { ok: true, outcome: 'shatter', item };
@@ -808,10 +852,11 @@ class GameStateManager {
     const idx = this.state.inventory.findIndex((i) => i.id === itemId);
     if (idx === -1) return { ok: false };
     const [item] = this.state.inventory.splice(idx, 1);
+    this._removeWeaponFromHotbar(item.id);
     if (this.state.equippedItemId === item.id) {
       this.state.equippedItemId = null;
-      this.state.heldTool = 'pickaxe';
     }
+    this._syncActiveHandFromHotbar();
     const val = item.sellValue;
     let debtCleared = false;
     if (applyToDebt) {
@@ -858,10 +903,11 @@ class GameStateManager {
     if (invIdx === -1) return false;
     const existing = this.state.wallRacks[rackIndex];
     const [picked] = this.state.inventory.splice(invIdx, 1);
+    this._removeWeaponFromHotbar(picked.id);
     if (this.state.equippedItemId === picked.id) {
       this.state.equippedItemId = null;
-      this.state.heldTool = 'pickaxe';
     }
+    this._syncActiveHandFromHotbar();
     if (existing) {
       this.state.inventory.unshift(existing);
     }
@@ -882,17 +928,179 @@ class GameStateManager {
     return true;
   }
 
-  // Internally stow any temporary ore/consumable in right hand before replacing hand contents
-  _stowTemporaryHandSilently() {
-    if (this.state.heldTool === 'ore' && this.state.heldOreId) {
-      const oreId = this.state.heldOreId;
-      this.state.ores[oreId] = (this.state.ores[oreId] || 0) + 1;
-      this.sessionMinedOres[oreId] = (this.sessionMinedOres[oreId] || 0) + 1;
-      this.state.heldOreId = null;
-      return { kind: 'ore', oreId };
+  // ============ 4-SLOT HOTBAR & HAND EXCLUSIVITY ============
+  _migrateAndSanitizeHotbar(rawHotbar) {
+    const ex = this.state.exploration || {};
+    const tools = this.state.tools || { hasPickaxe: true, hasHammer: true };
+    const clean = [null, null, null, null];
+
+    if (Array.isArray(rawHotbar) && rawHotbar.length === 4) {
+      let seenLantern = false;
+      let seenPickaxe = false;
+      let seenHammer = false;
+      for (let i = 0; i < 4; i++) {
+        const s = rawHotbar[i];
+        if (!s || typeof s !== 'object') continue;
+        if (s.kind === 'pickaxe' && tools.hasPickaxe && !seenPickaxe) {
+          clean[i] = { kind: 'pickaxe' };
+          seenPickaxe = true;
+        } else if (s.kind === 'hammer' && tools.hasHammer && !seenHammer) {
+          clean[i] = { kind: 'hammer' };
+          seenHammer = true;
+        } else if (s.kind === 'weapon' && s.itemId) {
+          const exists = this.state.inventory.some((it) => it.id === s.itemId && !it.isScrap);
+          if (exists) clean[i] = { kind: 'weapon', itemId: s.itemId };
+        } else if (s.kind === 'ore' && s.oreId && ORE_MAP[s.oreId]) {
+          clean[i] = { kind: 'ore', oreId: s.oreId };
+        } else if (s.kind === 'consumable' && s.consumableId) {
+          if (s.consumableId === 'lantern') {
+            if (ex.hasLantern && !seenLantern) {
+              clean[i] = { kind: 'consumable', consumableId: 'lantern' };
+              seenLantern = true;
+            }
+          } else if (s.consumableId === 'glowstick' || s.consumableId === 'oil_bottle') {
+            clean[i] = { kind: 'consumable', consumableId: s.consumableId };
+          }
+        }
+      }
+    } else {
+      if (tools.hasPickaxe) clean[0] = { kind: 'pickaxe' };
+      if (tools.hasHammer) clean[1] = { kind: 'hammer' };
+      if (this.state.equippedItemId && this.state.inventory.some((it) => it.id === this.state.equippedItemId && !it.isScrap)) {
+        clean[2] = { kind: 'weapon', itemId: this.state.equippedItemId };
+      }
+      if (this.state.heldTool === 'ore' && this.state.heldOreId && ORE_MAP[this.state.heldOreId]) {
+        clean[3] = { kind: 'ore', oreId: this.state.heldOreId };
+        this.state.activeSlot = 3;
+      } else if (this.state.heldTool === 'consumable' && this.state.heldConsumableId) {
+        clean[3] = { kind: 'consumable', consumableId: this.state.heldConsumableId };
+        this.state.activeSlot = 3;
+      } else if (this.state.heldTool === 'hammer' && clean[1]) {
+        this.state.activeSlot = 1;
+      } else if (this.state.heldTool === 'weapon' && clean[2]) {
+        this.state.activeSlot = 2;
+      }
     }
-    if (this.state.heldTool === 'consumable' && this.state.heldConsumableId) {
-      const cId = this.state.heldConsumableId;
+
+    this.state.hotbar = clean;
+    if (this.isLanternInHotbar() && ex.leftHandItem === 'lantern') {
+      ex.leftHandItem = ex.glowsticks > 0 ? 'glowstick' : 'none';
+    }
+    if (ex.leftHandItem === 'glowstick' && (ex.glowsticks || 0) <= 0) {
+      ex.leftHandItem = ex.hasLantern && !this.isLanternInHotbar() ? 'lantern' : 'none';
+    }
+  }
+
+  isLanternInHotbar() {
+    return Array.isArray(this.state.hotbar) && this.state.hotbar.some((s) => s && s.kind === 'consumable' && s.consumableId === 'lantern');
+  }
+
+  isToolInHotbar(kind) {
+    return Array.isArray(this.state.hotbar) && this.state.hotbar.some((s) => s && s.kind === kind);
+  }
+
+  _removeLanternFromHotbar() {
+    if (!Array.isArray(this.state.hotbar)) return;
+    for (let i = 0; i < 4; i++) {
+      const s = this.state.hotbar[i];
+      if (s && s.kind === 'consumable' && s.consumableId === 'lantern') {
+        this.state.hotbar[i] = null;
+      }
+    }
+  }
+
+  _removeWeaponFromHotbar(itemId) {
+    if (!Array.isArray(this.state.hotbar) || !itemId) return;
+    for (let i = 0; i < 4; i++) {
+      const s = this.state.hotbar[i];
+      if (s && s.kind === 'weapon' && s.itemId === itemId) {
+        this.state.hotbar[i] = null;
+      }
+    }
+  }
+
+  _syncActiveHandFromHotbar() {
+    if (!Array.isArray(this.state.hotbar) || this.state.hotbar.length !== 4) {
+      this.state.hotbar = [null, null, null, null];
+    }
+    const idx = Math.max(0, Math.min(3, Number(this.state.activeSlot) || 0));
+    this.state.activeSlot = idx;
+    const slot = this.state.hotbar[idx] || null;
+    this.state.heldOreId = null;
+    this.state.heldConsumableId = null;
+
+    if (!slot) {
+      this.state.heldTool = 'none';
+      return;
+    }
+    if (slot.kind === 'pickaxe') {
+      this.state.heldTool = 'pickaxe';
+    } else if (slot.kind === 'hammer') {
+      this.state.heldTool = 'hammer';
+    } else if (slot.kind === 'weapon') {
+      const item = this.state.inventory.find((i) => i.id === slot.itemId && !i.isScrap);
+      if (!item) {
+        this.state.hotbar[idx] = null;
+        this.state.heldTool = 'none';
+      } else {
+        this.state.equippedItemId = item.id;
+        this.state.heldTool = 'weapon';
+      }
+    } else if (slot.kind === 'ore') {
+      if (!ORE_MAP[slot.oreId]) {
+        this.state.hotbar[idx] = null;
+        this.state.heldTool = 'none';
+      } else {
+        this.state.heldTool = 'ore';
+        this.state.heldOreId = slot.oreId;
+      }
+    } else if (slot.kind === 'consumable') {
+      if (slot.consumableId === 'lantern' && !this.state.exploration.hasLantern) {
+        this.state.hotbar[idx] = null;
+        this.state.heldTool = 'none';
+      } else {
+        this.state.heldTool = 'consumable';
+        this.state.heldConsumableId = slot.consumableId;
+      }
+    } else {
+      this.state.heldTool = 'none';
+    }
+  }
+
+  selectHotbarSlot(index) {
+    const idx = Math.max(0, Math.min(3, Math.floor(Number(index) || 0)));
+    this.state.activeSlot = idx;
+    this._syncActiveHandFromHotbar();
+    this.save();
+    this.emit();
+    return this.state.hotbar[idx];
+  }
+
+  cycleHotbarSlot(dir = 1) {
+    const next = ((this.state.activeSlot || 0) + (dir >= 0 ? 1 : -1) + 4) % 4;
+    return this.selectHotbarSlot(next);
+  }
+
+  _stowSlotSilently(slotIdx) {
+    const slot = this.state.hotbar?.[slotIdx];
+    if (!slot) return null;
+    this.state.hotbar[slotIdx] = null;
+    if (slot.kind === 'pickaxe') {
+      this.state.tools.hasPickaxe = true;
+      return { kind: 'pickaxe', label: 'Cuốc Đào' };
+    }
+    if (slot.kind === 'hammer') {
+      this.state.tools.hasHammer = true;
+      return { kind: 'hammer', label: 'Búa Rèn' };
+    }
+    if (slot.kind === 'ore' && slot.oreId) {
+      this.state.ores[slot.oreId] = (this.state.ores[slot.oreId] || 0) + 1;
+      this.sessionMinedOres[slot.oreId] = (this.sessionMinedOres[slot.oreId] || 0) + 1;
+      return { kind: 'ore', oreId: slot.oreId, label: ORE_MAP[slot.oreId]?.name || slot.oreId };
+    }
+    if (slot.kind === 'consumable' && slot.consumableId) {
+      const cId = slot.consumableId;
+      const labels = { lantern: 'Đèn Dầu', glowstick: 'Gậy Sáng', oil_bottle: 'Chai Dầu Lửa' };
       if (cId === 'glowstick') {
         this.state.exploration.glowsticks = (this.state.exploration.glowsticks || 0) + 1;
       } else if (cId === 'oil_bottle') {
@@ -900,98 +1108,151 @@ class GameStateManager {
       } else if (cId === 'lantern') {
         this.state.exploration.hasLantern = true;
       }
-      this.state.heldConsumableId = null;
-      return { kind: 'consumable', consumableId: cId };
+      return { kind: 'consumable', consumableId: cId, label: labels[cId] || 'Vật phẩm' };
+    }
+    if (slot.kind === 'weapon' && slot.itemId) {
+      const item = this.state.inventory.find((i) => i.id === slot.itemId);
+      return { kind: 'weapon', itemId: slot.itemId, label: item?.name || 'Trang bị' };
     }
     return null;
   }
 
+  _placeEntryIntoHotbar(entry, preferredSlot = this.state.activeSlot) {
+    if (!entry) return this.state.activeSlot;
+    const ex = this.state.exploration;
+
+    // Enforce uniqueness for unique tools, weapons (by id), and single Oil Lantern
+    if (entry.kind === 'pickaxe' || entry.kind === 'hammer') {
+      for (let i = 0; i < 4; i++) {
+        if (this.state.hotbar[i]?.kind === entry.kind) {
+          this.state.hotbar[i] = null;
+        }
+      }
+    } else if (entry.kind === 'weapon' && entry.itemId) {
+      this._removeWeaponFromHotbar(entry.itemId);
+    } else if (entry.kind === 'consumable' && entry.consumableId === 'lantern') {
+      this._removeLanternFromHotbar();
+      if (ex.leftHandItem === 'lantern') {
+        ex.leftHandItem = (ex.glowsticks || 0) > 0 ? 'glowstick' : 'none';
+      }
+    }
+
+    const pref = Math.max(0, Math.min(3, Number(preferredSlot) || 0));
+    let targetIdx = -1;
+    if (!this.state.hotbar[pref]) {
+      targetIdx = pref;
+    } else {
+      targetIdx = this.state.hotbar.findIndex((s) => s === null);
+    }
+    if (targetIdx === -1) {
+      this._stowSlotSilently(pref);
+      targetIdx = pref;
+    }
+
+    this.state.hotbar[targetIdx] = entry;
+    this.state.activeSlot = targetIdx;
+    this._syncActiveHandFromHotbar();
+    return targetIdx;
+  }
+
   isHoldingStowableItem() {
-    if (this.state.heldTool === 'ore' && this.state.heldOreId) return true;
-    if (this.state.heldTool === 'consumable' && this.state.heldConsumableId) return true;
-    if (this.state.heldTool === 'weapon' && this.state.equippedItemId) return true;
-    return false;
+    return Boolean(this.state.hotbar?.[this.state.activeSlot]);
   }
 
   isHoldingThrowableItem() {
-    return this.isHoldingStowableItem();
+    return Boolean(this.state.hotbar?.[this.state.activeSlot]);
   }
 
   storeHeldToBag() {
-    if (this.state.heldTool === 'ore' && this.state.heldOreId) {
-      const oreId = this.state.heldOreId;
-      this.state.ores[oreId] = (this.state.ores[oreId] || 0) + 1;
-      this.sessionMinedOres[oreId] = (this.sessionMinedOres[oreId] || 0) + 1;
-      this.state.heldOreId = null;
-      this.state.heldTool = 'pickaxe';
-      this.save();
-      this.emit();
-      return { ok: true, kind: 'ore', label: ORE_MAP[oreId]?.name || oreId };
-    }
-    if (this.state.heldTool === 'consumable' && this.state.heldConsumableId) {
-      const cId = this.state.heldConsumableId;
-      let label = 'Vật phẩm';
-      if (cId === 'glowstick') {
-        this.state.exploration.glowsticks = (this.state.exploration.glowsticks || 0) + 1;
-        label = 'Gậy Sáng';
-      } else if (cId === 'oil_bottle') {
-        this.state.exploration.oilBottles = (this.state.exploration.oilBottles || 0) + 1;
-        label = 'Chai Dầu Lửa';
-      } else if (cId === 'lantern') {
-        this.state.exploration.hasLantern = true;
-        label = 'Đèn Dầu';
-      }
-      this.state.heldConsumableId = null;
-      this.state.heldTool = 'pickaxe';
-      this.save();
-      this.emit();
-      return { ok: true, kind: 'consumable', label };
-    }
-    if (this.state.heldTool === 'weapon' && this.state.equippedItemId) {
-      const item = this.state.inventory.find((i) => i.id === this.state.equippedItemId);
-      this.state.heldTool = 'pickaxe';
-      this.save();
-      this.emit();
-      return { ok: true, kind: 'weapon', label: item?.name || 'Trang bị' };
-    }
-    return { ok: false };
+    const stowed = this._stowSlotSilently(this.state.activeSlot);
+    if (!stowed) return { ok: false };
+    this._syncActiveHandFromHotbar();
+    this.save();
+    this.emit();
+    return { ok: true, ...stowed };
   }
 
   pickUpWorldDrop(drop) {
     if (!drop) return { ok: false };
-    const autoStowed = this._stowTemporaryHandSilently();
-    if (drop.kind === 'ore' && drop.oreId && ORE_MAP[drop.oreId]) {
-      this.state.heldTool = 'ore';
-      this.state.heldOreId = drop.oreId;
-      this.state.heldConsumableId = null;
+    const pref = this.state.activeSlot;
+    const willAutoStow = Boolean(this.state.hotbar[pref]) && this.state.hotbar.every((s) => s !== null);
+    const autoStowedPreview = willAutoStow ? this.state.hotbar[pref] : null;
+
+    if (drop.kind === 'pickaxe') {
+      this.state.tools.hasPickaxe = true;
+      this._placeEntryIntoHotbar({ kind: 'pickaxe' }, pref);
       this.save();
       this.emit();
-      return { ok: true, kind: 'ore', label: ORE_MAP[drop.oreId].name, ore: ORE_MAP[drop.oreId], autoStowed };
+      return { ok: true, kind: 'pickaxe', label: 'Cuốc Đào', autoStowed: autoStowedPreview };
+    }
+    if (drop.kind === 'hammer') {
+      this.state.tools.hasHammer = true;
+      this._placeEntryIntoHotbar({ kind: 'hammer' }, pref);
+      this.save();
+      this.emit();
+      return { ok: true, kind: 'hammer', label: 'Búa Rèn', autoStowed: autoStowedPreview };
+    }
+    if (drop.kind === 'ore' && drop.oreId && ORE_MAP[drop.oreId]) {
+      this._placeEntryIntoHotbar({ kind: 'ore', oreId: drop.oreId }, pref);
+      this.save();
+      this.emit();
+      return { ok: true, kind: 'ore', label: ORE_MAP[drop.oreId].name, ore: ORE_MAP[drop.oreId], autoStowed: autoStowedPreview };
     }
     if (drop.kind === 'consumable' && drop.consumableId) {
       if (drop.consumableId === 'lantern') {
         this.state.exploration.hasLantern = true;
       }
-      this.state.heldTool = 'consumable';
-      this.state.heldConsumableId = drop.consumableId;
-      this.state.heldOreId = null;
+      this._placeEntryIntoHotbar({ kind: 'consumable', consumableId: drop.consumableId }, pref);
       this.save();
       this.emit();
       const labels = { lantern: 'Đèn Dầu', glowstick: 'Gậy Sáng', oil_bottle: 'Chai Dầu Lửa' };
-      return { ok: true, kind: 'consumable', label: labels[drop.consumableId] || 'Vật phẩm', autoStowed };
+      return { ok: true, kind: 'consumable', label: labels[drop.consumableId] || 'Vật phẩm', autoStowed: autoStowedPreview };
     }
     if (drop.kind === 'weapon' && drop.itemData) {
       const item = drop.itemData;
       if (!this.state.inventory.some((i) => i.id === item.id)) {
         this.state.inventory.unshift(item);
       }
-      this.state.equippedItemId = item.id;
-      this.state.heldTool = 'weapon';
-      this.state.heldOreId = null;
-      this.state.heldConsumableId = null;
+      this._placeEntryIntoHotbar({ kind: 'weapon', itemId: item.id }, pref);
       this.save();
       this.emit();
-      return { ok: true, kind: 'weapon', label: item.name, autoStowed };
+      return { ok: true, kind: 'weapon', label: item.name, autoStowed: autoStowedPreview };
+    }
+    return { ok: false };
+  }
+
+  equipToolFromBag(toolKind) {
+    if (toolKind === 'pickaxe') {
+      if (!this.state.tools.hasPickaxe) return { ok: false, reason: 'Cuốc Đào đang rơi ngoài đất!' };
+      this._placeEntryIntoHotbar({ kind: 'pickaxe' }, this.state.activeSlot);
+      this.save();
+      this.emit();
+      return { ok: true, label: 'Cuốc Đào' };
+    }
+    if (toolKind === 'hammer') {
+      if (!this.state.tools.hasHammer) return { ok: false, reason: 'Búa Rèn đang rơi ngoài đất!' };
+      this._placeEntryIntoHotbar({ kind: 'hammer' }, this.state.activeSlot);
+      this.save();
+      this.emit();
+      return { ok: true, label: 'Búa Rèn' };
+    }
+    return { ok: false, reason: 'Công cụ không hợp lệ!' };
+  }
+
+  reclaimMissingTool(toolKind) {
+    if (toolKind === 'pickaxe') {
+      this.state.tools.hasPickaxe = true;
+      this._placeEntryIntoHotbar({ kind: 'pickaxe' }, this.state.activeSlot);
+      this.save();
+      this.emit();
+      return { ok: true, label: 'Cuốc Đào' };
+    }
+    if (toolKind === 'hammer') {
+      this.state.tools.hasHammer = true;
+      this._placeEntryIntoHotbar({ kind: 'hammer' }, this.state.activeSlot);
+      this.save();
+      this.emit();
+      return { ok: true, label: 'Búa Rèn' };
     }
     return { ok: false };
   }
@@ -1000,11 +1261,8 @@ class GameStateManager {
     if ((this.state.ores[oreId] || 0) <= 0) {
       return { ok: false, reason: 'Không còn quặng này trong Balo!' };
     }
-    this._stowTemporaryHandSilently();
     this.state.ores[oreId] -= 1;
-    this.state.heldOreId = oreId;
-    this.state.heldConsumableId = null;
-    this.state.heldTool = 'ore';
+    this._placeEntryIntoHotbar({ kind: 'ore', oreId }, this.state.activeSlot);
     this.save();
     this.emit();
     const ore = ORE_MAP[oreId] || { id: oreId, name: oreId };
@@ -1016,84 +1274,94 @@ class GameStateManager {
     const labels = { lantern: 'Đèn Dầu', glowstick: 'Gậy Sáng', oil_bottle: 'Chai Dầu Lửa' };
     if (consumableId === 'lantern') {
       if (!ex.hasLantern) return { ok: false, reason: 'Bạn chưa sở hữu Đèn Dầu!' };
-      this._stowTemporaryHandSilently();
-      this.state.heldConsumableId = 'lantern';
+      this._placeEntryIntoHotbar({ kind: 'consumable', consumableId: 'lantern' }, this.state.activeSlot);
     } else if (consumableId === 'glowstick') {
       if ((ex.glowsticks || 0) <= 0) return { ok: false, reason: 'Hết Gậy Phát Sáng!' };
-      this._stowTemporaryHandSilently();
       ex.glowsticks -= 1;
-      this.state.heldConsumableId = 'glowstick';
+      if (ex.glowsticks <= 0 && ex.leftHandItem === 'glowstick') {
+        ex.leftHandItem = ex.hasLantern && !this.isLanternInHotbar() ? 'lantern' : 'none';
+      }
+      this._placeEntryIntoHotbar({ kind: 'consumable', consumableId: 'glowstick' }, this.state.activeSlot);
     } else if (consumableId === 'oil_bottle') {
       if ((ex.oilBottles || 0) <= 0) return { ok: false, reason: 'Hết Chai Dầu Lửa!' };
-      this._stowTemporaryHandSilently();
       ex.oilBottles -= 1;
-      this.state.heldConsumableId = 'oil_bottle';
+      this._placeEntryIntoHotbar({ kind: 'consumable', consumableId: 'oil_bottle' }, this.state.activeSlot);
     } else {
       return { ok: false, reason: 'Vật phẩm không hợp lệ!' };
     }
-    this.state.heldOreId = null;
-    this.state.heldTool = 'consumable';
     this.save();
     this.emit();
     return { ok: true, consumableId, label: labels[consumableId] || 'Vật phẩm' };
   }
 
   consumeHeldForThrow() {
-    if (this.state.heldTool === 'ore' && this.state.heldOreId) {
-      const oreId = this.state.heldOreId;
-      this.state.heldOreId = null;
-      this.state.heldTool = 'pickaxe';
+    const idx = this.state.activeSlot;
+    const slot = this.state.hotbar?.[idx];
+    if (!slot) return null;
+    this.state.hotbar[idx] = null;
+
+    if (slot.kind === 'pickaxe') {
+      this.state.tools.hasPickaxe = false;
+      this._syncActiveHandFromHotbar();
       this.save();
       this.emit();
-      return { kind: 'ore', oreId, label: ORE_MAP[oreId]?.name || oreId };
+      return { kind: 'pickaxe', label: 'Cuốc Đào' };
     }
-    if (this.state.heldTool === 'consumable' && this.state.heldConsumableId) {
-      const cId = this.state.heldConsumableId;
+    if (slot.kind === 'hammer') {
+      this.state.tools.hasHammer = false;
+      this._syncActiveHandFromHotbar();
+      this.save();
+      this.emit();
+      return { kind: 'hammer', label: 'Búa Rèn' };
+    }
+    if (slot.kind === 'ore' && slot.oreId) {
+      this._syncActiveHandFromHotbar();
+      this.save();
+      this.emit();
+      return { kind: 'ore', oreId: slot.oreId, label: ORE_MAP[slot.oreId]?.name || slot.oreId };
+    }
+    if (slot.kind === 'consumable' && slot.consumableId) {
+      const cId = slot.consumableId;
       if (cId === 'lantern') {
         this.state.exploration.hasLantern = false;
+        if (this.state.exploration.leftHandItem === 'lantern') {
+          this.state.exploration.leftHandItem = this.state.exploration.glowsticks > 0 ? 'glowstick' : 'none';
+        }
       }
-      this.state.heldConsumableId = null;
-      this.state.heldTool = 'pickaxe';
+      this._syncActiveHandFromHotbar();
       this.save();
       this.emit();
       const labels = { lantern: 'Đèn Dầu', glowstick: 'Gậy Sáng', oil_bottle: 'Chai Dầu Lửa' };
       return { kind: 'consumable', consumableId: cId, label: labels[cId] || 'Vật phẩm' };
     }
-    if (this.state.heldTool === 'weapon' && this.state.equippedItemId) {
-      const idx = this.state.inventory.findIndex((i) => i.id === this.state.equippedItemId);
-      if (idx !== -1) {
-        const [itemData] = this.state.inventory.splice(idx, 1);
+    if (slot.kind === 'weapon' && slot.itemId) {
+      const wIdx = this.state.inventory.findIndex((i) => i.id === slot.itemId);
+      if (wIdx !== -1) {
+        const [itemData] = this.state.inventory.splice(wIdx, 1);
         this.state.equippedItemId = this.state.inventory.find((i) => !i.isScrap)?.id || null;
-        this.state.heldTool = 'pickaxe';
+        this._syncActiveHandFromHotbar();
         this.save();
         this.emit();
         return { kind: 'weapon', itemData, label: itemData.name };
       }
     }
+    this._syncActiveHandFromHotbar();
+    this.save();
+    this.emit();
     return null;
   }
 
   equipItem(itemId) {
     const item = this.state.inventory.find((i) => i.id === itemId);
     if (!item || item.isScrap) return false;
-    this._stowTemporaryHandSilently();
-    this.state.equippedItemId = item.id;
-    this.state.heldTool = 'weapon';
+    this._placeEntryIntoHotbar({ kind: 'weapon', itemId: item.id }, this.state.activeSlot);
     this.save();
     this.emit();
     return true;
   }
 
   cycleHeldTool() {
-    this._stowTemporaryHandSilently();
-    const order = ['pickaxe', 'hammer'];
-    if (this.state.equippedItemId && this.state.inventory.some((i) => i.id === this.state.equippedItemId)) {
-      order.push('weapon');
-    }
-    const idx = order.indexOf(this.state.heldTool);
-    this.state.heldTool = order[(idx + 1) % order.length];
-    this.save();
-    this.emit();
+    this.cycleHotbarSlot(1);
     return this.state.heldTool;
   }
 }

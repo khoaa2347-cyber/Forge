@@ -33,9 +33,15 @@ export class FPSController {
     this.elevatorRiding = false;
     this.hudEditing = false;
 
-    // Survival & Exploration state
+    // Survival, Vitals & Exploration state
+    this.hp = 100;
+    this.maxHp = 100;
+    this.stamina = 100;
+    this.maxStamina = 100;
+    this.staminaExhausted = false;
     this.oxygenRemaining = gameState.getMaxOxygenSec();
     this.oxygenWarnTimer = 0;
+    this.suffocateWarnTimer = 0;
     this.lavaCooldown = 0;
     this.insideElevatorTriggered = false;
     this.fuelSaveTimer = 0;
@@ -136,13 +142,27 @@ export class FPSController {
     this.oxygenRemaining = gameState.getMaxOxygenSec();
   }
 
+  resetVitals() {
+    this.hp = this.maxHp;
+    this.stamina = this.maxStamina;
+    this.staminaExhausted = false;
+    this.oxygenRemaining = gameState.getMaxOxygenSec();
+    this.suffocateWarnTimer = 0;
+    this.callbacks.onVitalsChanged?.(this.hp, this.maxHp, this.stamina, this.maxStamina, this.staminaExhausted);
+  }
+
   refreshViewmodel() {
     while (this.toolNode.children.length > 0) {
       this.toolNode.remove(this.toolNode.children[0]);
     }
     const tool = gameState.state.heldTool;
     let mesh = null;
-    if (tool === 'hammer') {
+    if (tool === 'none') {
+      return;
+    } else if (tool === 'pickaxe') {
+      mesh = createPickaxeMesh();
+      mesh.rotation.set(0.35, -0.3, 0.22);
+    } else if (tool === 'hammer') {
       mesh = createHammerMesh();
       mesh.rotation.set(0.35, -0.35, 0.25);
     } else if (tool === 'weapon' && gameState.state.equippedItemId) {
@@ -161,11 +181,9 @@ export class FPSController {
       mesh.scale.setScalar(0.95);
       mesh.rotation.set(0.18, -0.2, 0.1);
     }
-    if (!mesh) {
-      mesh = createPickaxeMesh();
-      mesh.rotation.set(0.35, -0.3, 0.22);
+    if (mesh) {
+      this.toolNode.add(mesh);
     }
-    this.toolNode.add(mesh);
   }
 
   refreshLeftHandViewmodel() {
@@ -176,8 +194,9 @@ export class FPSController {
     const ex = st.exploration;
     const item = ex.leftHandItem;
 
-    // Never show duplicate unique Oil Lantern (or duplicate empty glowstick) when it is already held in right hand
-    const rightHoldingLantern = st.heldTool === 'consumable' && st.heldConsumableId === 'lantern';
+    // Never show duplicate unique Oil Lantern (or duplicate empty glowstick) when it is already held in right-hand Hotbar
+    const rightHoldingLantern =
+      gameState.isLanternInHotbar() || (st.heldTool === 'consumable' && st.heldConsumableId === 'lantern');
     if (item === 'lantern' && rightHoldingLantern) {
       return;
     }
@@ -206,8 +225,10 @@ export class FPSController {
 
   swapLeftHand() {
     const next = gameState.cycleLeftHandItem();
+    this.refreshViewmodel();
     this.refreshLeftHandViewmodel();
     sound.playLanternClick();
+    this.callbacks.onToolChanged?.();
     this.callbacks.onLeftHandChanged?.(next);
     return next;
   }
@@ -290,9 +311,7 @@ export class FPSController {
       this.world.spawnGlowstickInWorld(startPos, throwVel, false);
       sound.playGlowstickThrow();
       window.AndroidBridge?.vibrate?.(20, 120);
-      st.heldConsumableId = null;
-      st.heldTool = 'pickaxe';
-      gameState.save();
+      gameState.consumeActiveRightGlowstick();
       this.refreshViewmodel();
       this.refreshLeftHandViewmodel();
       this.callbacks.onToolChanged?.();
@@ -372,9 +391,18 @@ export class FPSController {
       this.keys[e.code] = true;
       if (e.code === 'KeyE') {
         this.triggerInteract();
-      } else if (e.code === 'KeyQ') {
-        gameState.cycleHeldTool();
+      } else if (e.code === 'Digit1' || e.code === 'Digit2' || e.code === 'Digit3' || e.code === 'Digit4') {
+        const slotIdx = Number(e.code.slice(-1)) - 1;
+        gameState.selectHotbarSlot(slotIdx);
+        sound.playUiSelect();
         this.refreshViewmodel();
+        this.refreshLeftHandViewmodel();
+        this.callbacks.onToolChanged?.();
+      } else if (e.code === 'KeyQ') {
+        gameState.cycleHotbarSlot(1);
+        sound.playUiSelect();
+        this.refreshViewmodel();
+        this.refreshLeftHandViewmodel();
         this.callbacks.onToolChanged?.();
       } else if (e.code === 'KeyF') {
         this.swapLeftHand();
@@ -383,7 +411,7 @@ export class FPSController {
       } else if (e.code === 'KeyX') {
         this.throwHeldItem();
       } else if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
-        this.callbacks.onSprintChanged?.(true);
+        this.callbacks.onSprintChanged?.(!this.staminaExhausted && this.stamina > 0);
       }
     });
     window.addEventListener('keyup', (e) => {
@@ -392,6 +420,20 @@ export class FPSController {
         this.callbacks.onSprintChanged?.(this.sprinting);
       }
     });
+
+    window.addEventListener(
+      'wheel',
+      (e) => {
+        if (this._isInputBlocked() || document.pointerLockElement !== this.domElement) return;
+        if (Math.abs(e.deltaY) < 4) return;
+        gameState.cycleHotbarSlot(e.deltaY > 0 ? 1 : -1);
+        sound.playUiSelect();
+        this.refreshViewmodel();
+        this.refreshLeftHandViewmodel();
+        this.callbacks.onToolChanged?.();
+      },
+      { passive: true }
+    );
 
     this.domElement.addEventListener('click', () => {
       if (this._isInputBlocked()) return;
@@ -562,16 +604,30 @@ export class FPSController {
     this.swingTimer = this.swingDuration;
     this.swingSeq += 1;
 
-    const isWeapon = gameState.state.heldTool === 'weapon' && gameState.state.equippedItemId;
+    // Drain stamina gently on swing
+    this.stamina = Math.max(0, this.stamina - 6);
+    if (this.stamina <= 0) {
+      this.staminaExhausted = true;
+      if (this.sprinting) this.setSprinting(false);
+    }
+    this.callbacks.onVitalsChanged?.(this.hp, this.maxHp, this.stamina, this.maxStamina, this.staminaExhausted);
+
+    const held = gameState.state.heldTool;
+    const isPickaxe = held === 'pickaxe';
+    const isWeapon = held === 'weapon' && gameState.state.equippedItemId;
     const hitRock = !this.elevatorRiding && this.currentTarget?.type === 'rock';
 
     if (isWeapon) {
       sound.playSwordSlash();
     } else {
-      sound.playPickaxeSwing(hitRock);
+      sound.playPickaxeSwing(hitRock && isPickaxe);
     }
 
     if (hitRock) {
+      if (!isPickaxe) {
+        this.callbacks.onToast?.(`${svgIcon('pickaxe')} Cần cầm Cuốc Đào trên Hotbar để đào quặng!`, '#FBBF24');
+        return;
+      }
       const rock = this.currentTarget.rock;
       const dmg = gameState.getPickaxeDamage();
       const res = this.world.damageRock(rock, dmg, this.currentTarget.point);
@@ -609,15 +665,31 @@ export class FPSController {
       moveRight += this.joyInput.x;
     }
 
-    const isSprintKey = this.keys['ShiftLeft'] || this.keys['ShiftRight'] || this.sprinting;
+    const wantsSprint = this.keys['ShiftLeft'] || this.keys['ShiftRight'] || this.sprinting;
     const len = Math.hypot(moveForward, moveRight);
     let moving = false;
+    const isActuallySprinting = wantsSprint && len > 0.05 && !this.staminaExhausted && this.stamina > 0;
+
+    if (isActuallySprinting) {
+      this.stamina = Math.max(0, this.stamina - 22 * dt);
+      if (this.stamina <= 0) {
+        this.staminaExhausted = true;
+        if (this.sprinting) this.setSprinting(false);
+        this.callbacks.onToast?.(`${svgIcon('wind')} Hết thể lực! Đi bộ để hồi sức.`, '#FACC15');
+      }
+    } else {
+      const regenRate = len > 0.05 ? 10.5 : 21.0;
+      this.stamina = Math.min(this.maxStamina, this.stamina + regenRate * dt);
+      if (this.staminaExhausted && this.stamina >= 20) {
+        this.staminaExhausted = false;
+      }
+    }
 
     if (len > 0.05) {
       moving = true;
       const nf = moveForward / Math.max(1, len);
       const nr = moveRight / Math.max(1, len);
-      const speed = gameState.getMoveSpeed() * (isSprintKey ? 1.48 : 1.0);
+      const speed = gameState.getMoveSpeed() * (isActuallySprinting ? 1.48 : 1.0);
 
       const sin = Math.sin(this.yaw);
       const cos = Math.cos(this.yaw);
@@ -633,12 +705,12 @@ export class FPSController {
         this.position.z = resolved.z;
       }
 
-      this.bobPhase += dt * (isSprintKey ? 11.4 : 7.8);
+      this.bobPhase += dt * (isActuallySprinting ? 11.4 : 7.8);
       this.stepTimer -= dt;
       if (this.stepTimer <= 0) {
         const surface = this.position.z >= 6.55 ? 'cave' : 'wood';
         sound.playFootstep(surface);
-        this.stepTimer = isSprintKey ? 0.29 : 0.42;
+        this.stepTimer = isActuallySprinting ? 0.29 : 0.42;
       }
     } else {
       this.bobPhase = 0;
@@ -682,18 +754,27 @@ export class FPSController {
         this.world.revealAroundPlayer(this.position.x, this.position.z, revealRadius);
       }
 
-      // Lava hazard check on Tier 5
+      // Lava hazard check on Tier 5 (-35 HP per hit, collapse if <= 0)
       if (this.lavaCooldown <= 0 && this.world.isPlayerTouchingLava(this.position.x, this.position.z, this.position.y - 1.65)) {
         this.lavaCooldown = 1.8;
+        this.hp = Math.max(0, this.hp - 35);
         sound.playLavaBurn();
         window.AndroidBridge?.vibrate?.(120, 240);
-        this.position.set(0, 1.65, 20.6);
-        this.yaw = Math.PI;
-        this.callbacks.onLavaBurn?.();
+        if (this.hp <= 0) {
+          this.callbacks.onPlayerCollapse?.('lava');
+        } else {
+          this.position.set(0, 1.65, 20.6);
+          this.yaw = Math.PI;
+          this.callbacks.onLavaBurn?.(this.hp);
+        }
       }
 
-      // Oil Lantern burn timer when actively held & lit
-      if (lanternLit && !this.modalOpen) {
+      // Oil Lantern burn timer when actively held & lit (in either hand)
+      const rightLanternHolding =
+        gameState.state.heldTool === 'consumable' &&
+        gameState.state.heldConsumableId === 'lantern' &&
+        ex.lanternFuelSec > 0;
+      if ((lanternLit || rightLanternHolding) && !this.modalOpen) {
         ex.lanternFuelSec = Math.max(0, ex.lanternFuelSec - dt);
         this.fuelSaveTimer += dt;
         if (this.fuelSaveTimer >= 3.0) {
@@ -712,7 +793,7 @@ export class FPSController {
       if (activeTier >= 2 && this.position.z >= 19.4 && !this.modalOpen) {
         this.oxygenRemaining = Math.max(0, this.oxygenRemaining - dt);
         const maxO2 = gameState.getMaxOxygenSec();
-        if (this.oxygenRemaining <= 20 || this.oxygenRemaining / maxO2 <= 0.2) {
+        if (this.oxygenRemaining > 0 && (this.oxygenRemaining <= 20 || this.oxygenRemaining / maxO2 <= 0.2)) {
           this.oxygenWarnTimer -= dt;
           if (this.oxygenWarnTimer <= 0) {
             this.oxygenWarnTimer = 1.6;
@@ -721,14 +802,26 @@ export class FPSController {
           }
         }
         if (this.oxygenRemaining <= 0) {
-          this.callbacks.onSuffocate?.();
+          this.hp = Math.max(0, this.hp - 18 * dt);
+          this.suffocateWarnTimer -= dt;
+          if (this.suffocateWarnTimer <= 0) {
+            this.suffocateWarnTimer = 1.25;
+            sound.playOxygenWarn();
+            this.callbacks.onLowOxygenWarn?.(0, maxO2);
+          }
+          if (this.hp <= 0) {
+            this.callbacks.onSuffocate?.();
+          }
         }
       } else if (activeTier === 1) {
         this.oxygenRemaining = gameState.getMaxOxygenSec();
       }
     } else if (!inMine) {
       this.oxygenRemaining = gameState.getMaxOxygenSec();
+      this.hp = Math.min(this.maxHp, this.hp + 14 * dt);
     }
+
+    this.callbacks.onVitalsChanged?.(this.hp, this.maxHp, this.stamina, this.maxStamina, this.staminaExhausted);
 
     // Update Hand dynamic PointLight (Lantern flicker in left OR right hand, or Glowstick glow)
     const nowSec = performance.now() * 0.001;

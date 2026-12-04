@@ -329,12 +329,142 @@ body {
 }
 
 /* ============================================================================
+   CURVED VITALS GAUGE (Health + Stamina Silhouette Widget)
+   ============================================================================ */
+#vitals-gauge {
+  position: fixed;
+  top: max(54px, calc(env(safe-area-inset-top) + 46px));
+  left: max(8px, env(safe-area-inset-left));
+  width: 102px;
+  height: 102px;
+  z-index: 19;
+  pointer-events: none;
+  filter: drop-shadow(0 3px 6px rgba(0, 0, 0, 0.85));
+}
+
+.vitals-svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.vitals-arc-bg {
+  fill: none;
+  stroke-linecap: butt;
+}
+
+.vitals-arc-bg.sta-bg {
+  stroke: rgba(25, 22, 12, 0.72);
+  stroke-width: 7.5;
+}
+
+.vitals-arc-bg.hp-bg {
+  stroke: rgba(26, 12, 8, 0.65);
+  stroke-width: 6.5;
+}
+
+.vitals-arc-fill {
+  fill: none;
+  stroke-linecap: butt;
+  transition: stroke-dashoffset 0.12s linear, stroke 0.2s ease;
+}
+
+.vitals-arc-fill.sta-fill {
+  stroke: #facc15;
+  stroke-width: 6;
+  filter: drop-shadow(0 0 4px rgba(250, 204, 21, 0.55));
+}
+
+.vitals-arc-fill.hp-fill {
+  stroke: #ff5e1a;
+  stroke-width: 5.5;
+  filter: drop-shadow(0 0 5px rgba(255, 94, 26, 0.55));
+}
+
+.vitals-arc-ticks {
+  fill: none;
+  pointer-events: none;
+}
+
+.vitals-arc-ticks.sta-ticks {
+  stroke: rgba(12, 10, 6, 0.75);
+  stroke-width: 8;
+  stroke-dasharray: 2 14.5;
+}
+
+.vitals-arc-ticks.hp-ticks {
+  stroke: rgba(15, 8, 5, 0.85);
+  stroke-width: 7.5;
+  stroke-dasharray: 2.2 12.1;
+}
+
+.vitals-silhouette {
+  fill: rgba(16, 13, 11, 0.68);
+  stroke: #f4ece0;
+  stroke-width: 2.1;
+  stroke-linejoin: round;
+  transition: stroke 0.2s ease;
+}
+
+.vitals-readout {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(15, 11, 8, 0.86);
+  border: 1px solid rgba(255, 94, 26, 0.65);
+  font-family: 'Courier Prime', monospace;
+  font-size: 11px;
+  font-weight: 800;
+  color: #fdba74;
+  line-height: 1.2;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 2px;
+}
+
+.vitals-readout small {
+  font-size: 8px;
+  color: #e5e0d8;
+  opacity: 0.75;
+}
+
+#vitals-gauge.hp-low .vitals-arc-fill.hp-fill {
+  stroke: #ef4444;
+  animation: hpPulse 0.65s infinite alternate;
+}
+
+#vitals-gauge.hp-low .vitals-silhouette {
+  stroke: #fca5a5;
+}
+
+#vitals-gauge.hp-low .vitals-readout {
+  border-color: #ef4444;
+  color: #fecaca;
+}
+
+#vitals-gauge.sta-exhausted .vitals-arc-fill.sta-fill {
+  stroke: #ca8a04;
+  opacity: 0.65;
+}
+
+#vitals-gauge.sta-exhausted .vitals-sta-ico {
+  opacity: 0.55;
+}
+
+@keyframes hpPulse {
+  from { filter: drop-shadow(0 0 3px rgba(239, 68, 68, 0.4)); }
+  to { filter: drop-shadow(0 0 11px rgba(239, 68, 68, 0.95)); }
+}
+
+/* ============================================================================
    SURVIVAL GAUGES — Tactile Brass Pressure Tube (O2) & Amber Lantern Flask
    ============================================================================ */
 #survival-hud {
   position: fixed;
-  top: max(54px, calc(env(safe-area-inset-top) + 46px));
-  left: max(8px, env(safe-area-inset-left));
+  top: max(56px, calc(env(safe-area-inset-top) + 48px));
+  left: max(120px, calc(env(safe-area-inset-left) + 112px));
   z-index: 19;
   display: flex;
   align-items: center;
@@ -342,7 +472,7 @@ body {
   gap: 7px;
   flex-wrap: wrap;
   pointer-events: none;
-  max-width: 72%;
+  max-width: 56%;
 }
 
 .surv-pill {
@@ -829,6 +959,7 @@ body {
 
 body.modal-open #touch-controls,
 body.modal-open #top-hud,
+body.modal-open #vitals-gauge,
 body.modal-open #survival-hud,
 body.modal-open #crosshair,
 body.modal-open #target-hud {
@@ -1050,6 +1181,123 @@ body.modal-open #target-hud {
 .act-btn-throw.pressed {
   background: #9a3412;
   border-color: #fed7aa;
+}
+
+/* ============================================================================
+   4-SLOT HOTBAR (Centered bottom dock, Lethal-Company dashed bracket style)
+   ============================================================================ */
+.hotbar-dock {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: max(12px, env(safe-area-inset-bottom));
+  margin: 0 auto;
+  width: fit-content;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 9px;
+  background: rgba(14, 10, 8, 0.72);
+  border: 1.5px solid rgba(184, 134, 11, 0.45);
+  box-shadow: 0 5px 16px rgba(0, 0, 0, 0.75);
+  pointer-events: auto;
+  transform-origin: center bottom;
+}
+
+.hotbar-slot {
+  position: relative;
+  min-width: 52px;
+  min-height: 52px;
+  width: 54px;
+  height: 54px;
+  border-radius: 6px;
+  background: linear-gradient(180deg, rgba(35, 25, 19, 0.88), rgba(16, 12, 10, 0.94));
+  border: 1.5px dashed rgba(156, 163, 175, 0.42);
+  color: #f4ece0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 4px;
+  cursor: pointer;
+  touch-action: manipulation;
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.72);
+  transition: transform 0.08s ease, border-color 0.14s ease, box-shadow 0.14s ease, background 0.14s ease;
+}
+
+.hotbar-slot:active {
+  transform: scale(0.93);
+}
+
+.hotbar-slot.active {
+  border: 2px dashed var(--brass-bright);
+  background: linear-gradient(180deg, rgba(68, 42, 22, 0.94), rgba(32, 19, 10, 0.97));
+  box-shadow:
+    inset 0 0 12px rgba(255, 94, 26, 0.28),
+    0 0 14px rgba(246, 207, 107, 0.45);
+  transform: translateY(-2px) scale(1.04);
+}
+
+.hotbar-slot.empty {
+  background: rgba(15, 12, 10, 0.56);
+  border-color: rgba(148, 163, 184, 0.28);
+}
+
+.hotbar-slot.active.empty {
+  border-color: var(--brass-bright);
+  background: rgba(42, 28, 18, 0.68);
+}
+
+.hotbar-key {
+  position: absolute;
+  top: 2px;
+  left: 4px;
+  font-family: 'Courier Prime', monospace;
+  font-size: 9px;
+  font-weight: 800;
+  color: rgba(214, 200, 173, 0.72);
+  line-height: 1;
+}
+
+.hotbar-slot.active .hotbar-key {
+  color: #fde68a;
+}
+
+.hotbar-ico {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.hotbar-ico .ui-ico {
+  width: 24px;
+  height: 24px;
+  filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.9));
+}
+
+.hotbar-sub {
+  position: absolute;
+  bottom: 2px;
+  right: 4px;
+  font-family: 'Courier Prime', monospace;
+  font-size: 9px;
+  font-weight: 800;
+  color: #fde68a;
+  text-shadow: 0 1px 2px #000;
+  line-height: 1;
+}
+
+.hotbar-ore-dot {
+  position: absolute;
+  bottom: 4px;
+  right: 4px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  border: 1px solid rgba(0, 0, 0, 0.8);
 }
 
 @keyframes pulseBtn {
@@ -3065,7 +3313,8 @@ body.hud-editing #hud-editor-overlay {
 }
 
 body.hud-editing #touch-controls,
-body.hud-editing #top-hud {
+body.hud-editing #top-hud,
+body.hud-editing #vitals-gauge {
   display: flex !important;
 }
 
@@ -3162,6 +3411,7 @@ body.hud-editing [data-hud-id].hud-edit-selected {
    OUTSIDE-GAME MAIN MENU (Dark Forge Hearth + Ornate Filigree)
    ============================================================================ */
 body.in-main-menu #top-hud,
+body.in-main-menu #vitals-gauge,
 body.in-main-menu #survival-hud,
 body.in-main-menu #touch-controls,
 body.in-main-menu #crosshair,
@@ -3491,8 +3741,44 @@ body.in-main-menu #target-hud {
     padding: 4px 10px;
     font-size: 11px;
   }
+  #vitals-gauge {
+    top: max(46px, calc(env(safe-area-inset-top) + 40px));
+    width: 84px;
+    height: 84px;
+  }
   #survival-hud {
     top: max(46px, calc(env(safe-area-inset-top) + 40px));
+    left: max(98px, calc(env(safe-area-inset-left) + 92px));
+  }
+  .hotbar-dock {
+    bottom: max(8px, env(safe-area-inset-bottom));
+    gap: 4px;
+    padding: 3px 5px;
+  }
+  .hotbar-slot {
+    min-width: 44px;
+    min-height: 44px;
+    width: 45px;
+    height: 45px;
+  }
+  .hotbar-ico .ui-ico {
+    width: 20px;
+    height: 20px;
+  }
+  #joy-base {
+    left: max(12px, env(safe-area-inset-left));
+    bottom: max(12px, env(safe-area-inset-bottom));
+    width: 102px;
+    height: 102px;
+  }
+  #joy-knob {
+    width: 44px;
+    height: 44px;
+  }
+  #action-pad {
+    right: max(10px, env(safe-area-inset-right));
+    bottom: max(10px, env(safe-area-inset-bottom));
+    gap: 6px;
   }
   .modal-card {
     height: 96%;
@@ -3505,17 +3791,25 @@ body.in-main-menu #target-hud {
     height: 172px;
   }
   .act-btn {
-    min-width: 56px;
-    min-height: 56px;
-    width: 58px;
-    height: 58px;
-    font-size: 10px;
+    min-width: 52px;
+    min-height: 52px;
+    width: 54px;
+    height: 54px;
+    font-size: 9px;
+  }
+  .act-btn .hud-icon {
+    width: 24px;
+    height: 24px;
   }
   .act-btn.primary {
-    min-width: 74px;
-    min-height: 74px;
-    width: 76px;
-    height: 76px;
+    min-width: 68px;
+    min-height: 68px;
+    width: 70px;
+    height: 70px;
+  }
+  .act-btn.primary .hud-icon {
+    width: 32px;
+    height: 32px;
   }
   .inworld-top-pill {
     font-size: 11px;

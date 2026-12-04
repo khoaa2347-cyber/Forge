@@ -62,6 +62,7 @@ export const ICONS = {
   gem: `<path d="M6.5 4.5h11l3 5-8.5 11-8.5-11 3-5z" fill="currentColor" fill-opacity="0.22"/><path d="M3.5 9.5h17M12 4.5l-2.5 5 2.5 11 2.5-11-2.5-5z"/>`,
   wind: `<path d="M4 9h11.5a2.5 2.5 0 1 0-2.5-2.5M4 13h14.5a2.5 2.5 0 1 1-2.5 2.5M4 17h8.5a2 2 0 1 1-2 2"/>`,
   dot: `<circle cx="12" cy="12" r="5" fill="currentColor"/>`,
+  battery_bolt: `<rect x="2.5" y="6.5" width="16.5" height="11" rx="2" fill="currentColor" fill-opacity="0.18"/><path d="M19 10h2.5v4H19"/><path d="M11.5 8.5L8.2 12.5h3L9.8 16l3.5-4h-3l1.2-3.5z" fill="currentColor"/>`,
 };
 
 export function svgIcon(name, className = 'ui-ico') {
