@@ -599,6 +599,21 @@ class SoundEngine {
     this._tone(554.37, 554.37, 0.2, 'sine', 0.15, 0.12);
     this._tone(659.25, 659.25, 0.34, 'triangle', 0.16, 0.2);
   }
+
+  playFireSizzleTick() {
+    if (!this._ready()) return;
+    this._noise(0.32, 1650 + Math.random() * 550, 0.9, 0.09, 'bandpass', 0);
+    this._tone(115 + Math.random() * 25, 78, 0.18, 'sawtooth', 0.045, 0.02);
+  }
+
+  playYouDiedHorror() {
+    if (!this._ready()) return;
+    // Deep dread sub-boom + dissonant bowed brass toll
+    this._tone(58, 28, 1.6, 'sine', 0.32, 0);
+    this._tone(87.31, 79, 1.45, 'sawtooth', 0.11, 0.06);
+    this._tone(123.47, 110, 1.5, 'triangle', 0.12, 0.12);
+    this._noise(0.95, 580, 1.6, 0.14, 'lowpass', 0.04);
+  }
 }
 
 export const sound = new SoundEngine();

@@ -144,10 +144,12 @@ function bootGame() {
     onInteract: (inter) => gameUI?.handleStationInteract(inter),
     onToolChanged: () => gameUI?.refreshHUD(),
     onSprintChanged: (running) => gameUI?.syncSprintButton(running),
+    onCrouchChanged: (crouching) => gameUI?.syncCrouchButton(crouching),
+    onBurnChanged: (remSec) => gameUI?.updateBurnHUD(remSec),
     onEnterElevator: () => gameUI?.showToast(`${svgIcon('elevator')} Đã vào thang máy! Ngắm nút tầng trên bảng 3D & bấm [E]`, '#7DD3FC'),
     onLavaBurn: (remHp) => {
-      gameUI?.triggerDangerAlert(`NHIỆT DUNG NHAM THIÊU ĐỐT! (-35 HP • Còn ${Math.ceil(remHp || 0)})`, 'stinger', 2200);
-      gameUI?.showToast(`${svgIcon('flame')} BỊ BỎNG DUNG NHAM! (-35 HP) Đã đẩy về cửa tầng!`, '#EF4444');
+      gameUI?.triggerDangerAlert(`CƠ THỂ BỐC CHÁY! (-5 HP/s trong 8s • Còn ${Math.ceil(remHp || 0)} HP)`, 'stinger', 2500);
+      gameUI?.showToast(`${svgIcon('flame')} CHẠM DUNG NHAM! Cơ thể đang bốc cháy trong 8s (-40 HP)!`, '#EF4444');
     },
     onLowOxygenWarn: (remSec) => {
       gameUI?.triggerDangerAlert(
@@ -161,6 +163,11 @@ function bootGame() {
     },
     onSuffocate: () => gameUI?.handleSuffocation(),
     onPlayerCollapse: (cause) => gameUI?.handleCollapse(cause),
+    onDeathStarted: () => {
+      gameUI?.closeAllModals(true);
+      forgeStage?.endForgeSession?.(true);
+    },
+    onDeathOverlayReady: (cause) => gameUI?.showDeathOverlay(cause),
     onVitalsChanged: (hp, maxHp, sta, maxSta, ex) => gameUI?.updateVitalsHUD(hp, maxHp, sta, maxSta, ex),
     onMedkitProgress: (st) => gameUI?.updateMedkitHUD(st),
     onLeftHandChanged: () => gameUI?.refreshHUD(),
@@ -188,9 +195,21 @@ function bootGame() {
     controller,
     multiplayer,
     onEnterGame: () => {
-      controller.position.set(0, 1.65, 3.6);
-      controller.yaw = 0;
-      controller.pitch = -0.05;
+      if (gameState.state.hp <= 0 || controller.deadState?.active) {
+        controller.respawnFromDeath();
+      } else {
+        controller.isCrouching = false;
+        controller.currentEyeOffset = 1.65;
+        controller.jumpOffset = 0;
+        controller.jumpVel = 0;
+        controller.isGrounded = true;
+        controller.position.set(0, 1.65, 3.6);
+        controller.yaw = 0;
+        controller.pitch = -0.05;
+        controller.playerRig.setBodycamMode(true);
+      }
+      gameUI?.hideDeathOverlay();
+      gameUI?.syncCrouchButton(false);
       if (world.inMine) {
         world.exitToWorkshop();
       }
@@ -199,6 +218,7 @@ function bootGame() {
     },
     onReturnMainMenu: () => {
       if (world.inMine) world.exitToWorkshop();
+      gameUI?.hideDeathOverlay();
       gameUI?.closeAllModals(true);
     },
     onFovChange: (fov) => {
@@ -228,7 +248,7 @@ function bootGame() {
   // Expose Android lifecycle hooks
   window.saveGameNow = () => gameState.save();
   window.handleAndroidBack = () => {
-    if (forgeStage.isLockedCutscene() || gameUI.isElevatorLocked()) return;
+    if (controller.deadState?.active || forgeStage.isLockedCutscene() || gameUI.isElevatorLocked()) return;
     if (menuController.isEditingHud) {
       menuController.closeHudEditor(true);
       return;
@@ -306,7 +326,8 @@ function bootGame() {
       controller.update(dt);
     }
     forgeStage.update(dt, elapsed);
-    world.update(dt, elapsed, controller.position);
+    const lightCtx = controller.getLightContext ? controller.getLightContext() : null;
+    world.update(dt, elapsed, controller.position, lightCtx);
     gameUI.updateSurvivalHUD();
 
     mpSyncTimer += dt;

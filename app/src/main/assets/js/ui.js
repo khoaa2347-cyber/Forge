@@ -54,6 +54,15 @@ export class GameUI {
     this.sprintBtn = document.getElementById('btn-sprint');
     this.sprintIcon = document.getElementById('sprint-icon');
     this.sprintLabel = document.getElementById('sprint-label');
+    this.crouchBtn = document.getElementById('btn-crouch');
+    this.crouchLabel = document.getElementById('crouch-label');
+    this.jumpBtn = document.getElementById('btn-jump');
+    this.burnHudPill = document.getElementById('burn-hud-pill');
+    this.burnHudText = document.getElementById('burn-hud-text');
+    this.deathOverlay = document.getElementById('death-screen-overlay');
+    this.deathCauseSub = document.getElementById('death-cause-sub');
+    this.deathRespawnBtn = document.getElementById('btn-death-respawn');
+    this.deathExitBtn = document.getElementById('btn-death-exit');
 
     // 5-second Elevator Transit overlay
     this.elevOverlay = document.getElementById('elevator-ride-overlay');
@@ -122,6 +131,50 @@ export class GameUI {
     if (this.sprintLabel) {
       this.sprintLabel.textContent = running ? 'Chạy' : 'Đi Bộ';
     }
+  }
+
+  syncCrouchButton(isCrouching) {
+    const crouching = Boolean(isCrouching);
+    if (this.crouchBtn) {
+      this.crouchBtn.classList.toggle('active', crouching);
+    }
+    if (this.crouchLabel) {
+      this.crouchLabel.textContent = crouching ? 'Đứng' : 'Ngồi';
+    }
+  }
+
+  updateBurnHUD(burnSec) {
+    const rem = Math.max(0, Number(burnSec) || 0);
+    if (this.burnHudPill) {
+      this.burnHudPill.classList.toggle('hidden', rem <= 0.05);
+    }
+    if (this.burnHudText && rem > 0.05) {
+      this.burnHudText.textContent = `CHÁY ${rem.toFixed(1)}s`;
+    }
+    if (this.survivalHud && rem > 0.05) {
+      this.survivalHud.classList.remove('hidden');
+    }
+  }
+
+  showDeathOverlay(cause = 'burn') {
+    this.closeAllModals(true);
+    if (!this.deathOverlay) return;
+    if (this.deathCauseSub) {
+      this.deathCauseSub.textContent =
+        cause === 'oxygen'
+          ? 'Bóng tối hầm sâu và cơn ngạt thở đã cướp đi sinh mạng của bạn.'
+          : 'Ngọn lửa dung nham thiêu rụi sinh mạng thợ rèn của bạn.';
+    }
+    this.deathOverlay.classList.remove('hidden');
+    requestAnimationFrame(() => {
+      this.deathOverlay?.classList.add('visible');
+    });
+  }
+
+  hideDeathOverlay() {
+    if (!this.deathOverlay) return;
+    this.deathOverlay.classList.remove('visible');
+    this.deathOverlay.classList.add('hidden');
   }
 
   resetWorldAfterDataChange(isFullReset = false) {
@@ -194,6 +247,42 @@ export class GameUI {
       sound.playUiSelect();
     });
 
+    this.crouchBtn?.addEventListener('click', () => {
+      if (this.menuController?.isEditingHud) return;
+      this.controller.toggleCrouch();
+      sound.playUiSelect();
+    });
+
+    this.jumpBtn?.addEventListener('pointerdown', (e) => {
+      if (this.menuController?.isEditingHud) return;
+      e.preventDefault();
+      this.controller.triggerJump();
+    });
+
+    this.deathRespawnBtn?.addEventListener('click', () => {
+      sound.playUiSelect();
+      const penalty = gameState.applyDeathOrePenalty(0.5);
+      this.world.exitToWorkshop();
+      this.controller.respawnFromDeath();
+      this.hideDeathOverlay();
+      this.world.refreshDebtSign();
+      this.refreshHUD();
+      const lostMsg = penalty.totalLost > 0 ? ` (Mất ${penalty.totalLost} quặng thô trong Balo)` : '';
+      this.showToast(`${svgIcon('flame')} Đã hồi sinh tại Xưởng Rèn!${lostMsg}`, '#FBBF24');
+    });
+
+    this.deathExitBtn?.addEventListener('click', () => {
+      sound.playUiSelect();
+      gameState.applyDeathOrePenalty(0.5);
+      this.world.exitToWorkshop();
+      this.controller.respawnFromDeath();
+      this.hideDeathOverlay();
+      this.refreshHUD();
+      gameState.save();
+      this.menuController?.openMainMenu();
+      this.controller.setMainMenuActive(true);
+    });
+
     this.interactBtn?.addEventListener('click', () => {
       if (this.menuController?.isEditingHud) return;
       this.controller.triggerInteract();
@@ -232,6 +321,7 @@ export class GameUI {
 
     this.refreshTouchVisibility();
     this.syncSprintButton(this.controller.sprinting);
+    this.syncCrouchButton(this.controller.isCrouching);
   }
 
   updateMedkitHUD(st) {
@@ -408,8 +498,10 @@ export class GameUI {
     const st = gameState.state;
     const ex = st.exploration || {};
     const inMine = this.world.inMine;
-    const showHud = inMine || ex.hasLantern || (ex.glowsticks || 0) > 0;
+    const isBurning = (this.controller?.burnRemaining || 0) > 0.05;
+    const showHud = inMine || ex.hasLantern || (ex.glowsticks || 0) > 0 || isBurning;
     this.survivalHud.classList.toggle('hidden', !showHud);
+    this.updateBurnHUD(this.controller?.burnRemaining || 0);
     if (!showHud) return;
 
     const maxO2 = gameState.getMaxOxygenSec();
@@ -614,6 +706,7 @@ export class GameUI {
       !this.confirmModal?.classList.contains('hidden') ||
       !document.getElementById('forge-modal').classList.contains('hidden') ||
       !document.getElementById('enhance-modal').classList.contains('hidden') ||
+      Boolean(this.controller?.deadState?.active) ||
       Boolean(this.menuController?.isEditingHud) ||
       Boolean(this.menuController?.activeSubscreen)
     );

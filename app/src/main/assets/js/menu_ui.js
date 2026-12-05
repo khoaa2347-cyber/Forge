@@ -6,6 +6,8 @@ const HUD_LABELS = {
   joy: 'Cần Điều Hướng (Joystick)',
   mine: 'Nút Đào / Đập',
   interact: 'Nút Tương Tác',
+  jump: 'Nút Nhảy',
+  crouch: 'Nút Ngồi / Đứng',
   sprint: 'Nút Đi Bộ / Chạy',
   use: 'Nút Dùng Đồ',
   hotbar: 'Thanh Trang Bị (4 Ô)',
@@ -135,6 +137,8 @@ export class MenuAndSettingsController {
     this.hudEditorSelectedEl = document.getElementById('hud-editor-selected');
     this.hudEditorScaleSlider = document.getElementById('hud-editor-scale');
     this.hudEditorScaleVal = document.getElementById('hud-editor-scale-val');
+    this.hudEditorOpacitySlider = document.getElementById('hud-editor-opacity');
+    this.hudEditorOpacityVal = document.getElementById('hud-editor-opacity-val');
 
     this._bindMainMenu();
     this._bindSettingsEvents();
@@ -753,16 +757,16 @@ export class MenuAndSettingsController {
       const opPct = Math.round((hl.opacity ?? 0.95) * 100);
       this.settingsListEl.innerHTML = `
         <div class="rpg-row focused" data-meta-key="hudGlobalScale">
-          <span class="rpg-row-label">Kích Thước Nút Chung</span>
+          <span class="rpg-row-label">Kích Thước Nút Chung (50%-150%)</span>
           <div class="rpg-slider-wrap">
-            <input type="range" id="set-hud-gscale" min="70" max="150" step="5" value="${gsPct}" />
+            <input type="range" id="set-hud-gscale" min="50" max="150" step="5" value="${gsPct}" />
             <span class="rpg-slider-num" id="set-hud-gscale-val">${gsPct}%</span>
           </div>
         </div>
         <div class="rpg-row" data-meta-key="hudOpacity">
-          <span class="rpg-row-label">Độ Đậm Nút Cảm Ứng</span>
+          <span class="rpg-row-label">Độ Mờ Nút Cảm Ứng (20%-100%)</span>
           <div class="rpg-slider-wrap">
-            <input type="range" id="set-hud-opacity" min="40" max="100" step="5" value="${opPct}" />
+            <input type="range" id="set-hud-opacity" min="20" max="100" step="5" value="${opPct}" />
             <span class="rpg-slider-num" id="set-hud-opacity-val">${opPct}%</span>
           </div>
         </div>
@@ -961,7 +965,7 @@ export class MenuAndSettingsController {
       const id = el.dataset.hudId;
       const cfg = items[id] || {};
       const itemScale = typeof cfg.scale === 'number' ? cfg.scale : 1.0;
-      const combinedScale = Math.max(0.65, Math.min(1.65, globalScale * itemScale));
+      const combinedScale = Math.max(0.5, Math.min(1.5, globalScale * itemScale));
 
       if (typeof cfg.xPct === 'number' && typeof cfg.yPct === 'number') {
         el.style.position = 'fixed';
@@ -990,6 +994,9 @@ export class MenuAndSettingsController {
     this.controller.setHudEditing(true);
     document.body.classList.add('hud-editing');
     this.hudEditorOverlay?.classList.remove('hidden');
+    const opPct = Math.round((gameState.state.settings.hudLayout?.opacity ?? 0.95) * 100);
+    if (this.hudEditorOpacitySlider) this.hudEditorOpacitySlider.value = String(opPct);
+    if (this.hudEditorOpacityVal) this.hudEditorOpacityVal.textContent = `${opPct}%`;
     this._selectHudEditorItem(this.selectedHudId);
   }
 
@@ -1013,7 +1020,7 @@ export class MenuAndSettingsController {
       el.classList.toggle('hud-edit-selected', el.dataset.hudId === hudId);
     });
     const itemCfg = gameState.state.settings.hudLayout?.items?.[hudId] || {};
-    const sc = typeof itemCfg.scale === 'number' ? itemCfg.scale : 1.0;
+    const sc = Math.max(0.5, Math.min(1.5, typeof itemCfg.scale === 'number' ? itemCfg.scale : 1.0));
     if (this.hudEditorSelectedEl) {
       this.hudEditorSelectedEl.textContent = `Đang chọn: ${HUD_LABELS[hudId] || hudId}`;
     }
@@ -1077,6 +1084,18 @@ export class MenuAndSettingsController {
       this.applyHudLayout();
     });
 
+    this.hudEditorOpacitySlider?.addEventListener('input', (e) => {
+      if (!this.isEditingHud) return;
+      const pct = Number(e.target.value);
+      if (this.hudEditorOpacityVal) this.hudEditorOpacityVal.textContent = `${pct}%`;
+      if (!gameState.state.settings.hudLayout) {
+        gameState.state.settings.hudLayout = { globalScale: 1.0, opacity: 0.95, items: {} };
+      }
+      gameState.state.settings.hudLayout.opacity = pct / 100;
+      gameState.save();
+      this.applyHudLayout();
+    });
+
     document.getElementById('btn-hud-reset-one')?.addEventListener('click', () => {
       if (!this.selectedHudId) return;
       gameState.resetHudLayout(this.selectedHudId);
@@ -1088,6 +1107,9 @@ export class MenuAndSettingsController {
     document.getElementById('btn-hud-reset-all')?.addEventListener('click', () => {
       gameState.resetHudLayout();
       this.applyHudLayout();
+      const opPct = Math.round((gameState.state.settings.hudLayout?.opacity ?? 0.95) * 100);
+      if (this.hudEditorOpacitySlider) this.hudEditorOpacitySlider.value = String(opPct);
+      if (this.hudEditorOpacityVal) this.hudEditorOpacityVal.textContent = `${opPct}%`;
       this._selectHudEditorItem(this.selectedHudId);
       this.onShowToast?.(`${svgIcon('reset')} Đã đưa toàn bộ nút về vị trí mặc định!`, '#38BDF8');
     });

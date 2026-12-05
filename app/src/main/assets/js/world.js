@@ -33,6 +33,7 @@ import {
   VOXEL_Y,
   buildCulledCaveMeshes,
   generateVoxelCave,
+  getCaveCeilingYAtWorld,
   getCaveFloorYAtWorld,
   getCaveSdfAtWorld,
   getCaveSdfGradAtWorld,
@@ -325,18 +326,42 @@ export class GameWorld {
     this.workshopRoot.add(this.debtSignMesh);
     this._registerInteractable(this.debtSignMesh, 'debt', 'Ông Chủ Nợ & Cửa Hàng', 'Bán Đồ, Trả Nợ & Mua Đồ Mỏ');
 
-    // 6 Empty Wall Racks mounted on Front-Left West Wall (0..2) and Front-Left South Wall (3..5)
+    // 6 Slim Handcrafted Wall Plaques mounted on West Wall (0..2) and South Wall (3..5)
     const rackConfigs = [
-      { pos: [-6.72, 1.82, 3.42], rotY: Math.PI / 2, platePos: [-6.86, 0.96, 3.42], plateRotY: Math.PI / 2 },
-      { pos: [-6.72, 1.82, 4.48], rotY: Math.PI / 2, platePos: [-6.86, 0.96, 4.48], plateRotY: Math.PI / 2 },
-      { pos: [-6.72, 1.82, 5.54], rotY: Math.PI / 2, platePos: [-6.86, 0.96, 5.54], plateRotY: Math.PI / 2 },
-      { pos: [-5.35, 1.82, 6.22], rotY: Math.PI, platePos: [-5.35, 0.96, 6.36], plateRotY: Math.PI },
-      { pos: [-4.05, 1.82, 6.22], rotY: Math.PI, platePos: [-4.05, 0.96, 6.36], plateRotY: Math.PI },
-      { pos: [-2.75, 1.82, 6.22], rotY: Math.PI, platePos: [-2.75, 0.96, 6.36], plateRotY: Math.PI },
+      { pos: [-6.78, 1.82, 3.42], rotY: Math.PI / 2, platePos: [-6.86, 0.96, 3.42], plateRotY: Math.PI / 2 },
+      { pos: [-6.78, 1.82, 4.48], rotY: Math.PI / 2, platePos: [-6.86, 0.96, 4.48], plateRotY: Math.PI / 2 },
+      { pos: [-6.78, 1.82, 5.54], rotY: Math.PI / 2, platePos: [-6.86, 0.96, 5.54], plateRotY: Math.PI / 2 },
+      { pos: [-5.35, 1.82, 6.28], rotY: Math.PI, platePos: [-5.35, 0.96, 6.36], plateRotY: Math.PI },
+      { pos: [-4.05, 1.82, 6.28], rotY: Math.PI, platePos: [-4.05, 0.96, 6.36], plateRotY: Math.PI },
+      { pos: [-2.75, 1.82, 6.28], rotY: Math.PI, platePos: [-2.75, 0.96, 6.36], plateRotY: Math.PI },
     ];
+    const plaqueOakMat = flatMat('#362214', { roughness: 0.84, metalness: 0.08 });
+    const plaqueTrimMat = flatMat('#9A6F22', { roughness: 0.34, metalness: 0.82 });
+    const plaquePegMat = flatMat('#2C333D', { roughness: 0.42, metalness: 0.85 });
 
     rackConfigs.forEach((cfg, i) => {
       const rackHolder = new THREE.Group();
+
+      const plaqueGroup = new THREE.Group();
+      plaqueGroup.position.set(cfg.pos[0], cfg.pos[1], cfg.pos[2]);
+      plaqueGroup.rotation.y = cfg.rotY;
+
+      // Slim dark-oak back board pushed against wall; zero bulky front bars covering weapons
+      const board = new THREE.Mesh(new THREE.BoxGeometry(0.88, 1.18, 0.04), plaqueOakMat);
+      board.position.set(0, -0.02, -0.08);
+      const topBar = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.036, 0.052), plaqueTrimMat);
+      topBar.position.set(0, 0.56, -0.075);
+      const botBar = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.036, 0.052), plaqueTrimMat);
+      botBar.position.set(0, -0.60, -0.075);
+      plaqueGroup.add(board, topBar, botBar);
+
+      // Two thin recessed rear pegs sitting behind the mounted weapon/armor
+      for (const sx of [-0.14, 0.14]) {
+        const peg = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.016, 0.07, 6), plaquePegMat);
+        peg.rotation.x = Math.PI / 2;
+        peg.position.set(sx, 0.16, -0.035);
+        plaqueGroup.add(peg);
+      }
 
       const mountNode = new THREE.Group();
       mountNode.position.set(cfg.pos[0], cfg.pos[1], cfg.pos[2]);
@@ -349,7 +374,7 @@ export class GameWorld {
       plateMesh.position.set(cfg.platePos[0], cfg.platePos[1], cfg.platePos[2]);
       plateMesh.rotation.y = cfg.plateRotY;
 
-      rackHolder.add(mountNode, plateMesh);
+      rackHolder.add(plaqueGroup, mountNode, plateMesh);
       this.workshopRoot.add(rackHolder);
 
       this.rackDisplays.push({
@@ -904,12 +929,13 @@ export class GameWorld {
     for (let i = 0; i < 6; i++) {
       const rackObj = glbScene.getObjectByName(`EmptyWallWeaponArmorRack_${i + 1}`);
       if (rackObj) {
+        // Hide oversized GLB wooden frame/arms that occluded mounted weapons/armor
+        rackObj.traverse((o) => {
+          if (o.isMesh) o.visible = false;
+        });
         if (this.rackDisplays[i]) {
           this.rackDisplays[i].glbNode = rackObj;
         }
-        this._registerInteractable(rackObj, 'rack', `Giá Treo Kỷ Niệm #${i + 1}`, 'Treo / Lấy Vũ Khí & Giáp', {
-          rackIndex: i,
-        });
       }
     }
 
@@ -1482,6 +1508,13 @@ export class GameWorld {
     return getCaveFloorYAtWorld(caveData, wx, wz);
   }
 
+  getCeilingY(wx, wz) {
+    if (!this.inMine || wz < ORIGIN_Z - 0.1) return 4.2;
+    const caveData = this.getActiveCaveData();
+    if (!caveData) return 6.0;
+    return getCaveCeilingYAtWorld(caveData, wx, wz);
+  }
+
   resolveCollision(nextX, nextZ, r = 0.42, currentFeetY = 0) {
     let x = nextX;
     let z = nextZ;
@@ -1552,6 +1585,7 @@ export class GameWorld {
         // Smooth cylindrical push around unbroken ore vein boulders
         for (const rock of this.rocks) {
           if (!rock.alive) continue;
+          if (currentFeetY >= rock.basePos.y + 0.92) continue;
           const dx = x - rock.basePos.x;
           const dz = z - rock.basePos.z;
           const minDist = 0.85 + r;
@@ -1649,7 +1683,7 @@ export class GameWorld {
     if (item) {
       const mesh = createForgedItemMesh(item);
       mesh.scale.setScalar(0.84);
-      mesh.position.y = -0.22;
+      mesh.position.set(0, -0.20, 0.05);
       mesh.traverse((o) => {
         if (o.isMesh) {
           o.userData.interactable = {
@@ -1703,13 +1737,16 @@ export class GameWorld {
 
     let mesh = null;
     let label = 'Vật Phẩm';
-    let glowColor = '#FBBF24';
+    let flatRotX = 0;
+    const restingYaw = (Math.random() - 0.5) * Math.PI * 2;
+    let flatRotZ = 0;
 
     if (spec.kind === 'ore') {
       const ore = ORE_MAP[spec.oreId] || ORE_MAP.dong;
       mesh = createRoughOreNuggetMesh(ore.id);
       label = `Quặng Thô: ${ore.name}`;
-      glowColor = ore.color;
+      flatRotX = (Math.random() - 0.5) * 0.24;
+      flatRotZ = (Math.random() - 0.5) * 0.24;
     } else if (spec.kind === 'consumable') {
       mesh = createConsumableMesh(spec.consumableId);
       const names = {
@@ -1719,44 +1756,36 @@ export class GameWorld {
         medkit: 'Bộ Sơ Cứu',
       };
       label = names[spec.consumableId] || 'Đồ Thám Hiểm';
-      glowColor = spec.consumableId === 'medkit' ? '#EF4444' : spec.consumableId === 'glowstick' ? '#22D3EE' : '#F59E0B';
+      if (spec.consumableId === 'glowstick') {
+        flatRotX = Math.PI / 2;
+      }
     } else if (spec.kind === 'weapon' && spec.itemData) {
       mesh = createForgedItemMesh(spec.itemData);
       mesh.scale.setScalar(0.68);
       label = `${spec.itemData.name}${spec.itemData.enhanceLevel > 0 ? ` +${spec.itemData.enhanceLevel}` : ''}`;
-      glowColor = spec.itemData.emissiveColor || '#FBBF24';
+      flatRotX = Math.PI / 2;
     } else if (spec.kind === 'pickaxe') {
       mesh = createPickaxeMesh();
-      mesh.scale.setScalar(0.92);
-      mesh.rotation.set(Math.PI / 2, 0.3, 0);
+      mesh.scale.setScalar(0.9);
       label = 'Cuốc Đào Thợ Mỏ';
-      glowColor = '#F59E0B';
+      flatRotX = Math.PI / 2;
     } else if (spec.kind === 'hammer') {
       mesh = createHammerMesh();
-      mesh.scale.setScalar(0.92);
-      mesh.rotation.set(Math.PI / 2, -0.25, 0);
+      mesh.scale.setScalar(0.9);
       label = 'Búa Rèn Thủ Công';
-      glowColor = '#FB923C';
+      flatRotX = Math.PI / 2;
     }
     if (!mesh) return null;
 
+    // Measure true bottom at resting Euler so settled items sit flush on ground (zero floating, zero beacon ring)
+    mesh.rotation.set(flatRotX, restingYaw, flatRotZ);
+    mesh.position.set(0, 0, 0);
+    mesh.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(mesh);
+    const settledMeshY = Number.isFinite(box.min.y) ? -box.min.y : 0.04;
+
     const wrapper = new THREE.Group();
     wrapper.add(mesh);
-
-    let beaconRing = null;
-    if (spec.kind !== 'ore') {
-      const ringMat = new THREE.MeshBasicMaterial({
-        color: glowColor,
-        transparent: true,
-        opacity: 0.38,
-        side: THREE.DoubleSide,
-      });
-      beaconRing = new THREE.Mesh(new THREE.RingGeometry(0.16, 0.23, 14), ringMat);
-      beaconRing.rotation.x = -Math.PI / 2;
-      beaconRing.position.y = 0.04;
-      wrapper.add(beaconRing);
-    }
-
     wrapper.position.copy(origin);
     pool.parent.add(wrapper);
 
@@ -1771,14 +1800,19 @@ export class GameWorld {
       tier: this.inMine ? this.activeTier : 0,
       wrapper,
       mesh,
-      beaconRing,
+      flatRotX,
+      restingYaw,
+      flatRotZ,
+      settledMeshY,
       exactFloorY: null,
+      slopeNormal: new THREE.Vector3(0, 1, 0),
       pos: wrapper.position,
       vel: velocity ? velocity.clone() : new THREE.Vector3((Math.random() - 0.5) * 2.5, 3.2, (Math.random() - 0.5) * 2.5),
       spinVel: new THREE.Vector3((Math.random() - 0.5) * 7, (Math.random() - 0.5) * 8, (Math.random() - 0.5) * 7),
       settled: false,
       bounceCount: 0,
       age: 0,
+      glowLevel: 0,
     };
 
     wrapper.traverse((o) => {
@@ -2122,7 +2156,7 @@ export class GameWorld {
     }
   }
 
-  update(dt, elapsed, playerPos = null) {
+  update(dt, elapsed, playerPos = null, lightContext = null) {
     if (!this.inMine) {
       this._updateWorkshopDoor(dt, playerPos);
       this._updateWorkshopAnimationsAndVFX(dt, elapsed, playerPos);
@@ -2213,6 +2247,9 @@ export class GameWorld {
 
     const dropRay = this._dropRaycaster || (this._dropRaycaster = new THREE.Raycaster());
     const downVec = this._dropDownVec || (this._dropDownVec = new THREE.Vector3(0, -1, 0));
+    const upVec = this._dropUpVec || (this._dropUpVec = new THREE.Vector3(0, 1, 0));
+    const tmpDelta = this._dropTmpDelta || (this._dropTmpDelta = new THREE.Vector3());
+
     const sampleDropFloorY = (caveData, voxelGroup, x, z) => {
       if (!caveData || z < ORIGIN_Z - 0.1) return 0;
       const approxY = getCaveFloorYAtWorld(caveData, x, z);
@@ -2225,89 +2262,191 @@ export class GameWorld {
       return floorHit ? Math.max(approxY, floorHit.point.y) : approxY;
     };
 
-    const simulateDrops = (dropList, caveData, voxelGroup = null) => {
+    const updateDropOreLuminescence = (dp, tierState = null) => {
+      if (dp.kind !== 'ore' || !dp.mesh?.userData?.oreMats) return;
+      let targetGlow = 0;
+
+      if (playerPos) {
+        const dPlayer = dp.pos.distanceTo(playerPos);
+        // Glow gently when standing within 2.0m
+        if (dPlayer <= 2.0) {
+          const proxFactor = 1 - (dPlayer / 2.0) * 0.35;
+          targetGlow = Math.max(targetGlow, 0.44 * proxFactor);
+        }
+        // Glow when illuminated by lit Oil Lantern beam/halo
+        if (lightContext?.hasLanternLight && dPlayer <= 10.5) {
+          tmpDelta.subVectors(dp.pos, playerPos);
+          const dist = Math.max(0.01, tmpDelta.length());
+          tmpDelta.divideScalar(dist);
+          const dot = lightContext.dir ? tmpDelta.dot(lightContext.dir) : 0;
+          if (dot > 0.32 || dist <= 3.5) {
+            const cone = dot > 0.32 ? Math.min(1, (dot - 0.32) / 0.42) : 0.7;
+            const atten = Math.max(0.15, 1 - dist / 10.5);
+            targetGlow = Math.max(targetGlow, 0.48 * cone * atten);
+          }
+        } else if (lightContext?.hasGlowstickLight && dPlayer <= 5.5) {
+          targetGlow = Math.max(targetGlow, 0.32 * (1 - dPlayer / 5.5));
+        }
+      }
+
+      // Also glow if next to a placed glowstick or dropped lit lantern in the cave
+      if (tierState) {
+        for (const gs of tierState.glowsticks) {
+          const d = dp.pos.distanceTo(gs.pos);
+          if (d <= 6.0) {
+            targetGlow = Math.max(targetGlow, 0.34 * (1 - d / 6.0));
+          }
+        }
+        for (const other of tierState.droppedPickups) {
+          if (other !== dp && other.kind === 'consumable' && (other.consumableId === 'lantern' || other.consumableId === 'glowstick')) {
+            const d = dp.pos.distanceTo(other.pos);
+            if (d <= 6.2) {
+              targetGlow = Math.max(targetGlow, 0.38 * (1 - d / 6.2));
+            }
+          }
+        }
+      }
+
+      dp.glowLevel = THREE.MathUtils.lerp(dp.glowLevel || 0, targetGlow, Math.min(1, dt * 10));
+      if (dp.glowLevel < 0.004 && targetGlow === 0) dp.glowLevel = 0;
+      const mats = dp.mesh.userData.oreMats;
+      for (let i = 0; i < mats.length; i++) {
+        mats[i].emissiveIntensity = dp.glowLevel;
+      }
+    };
+
+    const simulateDrops = (dropList, caveData, voxelGroup = null, tierRocks = null, tierState = null) => {
       for (const dp of dropList) {
         dp.age += dt;
-        const rawFloorY =
-          dp.settled && dp.exactFloorY !== null
-            ? dp.exactFloorY
-            : sampleDropFloorY(caveData, voxelGroup, dp.pos.x, dp.pos.z);
+        updateDropOreLuminescence(dp, tierState);
 
         if (!dp.settled) {
-          dp.vel.y -= 15.5 * dt;
-          let nx = dp.pos.x + dp.vel.x * dt;
-          let ny = dp.pos.y + dp.vel.y * dt;
-          let nz = dp.pos.z + dp.vel.z * dt;
+          dp.vel.y -= 16.0 * dt;
+          let nx = dp.pos.x;
+          let ny = dp.pos.y;
+          let nz = dp.pos.z;
 
-          // Keep drops strictly clear of cave walls & boulders so nuggets never clip into slopes/walls
-          if (caveData && nz >= ORIGIN_Z - 0.1) {
-            const sdf = getCaveSdfAtWorld(caveData, nx, nz);
-            if (sdf < 0.42) {
-              const grad = getCaveSdfGradAtWorld(caveData, nx, nz);
-              nx += grad.nx * (0.42 - sdf);
-              nz += grad.nz * (0.42 - sdf);
-              const vn = dp.vel.x * grad.nx + dp.vel.z * grad.nz;
-              if (vn < 0) {
-                dp.vel.x -= 1.45 * vn * grad.nx;
-                dp.vel.z -= 1.45 * vn * grad.nz;
+          const stepHoriz = Math.hypot(dp.vel.x * dt, dp.vel.z * dt);
+          const subSteps = Math.max(1, Math.min(8, Math.ceil(stepHoriz / 0.16)));
+          const sDt = dt / subSteps;
+
+          for (let s = 0; s < subSteps; s++) {
+            nx += dp.vel.x * sDt;
+            ny += dp.vel.y * sDt;
+            nz += dp.vel.z * sDt;
+
+            if (caveData && nz >= ORIGIN_Z - 0.1) {
+              // 1. Cave polygon perimeter SDF push-out
+              const sdf = getCaveSdfAtWorld(caveData, nx, nz);
+              if (sdf < 0.44) {
+                const grad = getCaveSdfGradAtWorld(caveData, nx, nz);
+                nx += grad.nx * (0.44 - sdf);
+                nz += grad.nz * (0.44 - sdf);
+                const vn = dp.vel.x * grad.nx + dp.vel.z * grad.nz;
+                if (vn < 0) {
+                  dp.vel.x -= 1.42 * vn * grad.nx;
+                  dp.vel.z -= 1.42 * vn * grad.nz;
+                }
+              }
+              // 2. Living mineral boulder colliders (zero clipping through unbroken ore veins)
+              if (tierRocks) {
+                for (let ri = 0; ri < tierRocks.length; ri++) {
+                  const r = tierRocks[ri];
+                  if (!r.alive) continue;
+                  const rx = nx - r.basePos.x;
+                  const rz = nz - r.basePos.z;
+                  const d = Math.hypot(rx, rz);
+                  const minRad = 1.02;
+                  if (d < minRad && ny < r.basePos.y + 1.55) {
+                    const invD = d > 0.001 ? 1 / d : 1;
+                    const pushX = d > 0.001 ? rx * invD : 1;
+                    const pushZ = d > 0.001 ? rz * invD : 0;
+                    nx = r.basePos.x + pushX * minRad;
+                    nz = r.basePos.z + pushZ * minRad;
+                    const vn = dp.vel.x * pushX + dp.vel.z * pushZ;
+                    if (vn < 0) {
+                      dp.vel.x -= 1.42 * vn * pushX;
+                      dp.vel.z -= 1.42 * vn * pushZ;
+                    }
+                  }
+                }
+              }
+              // 3. Cave ceiling clamp (prevents throws piercing roof rock)
+              const ceilY = getCaveCeilingYAtWorld(caveData, nx, nz);
+              if (ny > ceilY - 0.24) {
+                ny = ceilY - 0.24;
+                if (dp.vel.y > 0) dp.vel.y = -dp.vel.y * 0.35;
+              }
+            } else {
+              const res = this.resolveCollision(nx, nz, 0.28, ny);
+              if (Math.abs(res.x - nx) > 0.004) dp.vel.x *= -0.45;
+              if (Math.abs(res.z - nz) > 0.004) dp.vel.z *= -0.45;
+              nx = res.x;
+              nz = res.z;
+              if (ny > 3.9 && nz < ORIGIN_Z) {
+                ny = 3.9;
+                if (dp.vel.y > 0) dp.vel.y = -dp.vel.y * 0.3;
               }
             }
-          } else {
-            const res = this.resolveCollision(nx, nz, 0.25, ny);
-            if (Math.abs(res.x - nx) > 0.005) dp.vel.x *= -0.45;
-            if (Math.abs(res.z - nz) > 0.005) dp.vel.z *= -0.45;
-            nx = res.x;
-            nz = res.z;
           }
 
           const nextFloorY = sampleDropFloorY(caveData, voxelGroup, nx, nz);
-          const restOffset = dp.kind === 'ore' ? 0.11 : 0.09;
-          if (ny <= nextFloorY + restOffset) {
-            ny = nextFloorY + restOffset;
-            if (Math.abs(dp.vel.y) > 1.35 && dp.bounceCount < 3) {
-              dp.vel.y = Math.abs(dp.vel.y) * 0.36;
-              dp.vel.x *= 0.65;
-              dp.vel.z *= 0.65;
+          if (ny <= nextFloorY + 0.004) {
+            ny = nextFloorY + 0.004;
+            if (Math.abs(dp.vel.y) > 1.3 && dp.bounceCount < 2) {
+              dp.vel.y = Math.abs(dp.vel.y) * 0.32;
+              dp.vel.x *= 0.6;
+              dp.vel.z *= 0.6;
               dp.bounceCount += 1;
               if (playerPos && dp.pos.distanceTo(playerPos) < 12) sound.playOreBounce();
             } else {
-              // Gentle downhill slide along actual cave slope
               if (caveData && nz >= ORIGIN_Z + 0.5) {
                 const hL = getCaveFloorYAtWorld(caveData, nx - 0.35, nz);
                 const hR = getCaveFloorYAtWorld(caveData, nx + 0.35, nz);
                 const hB = getCaveFloorYAtWorld(caveData, nx, nz - 0.35);
                 const hF = getCaveFloorYAtWorld(caveData, nx, nz + 0.35);
-                dp.vel.x += (hL - hR) * 5.2 * dt;
-                dp.vel.z += (hB - hF) * 5.2 * dt;
+                dp.vel.x += (hL - hR) * 4.5 * dt;
+                dp.vel.z += (hB - hF) * 4.5 * dt;
+                dp.slopeNormal.set(hL - hR, 0.7, hB - hF).normalize();
+              } else {
+                dp.slopeNormal.set(0, 1, 0);
               }
               dp.vel.y = 0;
-              dp.vel.x *= Math.max(0, 1 - dt * 5.6);
-              dp.vel.z *= Math.max(0, 1 - dt * 5.6);
+              dp.vel.x *= Math.max(0, 1 - dt * 6.5);
+              dp.vel.z *= Math.max(0, 1 - dt * 6.5);
               if (Math.hypot(dp.vel.x, dp.vel.z) < 0.09) {
                 dp.vel.set(0, 0, 0);
                 dp.exactFloorY = nextFloorY;
                 dp.settled = true;
+                dp.wrapper.quaternion.setFromUnitVectors(upVec, dp.slopeNormal);
+                dp.mesh.rotation.set(dp.flatRotX, dp.restingYaw, dp.flatRotZ);
+                dp.mesh.position.set(0, dp.settledMeshY, 0);
               }
             }
           }
+
           dp.pos.set(nx, ny, nz);
-          dp.mesh.rotation.x += dp.spinVel.x * dt;
-          dp.mesh.rotation.y += dp.spinVel.y * dt;
-        } else {
-          // Settled item rests cleanly above actual triangle floor (zero clipping)
-          const restOffset = dp.kind === 'ore' ? 0.11 : 0.09;
-          dp.pos.y = rawFloorY + restOffset;
-          dp.mesh.rotation.set(0, dp.mesh.rotation.y + dt * 0.85, 0);
-          dp.mesh.position.y = dp.kind === 'ore' ? 0.015 : Math.sin(elapsed * 2.6 + dp.age) * 0.025 + 0.025;
-          if (dp.beaconRing) {
-            dp.beaconRing.scale.setScalar(1 + Math.sin(elapsed * 3.5 + dp.age) * 0.1);
+          if (!dp.settled) {
+            dp.mesh.rotation.x += dp.spinVel.x * dt;
+            dp.mesh.rotation.y += dp.spinVel.y * dt;
+            dp.mesh.rotation.z += dp.spinVel.z * dt;
+            dp.mesh.position.y = THREE.MathUtils.lerp(dp.mesh.position.y, dp.settledMeshY, Math.min(1, dt * 8));
           }
+        } else {
+          // Settled drop lies completely stationary, flush on ground (zero hover bobbing, zero spin)
+          const rawFloorY =
+            dp.exactFloorY !== null
+              ? dp.exactFloorY
+              : sampleDropFloorY(caveData, voxelGroup, dp.pos.x, dp.pos.z);
+          dp.pos.y = rawFloorY + 0.004;
+          dp.mesh.position.set(0, dp.settledMeshY, 0);
+          dp.mesh.rotation.set(dp.flatRotX, dp.restingYaw, dp.flatRotZ);
         }
       }
     };
 
     if (!this.inMine) {
-      simulateDrops(this.workshopDrops, null, null);
+      simulateDrops(this.workshopDrops, null, null, null, null);
     }
 
     // Tick 120s ore respawn, shake, glowsticks & dropped pickups across cached cave tiers
@@ -2340,7 +2479,7 @@ export class GameWorld {
       }
 
       if (this.inMine && tierState.tier === this.activeTier) {
-        simulateDrops(tierState.droppedPickups, tierState.caveData, tierState.voxelGroup);
+        simulateDrops(tierState.droppedPickups, tierState.caveData, tierState.voxelGroup, tierState.rocks, tierState);
       }
 
       for (const gs of tierState.glowsticks) {

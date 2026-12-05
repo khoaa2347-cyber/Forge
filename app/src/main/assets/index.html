@@ -80,6 +80,10 @@
       </div>
       <span id="lantern-text">05:00</span>
     </div>
+    <div class="surv-pill burn hidden" id="burn-hud-pill">
+      <span class="svg-slot" data-ico="flame"></span>
+      <span id="burn-hud-text">CHÁY 8.0s</span>
+    </div>
     <div class="surv-pill lefthand hidden" id="lefthand-pill">
       <span id="lefthand-text"><span class="svg-slot" data-ico="lefthand"></span> Tay trái: Trống</span>
     </div>
@@ -161,6 +165,14 @@
         <span class="svg-slot hud-mini-svg" data-ico="lefthand"></span>
         <span>Tay Trái</span>
       </button>
+      <button class="act-btn act-btn-crouch" id="btn-crouch" data-hud-id="crouch" aria-label="Ngồi hoặc đứng dậy">
+        <span class="svg-slot hud-mini-svg" data-ico="crouch"></span>
+        <span id="crouch-label">Ngồi</span>
+      </button>
+      <button class="act-btn act-btn-jump" id="btn-jump" data-hud-id="jump" aria-label="Nhảy lên">
+        <span class="svg-slot hud-mini-svg" data-ico="jump"></span>
+        <span>Nhảy</span>
+      </button>
       <button class="act-btn act-btn-use" id="btn-use-item" data-hud-id="use" aria-label="Dùng đồ">
         <span class="hud-icon icon-use" aria-hidden="true"></span>
         <span id="use-btn-label">Dùng Đồ</span>
@@ -193,16 +205,20 @@
     <div class="hud-editor-bar">
       <div class="hud-editor-info">
         <strong><span class="svg-slot" data-ico="layout"></span> Tùy Chỉnh Vị Trí &amp; Cỡ Nút</strong>
-        <span id="hud-editor-selected">Chạm &amp; kéo nút bất kỳ trên màn hình</span>
+        <span id="hud-editor-selected">Chạm &amp; kéo nút bất kỳ trên màn hình (kể cả Dùng Đồ &amp; Hotbar)</span>
       </div>
       <div class="hud-editor-controls">
         <label class="hud-editor-slider-wrap">
           <span>Cỡ: <strong id="hud-editor-scale-val">100%</strong></span>
-          <input type="range" id="hud-editor-scale" min="0.7" max="1.6" step="0.05" value="1.0" />
+          <input type="range" id="hud-editor-scale" min="0.5" max="1.5" step="0.05" value="1.0" />
+        </label>
+        <label class="hud-editor-slider-wrap">
+          <span>Đậm: <strong id="hud-editor-opacity-val">95%</strong></span>
+          <input type="range" id="hud-editor-opacity" min="20" max="100" step="5" value="95" />
         </label>
         <button class="small-btn" id="btn-hud-reset-one"><span class="svg-slot" data-ico="reset"></span> Đặt Lại Nút</button>
-        <button class="small-btn danger" id="btn-hud-reset-all">Mặc Định Hết</button>
-        <button class="small-btn green" id="btn-hud-save-exit"><span class="svg-slot" data-ico="check"></span> Lưu &amp; Thoát</button>
+        <button class="small-btn danger" id="btn-hud-reset-all">Đặt Lại Mặc Định</button>
+        <button class="small-btn green" id="btn-hud-save-exit"><span class="svg-slot" data-ico="check"></span> Lưu Bố Cục</button>
       </div>
     </div>
   </div>
@@ -368,6 +384,29 @@
       <div class="contract-actions">
         <button class="small-btn" id="btn-confirm-cancel">Hủy Bỏ</button>
         <button class="small-btn danger" id="btn-confirm-ok">Đóng Dấu Xác Nhận</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Psychological Horror "YOU DIED" Death Screen Overlay -->
+  <div id="death-screen-overlay" class="death-screen-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="death-title-text">
+    <div class="death-vignette-backdrop" aria-hidden="true"></div>
+    <div class="death-smoke-layer one" aria-hidden="true"></div>
+    <div class="death-smoke-layer two" aria-hidden="true"></div>
+    <div class="death-content">
+      <div class="death-blood-rule" aria-hidden="true"></div>
+      <h1 id="death-title-text" class="death-title">YOU DIED</h1>
+      <p id="death-cause-sub" class="death-cause-sub">Ngọn lửa dung nham đã nuốt chửng sinh mạng của bạn.</p>
+      <p class="death-penalty-note">Hồi sinh tại Xưởng Rèn sẽ làm rơi mất <strong>50% quặng thô</strong> trong Balo.</p>
+      <div class="death-actions">
+        <button type="button" class="death-btn respawn" id="btn-death-respawn">
+          <span class="svg-slot" data-ico="flame"></span>
+          <span>Hồi Sinh Lại</span>
+        </button>
+        <button type="button" class="death-btn exit" id="btn-death-exit">
+          <span class="svg-slot" data-ico="home"></span>
+          <span>Thoát Game &amp; Lưu</span>
+        </button>
       </div>
     </div>
   </div>

@@ -526,6 +526,18 @@ body {
   color: #fbbf24;
 }
 
+.surv-pill.burn {
+  border-color: #ef4444;
+  background: linear-gradient(180deg, rgba(127, 29, 29, 0.92), rgba(55, 10, 10, 0.95));
+  color: #fed7aa;
+  box-shadow: 0 3px 0 #260606, 0 0 16px rgba(255, 94, 26, 0.72);
+  animation: oxyAlarm 0.55s infinite alternate;
+}
+
+.surv-pill.burn .ui-ico {
+  color: #ff6b1a;
+}
+
 .surv-pill.lefthand {
   border-color: rgba(184, 134, 11, 0.55);
   color: #e6dac4;
@@ -1019,8 +1031,8 @@ body.modal-open #target-hud {
   bottom: max(14px, env(safe-area-inset-bottom));
   z-index: 19;
   display: grid;
-  grid-template-columns: repeat(3, auto);
-  gap: 9px;
+  grid-template-columns: repeat(4, auto);
+  gap: 8px;
   align-items: end;
   justify-items: center;
   pointer-events: auto;
@@ -1181,6 +1193,50 @@ body.modal-open #target-hud {
 .act-btn-throw.pressed {
   background: #9a3412;
   border-color: #fed7aa;
+}
+
+/* Jump Medallion (Tempered Iron & Sky Brass) */
+.act-btn-jump {
+  background: radial-gradient(circle at 35% 28%, #2d4c5a 0%, #162933 78%, #0b161c 100%);
+  border-color: #7dd3fc;
+  color: #e0f2fe;
+}
+.act-btn-jump .hud-mini-svg .ui-ico {
+  color: #bae6fd;
+}
+.act-btn-jump:active,
+.act-btn-jump.pressed {
+  background: #0369a1;
+  border-color: #e0f2fe;
+}
+
+/* Toggle Crouch Medallion (Dark Slate -> Lit Amber-Bronze when active) */
+.act-btn-crouch {
+  background: radial-gradient(circle at 35% 28%, #3c3a44 0%, #201f26 78%, #121116 100%);
+  border-color: #a8a29e;
+  color: #e7e5e4;
+}
+.act-btn-crouch .hud-mini-svg .ui-ico {
+  color: #d6d3d1;
+}
+.act-btn-crouch.active {
+  background: radial-gradient(circle at 35% 28%, #9a5114 0%, #5e2c07 75%, #341603 100%);
+  border-color: #fbbf24;
+  color: #fef3c7;
+  box-shadow: 0 3px 0 #1f0d02, 0 0 16px rgba(245, 158, 11, 0.72);
+}
+.act-btn-crouch.active .hud-mini-svg .ui-ico {
+  color: #fde68a;
+}
+
+.act-btn .hud-mini-svg {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.act-btn .hud-mini-svg .ui-ico {
+  width: 22px;
+  height: 22px;
 }
 
 /* ============================================================================
@@ -3314,14 +3370,23 @@ body.hud-editing #hud-editor-overlay {
 
 body.hud-editing #touch-controls,
 body.hud-editing #top-hud,
-body.hud-editing #vitals-gauge {
+body.hud-editing #vitals-gauge,
+body.hud-editing #hotbar {
   display: flex !important;
 }
 
+body.hud-editing #top-hud,
+body.hud-editing #action-pad {
+  pointer-events: none;
+}
+
 body.hud-editing #btn-throw-item.hidden,
-body.hud-editing #btn-swap-left.hidden {
+body.hud-editing #btn-swap-left.hidden,
+body.hud-editing #btn-use-item.hidden,
+body.hud-editing #btn-jump.hidden,
+body.hud-editing #btn-crouch.hidden {
   display: flex !important;
-  opacity: 0.82;
+  opacity: 0.88;
 }
 
 body.hud-editing #touch-joy-zone,
@@ -3330,16 +3395,17 @@ body.hud-editing #touch-look-zone {
 }
 
 body.hud-editing [data-hud-id] {
-  outline: 2px dashed rgba(251, 191, 36, 0.85);
+  outline: 2px dashed rgba(251, 191, 36, 0.9);
   outline-offset: 2px;
   cursor: move;
   pointer-events: auto !important;
   touch-action: none !important;
+  z-index: 65 !important;
 }
 
 body.hud-editing [data-hud-id].hud-edit-selected {
   outline: 3px solid #4ade80;
-  box-shadow: 0 0 22px rgba(74, 222, 128, 0.85);
+  box-shadow: 0 0 22px rgba(74, 222, 128, 0.9);
   z-index: 68 !important;
 }
 
@@ -4118,4 +4184,177 @@ body.cutscene-active .bodycam-overlay {
     width: min(310px, calc(100% - 24px));
     padding: 6px 8px;
   }
+}
+
+/* ============================================================================
+   PSYCHOLOGICAL HORROR "YOU DIED" OVERLAY (Zero vh units)
+   ============================================================================ */
+body.player-dead #top-hud,
+body.player-dead #vitals-gauge,
+body.player-dead #survival-hud,
+body.player-dead #touch-controls,
+body.player-dead #crosshair,
+body.player-dead #target-hud,
+body.player-dead #bodycam-overlay,
+body.player-dead #medkit-cast-hud {
+  opacity: 0;
+  pointer-events: none !important;
+}
+
+.death-screen-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 95;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  pointer-events: auto;
+  opacity: 0;
+  transition: opacity 1.15s ease;
+}
+
+.death-screen-overlay.visible {
+  opacity: 1;
+}
+
+.death-vignette-backdrop {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    ellipse at center,
+    rgba(16, 4, 5, 0.35) 0%,
+    rgba(12, 3, 4, 0.78) 54%,
+    rgba(3, 1, 2, 0.97) 100%
+  );
+}
+
+.death-smoke-layer {
+  position: absolute;
+  inset: -25%;
+  pointer-events: none;
+  background:
+    radial-gradient(circle at 28% 44%, rgba(74, 8, 14, 0.24), transparent 52%),
+    radial-gradient(circle at 72% 58%, rgba(28, 12, 14, 0.38), transparent 56%);
+  filter: blur(26px);
+  animation: deathSmokeDrift 11s ease-in-out infinite alternate;
+}
+
+.death-smoke-layer.two {
+  animation-direction: alternate-reverse;
+  animation-duration: 15s;
+  opacity: 0.7;
+}
+
+@keyframes deathSmokeDrift {
+  0% {
+    transform: translate(-3%, -2%) scale(1.0);
+  }
+  100% {
+    transform: translate(3%, 2.5%) scale(1.08);
+  }
+}
+
+.death-content {
+  position: relative;
+  z-index: 2;
+  width: min(560px, calc(100% - 32px));
+  padding: 28px 20px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+.death-blood-rule {
+  width: min(420px, 86%);
+  height: 2px;
+  background: linear-gradient(90deg, transparent, #7f1d1d 22%, #dc2626 50%, #7f1d1d 78%, transparent);
+  box-shadow: 0 0 18px rgba(185, 28, 28, 0.75);
+}
+
+.death-title {
+  margin: 4px 0 0;
+  font-family: 'Cinzel', Georgia, 'Times New Roman', serif;
+  font-size: clamp(44px, 9vw, 84px);
+  font-weight: 900;
+  letter-spacing: 0.16em;
+  line-height: 1.05;
+  color: #9e1118;
+  text-shadow:
+    0 2px 0 #260306,
+    0 0 24px rgba(153, 27, 27, 0.9),
+    0 0 58px rgba(127, 29, 29, 0.75);
+  transform: scale(0.92);
+  opacity: 0;
+  transition: transform 1.6s cubic-bezier(0.2, 0.85, 0.3, 1), opacity 1.3s ease, letter-spacing 1.8s ease;
+}
+
+.death-screen-overlay.visible .death-title {
+  transform: scale(1);
+  opacity: 1;
+  letter-spacing: 0.22em;
+}
+
+.death-cause-sub {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: #e5d5cf;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.95);
+}
+
+.death-penalty-note {
+  margin: 0;
+  font-size: 12px;
+  color: #fca5a5;
+  background: rgba(69, 10, 10, 0.48);
+  border: 1px solid rgba(185, 28, 28, 0.45);
+  border-radius: 6px;
+  padding: 6px 12px;
+}
+
+.death-actions {
+  margin-top: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px;
+  width: 100%;
+}
+
+.death-btn {
+  min-width: 170px;
+  min-height: 48px;
+  padding: 11px 20px;
+  border-radius: 8px;
+  font-family: 'Cinzel', Georgia, serif;
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  cursor: pointer;
+  transition: transform 0.1s ease, filter 0.15s ease, box-shadow 0.15s ease;
+}
+
+.death-btn:active {
+  transform: scale(0.96);
+}
+
+.death-btn.respawn {
+  background: linear-gradient(180deg, #8b1e16 0%, #4b0d09 100%);
+  border: 2px solid #d97706;
+  color: #fef3c7;
+  box-shadow: 0 4px 0 #1f0403, 0 0 22px rgba(220, 38, 38, 0.52);
+}
+
+.death-btn.exit {
+  background: linear-gradient(180deg, #32363e 0%, #1a1c21 100%);
+  border: 2px solid #78716c;
+  color: #e7e5e4;
+  box-shadow: 0 4px 0 #09090b;
 }

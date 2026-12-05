@@ -148,6 +148,34 @@ export function getCaveFloorYAtWorld(caveData, wx, wz) {
   return baseY + getFloorMicroRelief(seedNum || 1, wx, wz);
 }
 
+// Smooth bilinear ceiling elevation matching cave roof geometry
+export function getCaveCeilingYAtWorld(caveData, wx, wz) {
+  if (!caveData) return 10;
+  const { nx, nz, floorMask, ceilHeight, extCeilHeight } = caveData;
+  const fx = (wx - ORIGIN_X) / VOXEL_SIZE - 0.5;
+  const fz = (wz - ORIGIN_Z) / VOXEL_SIZE - 0.5;
+  const x0 = Math.max(0, Math.min(nx - 2, Math.floor(fx)));
+  const z0 = Math.max(0, Math.min(nz - 2, Math.floor(fz)));
+  const tx = Math.max(0, Math.min(1, fx - x0));
+  const tz = Math.max(0, Math.min(1, fz - z0));
+
+  const sampleC = (x, z) => {
+    const cIdx = z * nx + x;
+    if (floorMask[cIdx]) return ceilHeight[cIdx];
+    return extCeilHeight ? extCeilHeight[cIdx] : ceilHeight[cIdx];
+  };
+
+  const c00 = sampleC(x0, z0);
+  const c10 = sampleC(x0 + 1, z0);
+  const c01 = sampleC(x0, z0 + 1);
+  const c11 = sampleC(x0 + 1, z0 + 1);
+
+  const cx0 = c00 + (c10 - c00) * tx;
+  const cx1 = c01 + (c11 - c01) * tx;
+  const c = cx0 + (cx1 - cx0) * tz;
+  return ORIGIN_Y + c * VOXEL_Y;
+}
+
 // Sample 2D Signed Distance Field in world meters (+ = inside open cave, - = inside rock wall)
 export function getCaveSdfAtWorld(caveData, wx, wz) {
   if (!caveData || !caveData.sdf2D) return 1.0;

@@ -566,9 +566,6 @@ export function createKopiMinerRig({ localPlayer = false, anisotropy = 4 } = {})
   const capeBack = buildCoatFlap(0.36, 0.42, 0.028);
   capeBack.position.set(0, 0.02, -0.185);
   pelvis.add(capeBack);
-  if (localPlayer) {
-    capeBack.visible = false;
-  }
 
   // Spine & Torso
   const spine = new THREE.Group();
@@ -593,8 +590,9 @@ export function createKopiMinerRig({ localPlayer = false, anisotropy = 4 } = {})
     ]);
     return new THREE.Mesh(trackGeo(new THREE.TubeGeometry(curve, 14, 0.022, 6, false)), mats.leather);
   };
-  spine.add(makeHarnessStrap(-0.18, 0.17));
-  spine.add(makeHarnessStrap(0.18, -0.17));
+  const strapA = makeHarnessStrap(-0.18, 0.17);
+  const strapB = makeHarnessStrap(0.18, -0.17);
+  spine.add(strapA, strapB);
 
   const chestBuckle = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.068, 0.068, 0.028)), mats.brass);
   chestBuckle.position.set(0, 0.24, 0.215);
@@ -633,13 +631,8 @@ export function createKopiMinerRig({ localPlayer = false, anisotropy = 4 } = {})
   chestLanternMesh.position.y = -0.065;
   chestLanternPivot.add(chestLanternMesh);
   spine.add(chestLanternPivot);
-  if (localPlayer) {
-    collarRing.visible = false;
-    mantleCollar.visible = false;
-    chestLanternPivot.visible = false;
-  }
 
-  // Backpack & holstered pickaxe (hidden in localPlayer bodycam to avoid near-plane clutter)
+  // Backpack & holstered pickaxe (toggled cleanly by setBodycamMode)
   const backpack = new THREE.Group();
   backpack.position.set(0, 0.23, -0.235);
   spine.add(backpack);
@@ -676,11 +669,7 @@ export function createKopiMinerRig({ localPlayer = false, anisotropy = 4 } = {})
   holsteredPickaxe.scale.setScalar(0.86);
   backpack.add(holsteredPickaxe);
 
-  if (localPlayer) {
-    backpack.visible = false;
-  }
-
-  // Head & Miner Helmet (hidden in localPlayer bodycam POV)
+  // Head & Miner Helmet (toggled cleanly by setBodycamMode)
   const head = new THREE.Group();
   head.position.set(0, 0.51, 0.015);
   spine.add(head);
@@ -749,10 +738,6 @@ export function createKopiMinerRig({ localPlayer = false, anisotropy = 4 } = {})
   helmLamp.position.set(-0.015, 0.02, 0.01);
   headlampMount.add(helmLamp);
   head.add(headlampMount);
-
-  if (localPlayer) {
-    head.visible = false;
-  }
 
   // Arms (sideSign +1 = anatomical Left / +X, -1 = anatomical Right / -X)
   const buildArm = (sideSign) => {
@@ -899,14 +884,52 @@ export function createKopiMinerRig({ localPlayer = false, anisotropy = 4 } = {})
     });
   }
 
+  let firstPersonMode = Boolean(localPlayer);
   let currentRightMesh = null;
   let currentLeftMesh = null;
+  let currentRightKind = 'none';
+
+  const setBodycamMode = (inFirstPerson) => {
+    firstPersonMode = Boolean(inFirstPerson);
+    const showFull = !firstPersonMode;
+
+    head.visible = showFull;
+    backpack.visible = showFull;
+    chestCap.visible = showFull;
+    capeFrontL.visible = showFull;
+    capeFrontR.visible = showFull;
+    capeBack.visible = showFull;
+    collarRing.visible = showFull;
+    mantleCollar.visible = showFull;
+    chestBuckle.visible = showFull;
+    strapA.visible = showFull;
+    strapB.visible = showFull;
+    chestLanternPivot.visible = showFull;
+
+    if (firstPersonMode) {
+      // Compact recessed torso in bodycam view so looking straight down frames legs & hands cleanly
+      torsoMesh.scale.set(0.76, 0.9, 0.45);
+      torsoMesh.position.z = -0.075;
+      mantleMesh.scale.set(0.76, 0.9, 0.45);
+      mantleMesh.position.z = -0.075;
+    } else {
+      torsoMesh.scale.set(1.16, 1, 0.88);
+      torsoMesh.position.z = 0;
+      mantleMesh.scale.set(1.16, 1, 0.88);
+      mantleMesh.position.z = 0;
+    }
+
+    holsteredPickaxe.visible = !firstPersonMode && currentRightKind !== 'pickaxe';
+  };
+
+  setBodycamMode(Boolean(localPlayer));
 
   const setRightItemMesh = (mesh, kind = 'none', isMining = false) => {
     while (armR.attach.children.length > 0) {
       armR.attach.remove(armR.attach.children[0]);
     }
     currentRightMesh = mesh || null;
+    currentRightKind = kind || 'none';
     if (mesh) {
       if (localPlayer) {
         mesh.traverse((o) => {
@@ -916,7 +939,7 @@ export function createKopiMinerRig({ localPlayer = false, anisotropy = 4 } = {})
       }
       armR.attach.add(mesh);
     }
-    holsteredPickaxe.visible = !localPlayer && !isMining && kind !== 'pickaxe';
+    holsteredPickaxe.visible = !firstPersonMode && !isMining && kind !== 'pickaxe';
   };
 
   const setLeftItemMesh = (mesh) => {
@@ -993,6 +1016,7 @@ export function createKopiMinerRig({ localPlayer = false, anisotropy = 4 } = {})
     holsteredPickaxe,
     forearmWrapMesh,
     bandageRollMesh,
+    setBodycamMode,
     getRightItemMesh: () => currentRightMesh,
     getLeftItemMesh: () => currentLeftMesh,
     setRightItemMesh,
@@ -1177,6 +1201,9 @@ export function evaluateKopiPose(
     firstPerson = false,
     swingNorm = null,
     medkitElapsed = 0,
+    crouching = false,
+    airborne = false,
+    jumpVel = 0,
   } = {}
 ) {
   const n = createDefaultPose();
@@ -1455,6 +1482,32 @@ export function evaluateKopiPose(
       break;
   }
 
+  if (crouching && anim !== 'medkit') {
+    n.rootY -= 0.34;
+    n.pelvisPitch += 0.16;
+    n.spinePitch += 0.18;
+    n.headPitch -= 0.22;
+    n.thighLPitch = n.thighLPitch * 0.55 - 0.72;
+    n.kneeLPitch = n.kneeLPitch * 0.45 + 1.24;
+    n.ankleLPitch = -0.46;
+    n.thighRPitch = n.thighRPitch * 0.55 - 0.62;
+    n.kneeRPitch = n.kneeRPitch * 0.45 + 1.16;
+    n.ankleRPitch = -0.46;
+  }
+
+  if (airborne) {
+    const tuck = clamp(0.45 - jumpVel * 0.04, 0.15, 0.75);
+    n.rootY += 0.04;
+    n.spinePitch += clamp(-jumpVel * 0.025, -0.14, 0.18);
+    n.thighLPitch = -0.58 * tuck - 0.18;
+    n.kneeLPitch = 0.85 * tuck + 0.22;
+    n.thighRPitch = -0.22 * tuck + 0.12;
+    n.kneeRPitch = 0.58 * tuck + 0.14;
+    n.armLRoll += 0.16;
+    n.armRRoll -= 0.16;
+    n.capeBackPitch += 0.32;
+  }
+
   applyHeldArmOverlays(n, anim, t, rightItem, leftItem, firstPerson);
   n.capeFrontLPitch = Math.min(-0.04, n.thighLPitch * 0.7 - 0.06);
   n.capeFrontRPitch = Math.min(-0.04, n.thighRPitch * 0.7 - 0.06);
@@ -1488,4 +1541,275 @@ export function dampPose(currentPose, targetPose, lambda, dt) {
       currentPose[k] = damp(currentPose[k], targetPose[k], lambda, dt);
     }
   }
+}
+
+// Articulated 3D Ragdoll collapse solver for player death
+export function createRagdollState(cause = 'burn') {
+  const fallSign = Math.random() < 0.62 ? -1 : 1; // -1 = backward collapse, +1 = forward crumple
+  const sideSign = Math.random() < 0.5 ? -1 : 1;
+  const targets = {
+    pelvisPitch: fallSign * (Math.PI * 0.46 + (Math.random() - 0.5) * 0.12),
+    pelvisRoll: sideSign * (0.28 + Math.random() * 0.32),
+    pelvisYaw: sideSign * (0.22 + Math.random() * 0.35),
+    spinePitch: fallSign * (0.22 + Math.random() * 0.18),
+    spineYaw: -sideSign * (0.18 + Math.random() * 0.2),
+    spineRoll: sideSign * (0.14 + Math.random() * 0.18),
+    headPitch: fallSign * 0.38,
+    headYaw: sideSign * 0.42,
+    headRoll: -sideSign * 0.25,
+    armLPitch: -0.45 - Math.random() * 0.85,
+    armLYaw: 0.25 + Math.random() * 0.4,
+    armLRoll: 0.72 + Math.random() * 0.48,
+    forearmLPitch: -0.35 - Math.random() * 0.6,
+    armRPitch: -0.35 - Math.random() * 0.9,
+    armRYaw: -0.25 - Math.random() * 0.4,
+    armRRoll: -0.78 - Math.random() * 0.45,
+    forearmRPitch: -0.3 - Math.random() * 0.6,
+    thighLPitch: fallSign < 0 ? -0.28 - Math.random() * 0.28 : 0.15 + Math.random() * 0.2,
+    thighLRoll: 0.18 + Math.random() * 0.22,
+    kneeLPitch: 0.32 + Math.random() * 0.55,
+    thighRPitch: fallSign < 0 ? -0.14 - Math.random() * 0.32 : 0.22 + Math.random() * 0.22,
+    thighRRoll: -0.2 - Math.random() * 0.2,
+    kneeRPitch: 0.45 + Math.random() * 0.6,
+    capeBackPitch: fallSign < 0 ? 0.15 : 0.9,
+  };
+
+  return {
+    cause,
+    age: 0,
+    yVel: 0.55,
+    bounced: false,
+    settled: false,
+    targets,
+    vels: {
+      pelvisPitch: fallSign * 4.4,
+      pelvisRoll: sideSign * 2.1,
+      spinePitch: fallSign * 2.8,
+      armLRoll: 3.4,
+      armRRoll: -3.2,
+      kneeLPitch: 3.1,
+      kneeRPitch: 3.5,
+    },
+  };
+}
+
+export function stepRagdollState(ragState, pose, dt) {
+  if (!ragState || !pose) return;
+  const hDt = Math.min(0.04, Math.max(0.001, dt));
+  ragState.age += hDt;
+
+  // Vertical free-fall drop of pelvis center to cave rock surface (~-0.78m relative to standing feet root)
+  const floorRootY = -0.76;
+  if (!ragState.settled) {
+    ragState.yVel -= 14.5 * hDt;
+    pose.rootY += ragState.yVel * hDt;
+    if (pose.rootY <= floorRootY) {
+      pose.rootY = floorRootY;
+      if (!ragState.bounced && Math.abs(ragState.yVel) > 1.8) {
+        ragState.yVel = Math.abs(ragState.yVel) * 0.24;
+        ragState.bounced = true;
+      } else {
+        ragState.yVel = 0;
+        if (ragState.age > 0.95) {
+          ragState.settled = true;
+        }
+      }
+    }
+  }
+
+  // Integrate damped spring collapse across articulated joints
+  const stiffness = ragState.age < 0.45 ? 11.5 : 7.5;
+  const damping = 5.4;
+  for (const [k, targetVal] of Object.entries(ragState.targets)) {
+    const cur = pose[k] ?? 0;
+    const prevVel = ragState.vels[k] ?? 0;
+    const accel = (targetVal - cur) * stiffness - prevVel * damping;
+    const nextVel = prevVel + accel * hDt;
+    ragState.vels[k] = nextVel;
+    pose[k] = cur + nextVel * hDt;
+  }
+}
+
+// Multi-joint 3D Polygon Flame, Ember & Smoke System bound to Kopi Miner bones
+export function createBodyFireSystem(rig) {
+  const flameGeo = new THREE.OctahedronGeometry(0.085, 0);
+  const emberGeo = new THREE.OctahedronGeometry(0.028, 0);
+  const smokeGeo = new THREE.DodecahedronGeometry(0.095, 0);
+
+  const slots = [
+    { node: rig.spine, offset: new THREE.Vector3(0, 0.16, 0.09), scale: 1.05, fpVisible: true },
+    { node: rig.armL, offset: new THREE.Vector3(0, -0.10, 0.02), scale: 0.78, fpVisible: true },
+    { node: rig.forearmL, offset: new THREE.Vector3(0, -0.14, 0.03), scale: 0.72, fpVisible: true },
+    { node: rig.armR, offset: new THREE.Vector3(0, -0.10, 0.02), scale: 0.78, fpVisible: true },
+    { node: rig.forearmR, offset: new THREE.Vector3(0, -0.14, 0.03), scale: 0.72, fpVisible: true },
+    { node: rig.thighL, offset: new THREE.Vector3(0, -0.18, 0.02), scale: 0.85, fpVisible: true },
+    { node: rig.thighR, offset: new THREE.Vector3(0, -0.18, 0.02), scale: 0.85, fpVisible: true },
+    { node: rig.head, offset: new THREE.Vector3(0, 0.18, 0), scale: 0.9, fpVisible: false },
+  ];
+
+  const particles = [];
+  const palette = ['#FEF08A', '#FB923C', '#EF4444'];
+
+  const fireLight = new THREE.PointLight('#FF6B1A', 0, 12.5, 1.2);
+  fireLight.position.set(0, 1.15, 0.2);
+  fireLight.visible = false;
+  rig.root.add(fireLight);
+
+  for (let si = 0; si < slots.length; si++) {
+    const slot = slots[si];
+    if (!slot.node) continue;
+
+    for (let k = 0; k < 3; k++) {
+      const col = palette[(si + k) % palette.length];
+      const mat = new THREE.MeshBasicMaterial({
+        color: col,
+        transparent: true,
+        opacity: 0.88,
+        depthWrite: false,
+      });
+      const mesh = new THREE.Mesh(flameGeo, mat);
+      mesh.frustumCulled = false;
+      mesh.userData.isLocalPlayer = true;
+      mesh.visible = false;
+      slot.node.add(mesh);
+      particles.push({
+        kind: 'flame',
+        mesh,
+        mat,
+        slot,
+        phase: Math.random() * Math.PI * 2,
+        life: Math.random(),
+        speed: 1.8 + Math.random() * 1.1,
+        jitterX: (Math.random() - 0.5) * 0.11,
+        jitterZ: (Math.random() - 0.5) * 0.11,
+      });
+    }
+
+    const eMat = new THREE.MeshBasicMaterial({
+      color: '#FDE047',
+      transparent: true,
+      opacity: 0.9,
+      depthWrite: false,
+    });
+    const ember = new THREE.Mesh(emberGeo, eMat);
+    ember.frustumCulled = false;
+    ember.userData.isLocalPlayer = true;
+    ember.visible = false;
+    slot.node.add(ember);
+    particles.push({
+      kind: 'ember',
+      mesh: ember,
+      mat: eMat,
+      slot,
+      phase: Math.random() * Math.PI * 2,
+      life: Math.random(),
+      speed: 1.4 + Math.random() * 1.2,
+      jitterX: (Math.random() - 0.5) * 0.14,
+      jitterZ: (Math.random() - 0.5) * 0.14,
+    });
+
+    const sMat = new THREE.MeshBasicMaterial({
+      color: '#1F1614',
+      transparent: true,
+      opacity: 0.45,
+      depthWrite: false,
+    });
+    const smoke = new THREE.Mesh(smokeGeo, sMat);
+    smoke.frustumCulled = false;
+    smoke.userData.isLocalPlayer = true;
+    smoke.visible = false;
+    slot.node.add(smoke);
+    particles.push({
+      kind: 'smoke',
+      mesh: smoke,
+      mat: sMat,
+      slot,
+      phase: Math.random() * Math.PI * 2,
+      life: Math.random(),
+      speed: 0.95 + Math.random() * 0.45,
+      jitterX: (Math.random() - 0.5) * 0.12,
+      jitterZ: (Math.random() - 0.5) * 0.12,
+    });
+  }
+
+  let intensity = 0;
+
+  const update = (dt, elapsed, burnRemaining, inFirstPerson = true) => {
+    const targetIntensity = burnRemaining > 0 ? Math.min(1, burnRemaining > 1.2 ? 1.0 : burnRemaining / 1.2) : 0;
+    intensity = damp(intensity, targetIntensity, targetIntensity > 0 ? 14 : 6, dt);
+    const active = intensity > 0.02;
+
+    if (!active) {
+      fireLight.visible = false;
+      fireLight.intensity = 0;
+      for (let i = 0; i < particles.length; i++) {
+        particles[i].mesh.visible = false;
+      }
+      return;
+    }
+
+    const flicker = 0.85 + Math.sin(elapsed * 22) * 0.15 + Math.cos(elapsed * 37) * 0.1;
+    fireLight.visible = true;
+    fireLight.intensity = 7.8 * intensity * flicker;
+    fireLight.position.y = inFirstPerson ? 1.15 : 0.42;
+
+    for (let i = 0; i < particles.length; i++) {
+      const p = particles[i];
+      if (inFirstPerson && !p.slot.fpVisible) {
+        p.mesh.visible = false;
+        continue;
+      }
+      p.life = (p.life + dt * p.speed) % 1;
+      const t = p.life;
+      p.mesh.visible = true;
+
+      if (p.kind === 'flame') {
+        const rise = t * 0.28 * p.slot.scale;
+        const swayX = Math.sin(elapsed * 14 + p.phase + t * 4) * 0.035;
+        const swayZ = Math.cos(elapsed * 12 + p.phase) * 0.035;
+        p.mesh.position.set(
+          p.slot.offset.x + p.jitterX + swayX,
+          p.slot.offset.y + rise,
+          p.slot.offset.z + p.jitterZ + swayZ
+        );
+        const s = p.slot.scale * intensity * (1 - t * 0.65) * (0.88 + Math.sin(elapsed * 24 + p.phase) * 0.22);
+        p.mesh.scale.set(s * 0.85, s * 1.65, s * 0.85);
+        p.mesh.rotation.set(elapsed * 3 + p.phase, elapsed * 5, 0);
+        p.mat.opacity = 0.85 * intensity * (1 - t * 0.85);
+      } else if (p.kind === 'ember') {
+        const rise = t * 0.56 * p.slot.scale;
+        p.mesh.position.set(
+          p.slot.offset.x + p.jitterX + Math.sin(elapsed * 9 + p.phase + t * 5) * 0.08,
+          p.slot.offset.y + rise,
+          p.slot.offset.z + p.jitterZ + Math.cos(elapsed * 8 + p.phase) * 0.08
+        );
+        const s = p.slot.scale * intensity * (1 - t * 0.55);
+        p.mesh.scale.setScalar(Math.max(0.15, s));
+        p.mat.opacity = 0.92 * intensity * (1 - t);
+      } else {
+        const rise = 0.12 + t * 0.62 * p.slot.scale;
+        p.mesh.position.set(
+          p.slot.offset.x + p.jitterX + Math.sin(elapsed * 4 + p.phase) * 0.09,
+          p.slot.offset.y + rise,
+          p.slot.offset.z + p.jitterZ + Math.cos(elapsed * 3.5 + p.phase) * 0.09
+        );
+        const s = p.slot.scale * intensity * (0.55 + t * 1.15);
+        p.mesh.scale.setScalar(s);
+        p.mesh.rotation.y = elapsed * 1.5 + p.phase;
+        p.mat.opacity = 0.42 * intensity * Math.sin(t * Math.PI);
+      }
+    }
+  };
+
+  return {
+    update,
+    dispose: () => {
+      flameGeo.dispose();
+      emberGeo.dispose();
+      smokeGeo.dispose();
+      for (const p of particles) {
+        p.mat.dispose();
+      }
+    },
+  };
 }

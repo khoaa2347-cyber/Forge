@@ -1407,6 +1407,54 @@ class GameStateManager {
     this.cycleHotbarSlot(1);
     return this.state.heldTool;
   }
+
+  applyDeathOrePenalty(ratio = 0.5) {
+    const entries = Object.entries(this.state.ores || {})
+      .filter(([, count]) => (Number(count) || 0) > 0)
+      .map(([id, count]) => ({ id, count: Number(count) || 0 }));
+
+    const totalBefore = entries.reduce((sum, e) => sum + e.count, 0);
+    if (totalBefore <= 0) {
+      return { lost: [], totalLost: 0, totalBefore: 0 };
+    }
+
+    const targetLoss = Math.floor(totalBefore * Math.max(0, Math.min(1, ratio)));
+    const lostMap = new Map();
+    let lostCount = 0;
+
+    for (const e of entries) {
+      const baseCut = Math.min(e.count, Math.floor(e.count * ratio));
+      if (baseCut > 0) {
+        this.state.ores[e.id] = e.count - baseCut;
+        lostMap.set(e.id, baseCut);
+        lostCount += baseCut;
+      }
+    }
+
+    if (lostCount < targetLoss) {
+      const remainders = entries
+        .map((e) => ({ id: e.id, rem: this.state.ores[e.id] || 0 }))
+        .filter((e) => e.rem > 0)
+        .sort((a, b) => b.rem - a.rem);
+      for (const r of remainders) {
+        if (lostCount >= targetLoss) break;
+        this.state.ores[r.id] -= 1;
+        lostMap.set(r.id, (lostMap.get(r.id) || 0) + 1);
+        lostCount += 1;
+      }
+    }
+
+    const lost = Array.from(lostMap.entries()).map(([oreId, count]) => ({
+      oreId,
+      count,
+      ore: ORE_MAP[oreId] || { id: oreId, name: oreId },
+    }));
+
+    this.sessionMinedOres = {};
+    this.save();
+    this.emit();
+    return { lost, totalLost: lostCount, totalBefore };
+  }
 }
 
 export const gameState = new GameStateManager();

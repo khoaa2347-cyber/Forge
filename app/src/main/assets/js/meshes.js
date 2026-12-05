@@ -875,6 +875,8 @@ export function createRoughOreNuggetMesh(oreId) {
     g.add(shard);
   }
 
+  g.userData.oreMats = [mainMat];
+  g.userData.oreColor = ore.color;
   return g;
 }
 
