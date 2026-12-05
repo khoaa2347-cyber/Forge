@@ -1,11 +1,21 @@
 import * as THREE from '../vendor/three.module.min.js';
 import { sound } from './audio.js';
+import { EXPLORATION_SHOP } from './data.js';
 import { svgIcon } from './icons.js';
+import {
+  applyFirstPersonLookPitch,
+  createDefaultPose,
+  createKopiMinerRig,
+  dampPose,
+  evaluateKopiPose,
+  getMedkitStageMetrics,
+} from './kopi_miner.js';
 import {
   createConsumableMesh,
   createForgedItemMesh,
   createGlowstickMesh,
   createHammerMesh,
+  createMedkitMesh,
   createOilLanternMesh,
   createPickaxeMesh,
   createRoughOreNuggetMesh,
@@ -24,6 +34,15 @@ export class FPSController {
     this.pitch = -0.05;
     this.euler = new THREE.Euler(0, 0, 0, 'YXZ');
 
+    // Bodycam camera dynamics
+    this.baseFov = Number(gameState.state.settings.fov) || 75;
+    this.lastAppliedFov = this.baseFov;
+    this.camYaw = this.yaw;
+    this.camPitch = this.pitch;
+    this.camRoll = 0;
+    this.prevYaw = this.yaw;
+    this.bodycamTimer = 0;
+
     // Input state
     this.keys = {};
     this.joyInput = { x: 0, y: 0 }; // -1..1
@@ -32,10 +51,13 @@ export class FPSController {
     this.mainMenuActive = false;
     this.elevatorRiding = false;
     this.hudEditing = false;
+    this.cutsceneHidden = false;
 
-    // Survival, Vitals & Exploration state
-    this.hp = 100;
+    // Survival, Vitals & Exploration state (HP NEVER passively regenerates)
     this.maxHp = 100;
+    this.hp = typeof gameState.state.hp === 'number' ? Math.max(0, Math.min(100, gameState.state.hp)) : 100;
+    this.pendingHeal = 0;
+    this.hpSaveTimer = 0;
     this.stamina = 100;
     this.maxStamina = 100;
     this.staminaExhausted = false;
@@ -47,29 +69,36 @@ export class FPSController {
     this.fuelSaveTimer = 0;
     this.pulleySoundTimer = 0;
 
+    // 8.0s Medkit healing channel state
+    this.medkitState = {
+      active: false,
+      elapsed: 0,
+      duration: EXPLORATION_SHOP.MEDKIT_USE_SEC || 8.0,
+      fromHand: true,
+      lastStageIdx: -1,
+      wrapTickTimer: 0,
+    };
+    this.activeMedkitMesh = null;
+
     // Touch tracking
     this.joyTouchId = null;
     this.joyOrigin = { x: 0, y: 0 };
     this.lookTouchId = null;
     this.lastLook = { x: 0, y: 0 };
 
-    // Right-hand Viewmodel in camera space
+    // Legacy camera viewmodelRoot kept hidden for compatibility
     this.viewmodelRoot = new THREE.Group();
+    this.viewmodelRoot.visible = false;
     this.camera.add(this.viewmodelRoot);
-    this.toolNode = new THREE.Group();
-    this.viewmodelRoot.add(this.toolNode);
-    this.baseHandPos = new THREE.Vector3(0.46, -0.45, -0.58);
-    this.toolNode.position.copy(this.baseHandPos);
 
-    // Left-hand Viewmodel (Oil Lantern / Glowstick + dynamic PointLight)
-    this.leftHandNode = new THREE.Group();
-    this.viewmodelRoot.add(this.leftHandNode);
-    this.baseLeftPos = new THREE.Vector3(-0.42, -0.38, -0.54);
-    this.leftHandNode.position.copy(this.baseLeftPos);
+    // Kopi Miner 3D First-Person Bodycam Rig (Chest/Shoulders/Arms/Legs visible below chest camera)
+    this.playerRig = createKopiMinerRig({ localPlayer: true, anisotropy: 4 });
+    this.world.scene.add(this.playerRig.root);
+    this.pose = createDefaultPose();
 
+    // Dynamic PointLight held by active Lantern or Glowstick (world-space positioned cleanly)
     this.leftHandLight = new THREE.PointLight('#FFAE52', 0, 18, 1.15);
-    this.leftHandLight.position.set(-0.32, -0.1, -0.45);
-    this.camera.add(this.leftHandLight);
+    this.world.scene.add(this.leftHandLight);
 
     this.swingTimer = 0;
     this.swingDuration = 0.28;
@@ -77,6 +106,10 @@ export class FPSController {
     this.swingSeq = 0;
     this.bobPhase = 0;
     this.stepTimer = 0;
+    this.isMoving = false;
+    this.isActuallySprinting = false;
+    this._currentRightKind = 'none';
+    this._currentLeftKind = 'none';
 
     this.raycaster = new THREE.Raycaster();
     this.raycaster.far = 4.5;
@@ -91,9 +124,33 @@ export class FPSController {
     return this.modalOpen || this.mainMenuActive || this.hudEditing;
   }
 
+  setBaseFov(fov) {
+    this.baseFov = Number(fov) || 75;
+  }
+
+  setCutsceneHide(hidden) {
+    this.cutsceneHidden = Boolean(hidden);
+    document.body.classList.toggle('cutscene-active', this.cutsceneHidden);
+    if (!this.cutsceneHidden) {
+      this.camYaw = this.yaw;
+      this.camPitch = this.pitch;
+      this.prevYaw = this.yaw;
+    }
+    this.playerRig.root.visible = !this.mainMenuActive && !this.cutsceneHidden;
+  }
+
   setMainMenuActive(active) {
     this.mainMenuActive = Boolean(active);
-    this.viewmodelRoot.visible = !this.mainMenuActive;
+    if (this.mainMenuActive) {
+      this.cancelMedkitUse(false);
+    } else {
+      this.camYaw = this.yaw;
+      this.camPitch = this.pitch;
+      this.prevYaw = this.yaw;
+      this.camera.fov = THREE.MathUtils.clamp(this.baseFov + 8, 68, 102);
+      this.camera.updateProjectionMatrix();
+    }
+    this.playerRig.root.visible = !this.mainMenuActive && !this.cutsceneHidden;
     if (this.mainMenuActive && document.pointerLockElement) {
       document.exitPointerLock();
     }
@@ -120,6 +177,9 @@ export class FPSController {
 
   setModalOpen(open) {
     this.modalOpen = open;
+    if (open && this.medkitState.active) {
+      this.cancelMedkitUse(false);
+    }
     document.body.classList.toggle('modal-open', Boolean(open));
     if (open && document.pointerLockElement) {
       document.exitPointerLock();
@@ -135,6 +195,9 @@ export class FPSController {
     this.elevatorRiding = Boolean(riding);
     if (riding) {
       this.pulleySoundTimer = 0.18;
+      if (this.medkitState.active) {
+        this.cancelMedkitUse(false);
+      }
     }
   }
 
@@ -142,8 +205,15 @@ export class FPSController {
     this.oxygenRemaining = gameState.getMaxOxygenSec();
   }
 
-  resetVitals() {
-    this.hp = this.maxHp;
+  resetVitals(targetHp = null) {
+    if (typeof targetHp === 'number') {
+      this.hp = Math.max(0, Math.min(this.maxHp, targetHp));
+    } else {
+      this.hp = typeof gameState.state.hp === 'number' ? Math.max(0, Math.min(this.maxHp, gameState.state.hp)) : this.maxHp;
+    }
+    this.pendingHeal = 0;
+    this.cancelMedkitUse(false);
+    gameState.setHp(this.hp, true);
     this.stamina = this.maxStamina;
     this.staminaExhausted = false;
     this.oxygenRemaining = gameState.getMaxOxygenSec();
@@ -151,53 +221,84 @@ export class FPSController {
     this.callbacks.onVitalsChanged?.(this.hp, this.maxHp, this.stamina, this.maxStamina, this.staminaExhausted);
   }
 
-  refreshViewmodel() {
-    while (this.toolNode.children.length > 0) {
-      this.toolNode.remove(this.toolNode.children[0]);
-    }
-    const tool = gameState.state.heldTool;
-    let mesh = null;
-    if (tool === 'none') {
-      return;
-    } else if (tool === 'pickaxe') {
-      mesh = createPickaxeMesh();
-      mesh.rotation.set(0.35, -0.3, 0.22);
-    } else if (tool === 'hammer') {
-      mesh = createHammerMesh();
-      mesh.rotation.set(0.35, -0.35, 0.25);
-    } else if (tool === 'weapon' && gameState.state.equippedItemId) {
-      const item = gameState.state.inventory.find((i) => i.id === gameState.state.equippedItemId);
-      if (item) {
-        mesh = createForgedItemMesh(item);
-        mesh.scale.setScalar(0.85);
-        mesh.rotation.set(0.35, -0.25, 0.2);
-      }
-    } else if (tool === 'ore' && gameState.state.heldOreId) {
-      mesh = createRoughOreNuggetMesh(gameState.state.heldOreId);
-      mesh.scale.setScalar(1.15);
-      mesh.rotation.set(0.25, 0.4, -0.15);
-    } else if (tool === 'consumable' && gameState.state.heldConsumableId) {
-      mesh = createConsumableMesh(gameState.state.heldConsumableId);
+  _configureHandMesh(kind, mesh) {
+    if (!mesh) return;
+    if (kind === 'pickaxe' || kind === 'hammer') {
+      mesh.scale.setScalar(0.84);
+      mesh.rotation.set(Math.PI * 0.56, 0.08, -0.08);
+      mesh.position.set(0, -0.04, 0.02);
+    } else if (kind === 'weapon') {
+      mesh.scale.setScalar(0.76);
+      mesh.rotation.set(Math.PI * 0.56, 0, 0);
+      mesh.position.set(0, -0.04, 0.02);
+    } else if (kind === 'ore') {
       mesh.scale.setScalar(0.95);
-      mesh.rotation.set(0.18, -0.2, 0.1);
-    }
-    if (mesh) {
-      this.toolNode.add(mesh);
+      mesh.rotation.set(0.25, 0.4, -0.15);
+      mesh.position.set(0, -0.03, 0.02);
+    } else if (kind === 'lantern') {
+      mesh.scale.setScalar(0.82);
+      mesh.rotation.set(Math.PI * 0.5, 0.12, 0);
+      mesh.position.set(0, -0.02, -0.18);
+    } else if (kind === 'glowstick') {
+      mesh.scale.setScalar(0.92);
+      mesh.rotation.set(Math.PI * 0.54, 0.15, 0.1);
+      mesh.position.set(0, -0.02, 0.02);
+    } else if (kind === 'oil_bottle') {
+      mesh.scale.setScalar(0.86);
+      mesh.rotation.set(Math.PI * 0.46, -0.1, 0.06);
+      mesh.position.set(0, -0.02, -0.03);
+    } else if (kind === 'medkit') {
+      mesh.scale.setScalar(0.92);
+      mesh.rotation.set(Math.PI * 0.34, 0, 0);
+      mesh.position.set(0.06, -0.03, 0.02);
     }
   }
 
-  refreshLeftHandViewmodel() {
-    while (this.leftHandNode.children.length > 0) {
-      this.leftHandNode.remove(this.leftHandNode.children[0]);
+  refreshViewmodel() {
+    if (this.medkitState.active) return;
+
+    const tool = gameState.state.heldTool;
+    let mesh = null;
+    let kind = 'none';
+
+    if (tool === 'pickaxe') {
+      kind = 'pickaxe';
+      mesh = createPickaxeMesh();
+    } else if (tool === 'hammer') {
+      kind = 'hammer';
+      mesh = createHammerMesh();
+    } else if (tool === 'weapon' && gameState.state.equippedItemId) {
+      const item = gameState.state.inventory.find((i) => i.id === gameState.state.equippedItemId);
+      if (item) {
+        kind = 'weapon';
+        mesh = createForgedItemMesh(item);
+      }
+    } else if (tool === 'ore' && gameState.state.heldOreId) {
+      kind = 'ore';
+      mesh = createRoughOreNuggetMesh(gameState.state.heldOreId);
+    } else if (tool === 'consumable' && gameState.state.heldConsumableId) {
+      kind = gameState.state.heldConsumableId;
+      mesh = createConsumableMesh(kind);
     }
+
+    if (mesh) {
+      this._configureHandMesh(kind, mesh);
+    }
+    this._currentRightKind = kind;
+    this.playerRig.setRightItemMesh(mesh, kind, kind === 'pickaxe');
+  }
+
+  refreshLeftHandViewmodel() {
     const st = gameState.state;
     const ex = st.exploration;
     const item = ex.leftHandItem;
 
-    // Never show duplicate unique Oil Lantern (or duplicate empty glowstick) when it is already held in right-hand Hotbar
+    // Never show duplicate unique Oil Lantern when held in right-hand Hotbar
     const rightHoldingLantern =
       gameState.isLanternInHotbar() || (st.heldTool === 'consumable' && st.heldConsumableId === 'lantern');
     if (item === 'lantern' && rightHoldingLantern) {
+      this._currentLeftKind = 'none';
+      this.playerRig.setLeftItemMesh(null);
       return;
     }
 
@@ -206,24 +307,114 @@ export class FPSController {
       (item === 'glowstick' && ex.glowsticks > 0);
 
     if (!shouldHold) {
-      this.leftHandLight.intensity = 0;
+      this._currentLeftKind = 'none';
+      this.playerRig.setLeftItemMesh(null);
       return;
     }
 
     if (item === 'lantern' && ex.hasLantern) {
       const lantern = createOilLanternMesh();
-      lantern.scale.setScalar(0.88);
-      lantern.rotation.set(0.12, 0.25, -0.08);
-      this.leftHandNode.add(lantern);
+      this._configureHandMesh('lantern', lantern);
+      this._currentLeftKind = 'lantern';
+      this.playerRig.setLeftItemMesh(lantern);
     } else if (item === 'glowstick' && ex.glowsticks > 0) {
       const stick = createGlowstickMesh();
-      stick.scale.setScalar(0.95);
-      stick.rotation.set(0.55, 0.15, 0.2);
-      this.leftHandNode.add(stick);
+      this._configureHandMesh('glowstick', stick);
+      this._currentLeftKind = 'glowstick';
+      this.playerRig.setLeftItemMesh(stick);
     }
   }
 
+  // ============ 8.0s INTERACTIVE MEDKIT HEALING ============
+  startMedkitUse(fromHand = true) {
+    if (this._isInputBlocked() || this.elevatorRiding || this.medkitState.active) return false;
+    const st = gameState.state;
+    const ex = st.exploration || {};
+
+    if (fromHand) {
+      if (st.heldTool !== 'consumable' || st.heldConsumableId !== 'medkit') return false;
+    } else if ((ex.medkits || 0) <= 0) {
+      this.callbacks.onToast?.(`${svgIcon('medkit')} Không có Bộ Sơ Cứu trong Balo!`, '#F87171');
+      return false;
+    }
+
+    if (this.hp >= this.maxHp && this.pendingHeal <= 0) {
+      this.callbacks.onToast?.(`${svgIcon('medkit')} Máu đã đầy (100/100)!`, '#34D399');
+      return false;
+    }
+
+    if (this.sprinting) this.setSprinting(false);
+    this.swingTimer = 0;
+
+    this.medkitState = {
+      active: true,
+      elapsed: 0,
+      duration: EXPLORATION_SHOP.MEDKIT_USE_SEC || 8.0,
+      fromHand,
+      lastStageIdx: 0,
+      wrapTickTimer: 0.35,
+    };
+
+    // Place articulated 3D medkit prop cleanly in front of left/right hands for chest-bodycam frame
+    const kitMesh = createMedkitMesh();
+    kitMesh.scale.setScalar(0.95);
+    kitMesh.rotation.set(Math.PI * 0.36, 0, 0);
+    kitMesh.position.set(0.02, -0.02, 0.06);
+    this.activeMedkitMesh = kitMesh;
+    this.playerRig.setRightItemMesh(null, 'medkit', false);
+    this.playerRig.setLeftItemMesh(kitMesh);
+    this._currentRightKind = 'medkit';
+    this._currentLeftKind = 'medkit';
+
+    sound.playMedkitOpen();
+    window.AndroidBridge?.vibrate?.(18, 120);
+    const metrics = getMedkitStageMetrics(0, this.medkitState.duration);
+    this.callbacks.onMedkitProgress?.({ active: true, ...metrics });
+    return true;
+  }
+
+  cancelMedkitUse(notify = true) {
+    if (!this.medkitState.active) return false;
+    this.medkitState.active = false;
+    this.medkitState.elapsed = 0;
+    this.activeMedkitMesh = null;
+    this.playerRig.forearmWrapMesh.visible = false;
+    this.playerRig.bandageRollMesh.visible = false;
+    this.refreshViewmodel();
+    this.refreshLeftHandViewmodel();
+    this.callbacks.onMedkitProgress?.({ active: false });
+    if (notify) {
+      this.callbacks.onToast?.(`${svgIcon('medkit')} Đã hủy dùng Bộ Sơ Cứu!`, '#FBBF24');
+    }
+    return true;
+  }
+
+  _completeMedkitUse() {
+    const fromHand = this.medkitState.fromHand;
+    this.medkitState.active = false;
+    this.medkitState.elapsed = 0;
+    this.activeMedkitMesh = null;
+    this.playerRig.forearmWrapMesh.visible = false;
+    this.playerRig.bandageRollMesh.visible = false;
+
+    const res = gameState.consumeMedkit(fromHand);
+    if (res.ok) {
+      this.pendingHeal = Math.min(this.maxHp, this.pendingHeal + res.healAmount);
+      sound.playMedkitComplete();
+      window.AndroidBridge?.vibrate?.(35, 175);
+      this.callbacks.onToast?.(`${svgIcon('medkit')} Đã băng bó! Đang hồi từ từ +${res.healAmount} HP!`, '#34D399');
+    } else {
+      this.callbacks.onToast?.(res.reason || 'Không tìm thấy Bộ Sơ Cứu!', '#F87171');
+    }
+
+    this.refreshViewmodel();
+    this.refreshLeftHandViewmodel();
+    this.callbacks.onToolChanged?.();
+    this.callbacks.onMedkitProgress?.({ active: false });
+  }
+
   swapLeftHand() {
+    if (this.medkitState.active) return gameState.state.exploration.leftHandItem;
     const next = gameState.cycleLeftHandItem();
     this.refreshViewmodel();
     this.refreshLeftHandViewmodel();
@@ -234,7 +425,7 @@ export class FPSController {
   }
 
   useLeftHand() {
-    if (this._isInputBlocked() || this.elevatorRiding) return false;
+    if (this._isInputBlocked() || this.elevatorRiding || this.medkitState.active) return false;
     const ex = gameState.state.exploration;
     if (ex.leftHandItem !== 'glowstick' || ex.glowsticks <= 0) {
       return false;
@@ -249,7 +440,6 @@ export class FPSController {
     const dir = new THREE.Vector3();
     this.camera.getWorldDirection(dir);
 
-    // Check short-range surface for planting vs long-range throwing
     const placeRay = new THREE.Raycaster(this.camera.position, dir, 0.1, 3.6);
     const hits = placeRay.intersectObjects(this.world.mineContainer.children, true);
     const solidHit = hits.find((h) => h.object.isMesh && !h.object.userData.rock);
@@ -278,10 +468,19 @@ export class FPSController {
 
   useActiveItem() {
     if (this._isInputBlocked() || this.elevatorRiding) return false;
+    if (this.medkitState.active) {
+      this.cancelMedkitUse(true);
+      return true;
+    }
     const st = gameState.state;
     const ex = st.exploration;
 
-    // 1. Right-hand Oil Bottle -> pour into lantern
+    // 1. Right-hand Medkit -> 8s realistic healing animation
+    if (st.heldTool === 'consumable' && st.heldConsumableId === 'medkit') {
+      return this.startMedkitUse(true);
+    }
+
+    // 2. Right-hand Oil Bottle -> pour into lantern
     if (st.heldTool === 'consumable' && st.heldConsumableId === 'oil_bottle') {
       const res = gameState.useOilBottle(true);
       if (res.ok) {
@@ -296,7 +495,7 @@ export class FPSController {
       return false;
     }
 
-    // 2. Right-hand Glowstick -> throw/plant glowstick
+    // 3. Right-hand Glowstick -> throw/plant glowstick
     if (st.heldTool === 'consumable' && st.heldConsumableId === 'glowstick') {
       if (!this.world.inMine) {
         this.callbacks.onToast?.('Hãy xuống Hầm Mỏ để cắm hoặc ném Gậy Phát Sáng!', '#38BDF8');
@@ -319,12 +518,17 @@ export class FPSController {
       return true;
     }
 
-    // 3. Left-hand active Glowstick -> throw/plant
+    // 4. Injured player with Medkit in Balo -> quick heal trigger
+    if ((ex.medkits || 0) > 0 && this.hp < this.maxHp) {
+      return this.startMedkitUse(false);
+    }
+
+    // 5. Left-hand active Glowstick -> throw/plant
     if (ex.leftHandItem === 'glowstick' && ex.glowsticks > 0) {
       return this.useLeftHand();
     }
 
-    // 4. Oil bottle in bag while lantern is owned -> quick refill!
+    // 6. Oil bottle in bag while lantern is owned -> quick refill
     if ((ex.oilBottles || 0) > 0 && ex.hasLantern) {
       const res = gameState.useOilBottle(false);
       if (res.ok) {
@@ -338,26 +542,31 @@ export class FPSController {
       return false;
     }
 
-    // 5. Fallback glowstick from bag if available in mine
+    // 7. Fallback glowstick from bag if available in mine
     if (ex.glowsticks > 0 && this.world.inMine) {
       ex.leftHandItem = 'glowstick';
       return this.useLeftHand();
+    }
+
+    if ((ex.medkits || 0) > 0 && this.hp >= this.maxHp) {
+      this.callbacks.onToast?.(`${svgIcon('medkit')} Máu đã đầy (100/100), chưa cần dùng Bộ Sơ Cứu!`, '#34D399');
+      return false;
     }
 
     if (ex.hasLantern) {
       const rem = Math.ceil(ex.lanternFuelSec || 0);
       const mm = Math.floor(rem / 60);
       const ss = String(rem % 60).padStart(2, '0');
-      this.callbacks.onToast?.(`${svgIcon('lantern')} Đèn Dầu còn ${mm}:${ss}. Mua thêm Chai Dầu hoặc Gậy Sáng ở Ông Chủ Nợ!`, '#38BDF8');
+      this.callbacks.onToast?.(`${svgIcon('lantern')} Đèn Dầu còn ${mm}:${ss}. Mua thêm Chai Dầu, Gậy Sáng hoặc Bộ Sơ Cứu ở Ông Chủ Nợ!`, '#38BDF8');
       return false;
     }
 
-    this.callbacks.onToast?.(`${svgIcon('bag')} Chưa có vật phẩm tiêu hao (Chai Dầu / Gậy Sáng)!`, '#94A3B8');
+    this.callbacks.onToast?.(`${svgIcon('bag')} Chưa có vật phẩm tiêu hao (Chai Dầu / Gậy Sáng / Bộ Sơ Cứu)!`, '#94A3B8');
     return false;
   }
 
   throwHeldItem() {
-    if (this._isInputBlocked() || this.elevatorRiding) return false;
+    if (this._isInputBlocked() || this.elevatorRiding || this.medkitState.active) return false;
     const payload = gameState.consumeHeldForThrow();
     if (!payload) {
       this.callbacks.onToast?.('Hãy cầm Quặng, Vật Phẩm hoặc Trang Bị trên tay để ném!', '#94A3B8');
@@ -392,6 +601,7 @@ export class FPSController {
       if (e.code === 'KeyE') {
         this.triggerInteract();
       } else if (e.code === 'Digit1' || e.code === 'Digit2' || e.code === 'Digit3' || e.code === 'Digit4') {
+        if (this.medkitState.active) this.cancelMedkitUse(true);
         const slotIdx = Number(e.code.slice(-1)) - 1;
         gameState.selectHotbarSlot(slotIdx);
         sound.playUiSelect();
@@ -399,6 +609,7 @@ export class FPSController {
         this.refreshLeftHandViewmodel();
         this.callbacks.onToolChanged?.();
       } else if (e.code === 'KeyQ') {
+        if (this.medkitState.active) this.cancelMedkitUse(true);
         gameState.cycleHotbarSlot(1);
         sound.playUiSelect();
         this.refreshViewmodel();
@@ -426,6 +637,7 @@ export class FPSController {
       (e) => {
         if (this._isInputBlocked() || document.pointerLockElement !== this.domElement) return;
         if (Math.abs(e.deltaY) < 4) return;
+        if (this.medkitState.active) this.cancelMedkitUse(true);
         gameState.cycleHotbarSlot(e.deltaY > 0 ? 1 : -1);
         sound.playUiSelect();
         this.refreshViewmodel();
@@ -525,7 +737,6 @@ export class FPSController {
       joyZone.addEventListener('touchend', endJoy);
       joyZone.addEventListener('touchcancel', endJoy);
 
-      // Bind directly on joyBase too so relocating joystick anywhere on screen still works cleanly
       joyBase.addEventListener('touchstart', startJoy, { passive: false });
       joyBase.addEventListener('touchmove', moveJoy, { passive: false });
       joyBase.addEventListener('touchend', endJoy);
@@ -583,6 +794,16 @@ export class FPSController {
     if (this._isInputBlocked() || this.swingCooldown > 0) return;
     sound.init();
 
+    // Right-hand Medkit -> trigger 8.0s use directly on primary press too
+    if (gameState.state.heldTool === 'consumable' && gameState.state.heldConsumableId === 'medkit') {
+      if (!this.medkitState.active) {
+        this.startMedkitUse(true);
+      }
+      return;
+    }
+
+    if (this.medkitState.active) return;
+
     // Right-hand Oil Bottle refill use
     if (gameState.state.heldTool === 'consumable' && gameState.state.heldConsumableId === 'oil_bottle') {
       const res = gameState.useOilBottle(true);
@@ -600,7 +821,7 @@ export class FPSController {
 
     const cooldownSec = gameState.getSwingCooldownMs() / 1000;
     this.swingCooldown = cooldownSec;
-    this.swingDuration = Math.min(0.3, cooldownSec * 0.9);
+    this.swingDuration = Math.min(0.32, cooldownSec * 0.92);
     this.swingTimer = this.swingDuration;
     this.swingSeq += 1;
 
@@ -642,7 +863,7 @@ export class FPSController {
   }
 
   triggerInteract() {
-    if (this._isInputBlocked()) return;
+    if (this._isInputBlocked() || this.medkitState.active) return;
     if (this.currentTarget && this.currentTarget.type === 'interactable') {
       this.callbacks.onInteract?.(this.currentTarget.interactable);
     }
@@ -651,9 +872,15 @@ export class FPSController {
   update(dt) {
     if (this.swingCooldown > 0) this.swingCooldown = Math.max(0, this.swingCooldown - dt);
     if (this.lavaCooldown > 0) this.lavaCooldown = Math.max(0, this.lavaCooldown - dt);
-    if (this.mainMenuActive) return;
+    if (this.mainMenuActive) {
+      this.playerRig.root.visible = false;
+      return;
+    }
 
-    // 1. Movement input (stays unlocked during elevator transit so player walks freely inside cabin!)
+    this.bodycamTimer += dt;
+    this.playerRig.root.visible = !this.cutsceneHidden;
+
+    // 1. Movement input (slows to 0.55x while actively bandaging with Medkit)
     let moveForward = 0;
     let moveRight = 0;
     if (!this._isInputBlocked()) {
@@ -665,10 +892,12 @@ export class FPSController {
       moveRight += this.joyInput.x;
     }
 
-    const wantsSprint = this.keys['ShiftLeft'] || this.keys['ShiftRight'] || this.sprinting;
+    const wantsSprint = !this.medkitState.active && (this.keys['ShiftLeft'] || this.keys['ShiftRight'] || this.sprinting);
     const len = Math.hypot(moveForward, moveRight);
     let moving = false;
+    let strafeNorm = 0;
     const isActuallySprinting = wantsSprint && len > 0.05 && !this.staminaExhausted && this.stamina > 0;
+    this.isActuallySprinting = isActuallySprinting;
 
     if (isActuallySprinting) {
       this.stamina = Math.max(0, this.stamina - 22 * dt);
@@ -689,7 +918,9 @@ export class FPSController {
       moving = true;
       const nf = moveForward / Math.max(1, len);
       const nr = moveRight / Math.max(1, len);
-      const speed = gameState.getMoveSpeed() * (isActuallySprinting ? 1.48 : 1.0);
+      strafeNorm = nr;
+      const medkitMul = this.medkitState.active ? 0.55 : 1.0;
+      const speed = gameState.getMoveSpeed() * (isActuallySprinting ? 1.48 : 1.0) * medkitMul;
 
       const sin = Math.sin(this.yaw);
       const cos = Math.cos(this.yaw);
@@ -705,17 +936,18 @@ export class FPSController {
         this.position.z = resolved.z;
       }
 
-      this.bobPhase += dt * (isActuallySprinting ? 11.4 : 7.8);
+      this.bobPhase += dt * (isActuallySprinting ? 11.4 : 7.8) * medkitMul;
       this.stepTimer -= dt;
       if (this.stepTimer <= 0) {
         const surface = this.position.z >= 6.55 ? 'cave' : 'wood';
         sound.playFootstep(surface);
-        this.stepTimer = isActuallySprinting ? 0.29 : 0.42;
+        this.stepTimer = (isActuallySprinting ? 0.29 : 0.42) / medkitMul;
       }
     } else {
       this.bobPhase = 0;
       this.stepTimer = Math.min(this.stepTimer, 0.06);
     }
+    this.isMoving = moving;
 
     if (this.elevatorRiding) {
       this.pulleySoundTimer -= dt;
@@ -725,12 +957,12 @@ export class FPSController {
       }
     }
 
-    // Smoothly follow sloped cave ground height (steps up/down 0.8m ledges fluidly)
+    // Smoothly follow sloped cave ground height
     const targetEyeY = (this.elevatorRiding ? 0 : this.world.getGroundY(this.position.x, this.position.z)) + 1.65;
     const stepRate = targetEyeY > this.position.y ? 14 : 11;
     this.position.y = THREE.MathUtils.lerp(this.position.y, targetEyeY, Math.min(1, dt * stepRate));
 
-    // 2. Non-blocking Elevator Cabin Entry (never auto-pops 2D modal; keeps entry door open until ride starts)
+    // 2. Non-blocking Elevator Cabin Entry
     if (!this.modalOpen && !this.elevatorRiding) {
       const inCabin = this.world.isPlayerInElevatorCabin(this.position.x, this.position.z);
       if (inCabin && !this.insideElevatorTriggered) {
@@ -742,10 +974,63 @@ export class FPSController {
       }
     }
 
-    // 3. Cave Minimap Fog-of-War, Lava Burn, Oxygen & Left-hand Oil Lantern fuel
+    // 3. Cave Minimap Fog-of-War, Hazards, Gradual Medkit Healing & Lantern Fuel
     const ex = gameState.state.exploration;
     const inMine = this.world.inMine;
     const activeTier = this.world.activeTier;
+
+    // 8.0s Medkit Progress Tick
+    let medkitMetrics = null;
+    if (this.medkitState.active && !this.modalOpen) {
+      this.medkitState.elapsed += dt;
+      medkitMetrics = getMedkitStageMetrics(this.medkitState.elapsed, this.medkitState.duration);
+      if (medkitMetrics.stageIdx !== this.medkitState.lastStageIdx) {
+        this.medkitState.lastStageIdx = medkitMetrics.stageIdx;
+        if (medkitMetrics.stageIdx === 1 || medkitMetrics.stageIdx === 2) {
+          sound.playMedkitWrapTick();
+        } else if (medkitMetrics.stageIdx === 3) {
+          sound.playMedkitOpen();
+        }
+      }
+      if (medkitMetrics.stageIdx === 1) {
+        this.medkitState.wrapTickTimer -= dt;
+        if (this.medkitState.wrapTickTimer <= 0) {
+          this.medkitState.wrapTickTimer = 0.72;
+          sound.playMedkitWrapTick();
+        }
+      }
+
+      this.playerRig.forearmWrapMesh.visible = medkitMetrics.wrapProgress > 0.02;
+      this.playerRig.forearmWrapMesh.scale.y = 0.25 + 0.75 * medkitMetrics.wrapProgress;
+      this.playerRig.bandageRollMesh.visible = medkitMetrics.showBandageRoll;
+
+      if (this.activeMedkitMesh) {
+        this.activeMedkitMesh.visible = medkitMetrics.showMedkitInLeft;
+        if (this.activeMedkitMesh.userData.lidPivot) {
+          this.activeMedkitMesh.userData.lidPivot.rotation.x = medkitMetrics.lidAngle;
+        }
+      }
+
+      this.callbacks.onMedkitProgress?.({ active: true, ...medkitMetrics });
+      if (this.medkitState.elapsed >= this.medkitState.duration) {
+        this._completeMedkitUse();
+        medkitMetrics = null;
+      }
+    } else {
+      this.playerRig.forearmWrapMesh.visible = false;
+      this.playerRig.bandageRollMesh.visible = false;
+    }
+
+    // Gradual +50 HP regeneration strictly from Medkit buffer (12.5 HP/s over 4s, zero free passive regen)
+    const hpBefore = this.hp;
+    if (this.pendingHeal > 0 && this.hp > 0) {
+      const healStep = Math.min(this.pendingHeal, 12.5 * dt);
+      const room = Math.max(0, this.maxHp - this.hp);
+      const applied = Math.min(healStep, room);
+      this.hp = Math.min(this.maxHp, this.hp + applied);
+      this.pendingHeal = Math.max(0, this.pendingHeal - healStep);
+      if (room <= 0.01) this.pendingHeal = 0;
+    }
 
     if (inMine && !this.elevatorRiding) {
       const lanternLit = ex.hasLantern && ex.leftHandItem === 'lantern' && ex.lanternFuelSec > 0;
@@ -758,6 +1043,9 @@ export class FPSController {
       if (this.lavaCooldown <= 0 && this.world.isPlayerTouchingLava(this.position.x, this.position.z, this.position.y - 1.65)) {
         this.lavaCooldown = 1.8;
         this.hp = Math.max(0, this.hp - 35);
+        this.pendingHeal = 0;
+        if (this.medkitState.active) this.cancelMedkitUse(false);
+        gameState.setHp(this.hp, true);
         sound.playLavaBurn();
         window.AndroidBridge?.vibrate?.(120, 240);
         if (this.hp <= 0) {
@@ -789,7 +1077,7 @@ export class FPSController {
         }
       }
 
-      // Oxygen countdown on Tiers 2..5 (Tier 1 has clean natural air -> 100%)
+      // Oxygen countdown on Tiers 2..5 (Tier 1 has clean natural air)
       if (activeTier >= 2 && this.position.z >= 19.4 && !this.modalOpen) {
         this.oxygenRemaining = Math.max(0, this.oxygenRemaining - dt);
         const maxO2 = gameState.getMaxOxygenSec();
@@ -803,6 +1091,8 @@ export class FPSController {
         }
         if (this.oxygenRemaining <= 0) {
           this.hp = Math.max(0, this.hp - 18 * dt);
+          this.pendingHeal = 0;
+          if (this.medkitState.active) this.cancelMedkitUse(false);
           this.suffocateWarnTimer -= dt;
           if (this.suffocateWarnTimer <= 0) {
             this.suffocateWarnTimer = 1.25;
@@ -817,8 +1107,21 @@ export class FPSController {
         this.oxygenRemaining = gameState.getMaxOxygenSec();
       }
     } else if (!inMine) {
+      // Workshop refills Oxygen only — HP NEVER recovers passively
       this.oxygenRemaining = gameState.getMaxOxygenSec();
-      this.hp = Math.min(this.maxHp, this.hp + 14 * dt);
+    }
+
+    // Persist HP changes periodically and immediately on change end
+    if (Math.abs(this.hp - hpBefore) > 0.001) {
+      gameState.setHp(this.hp, false);
+      this.hpSaveTimer += dt;
+      if (this.hpSaveTimer >= 2.0) {
+        this.hpSaveTimer = 0;
+        gameState.save();
+      }
+    } else if (this.hpSaveTimer > 0) {
+      this.hpSaveTimer = 0;
+      gameState.setHp(this.hp, true);
     }
 
     this.callbacks.onVitalsChanged?.(this.hp, this.maxHp, this.stamina, this.maxStamina, this.staminaExhausted);
@@ -826,11 +1129,14 @@ export class FPSController {
     // Update Hand dynamic PointLight (Lantern flicker in left OR right hand, or Glowstick glow)
     const nowSec = performance.now() * 0.001;
     const rightLanternLit =
+      !this.medkitState.active &&
       gameState.state.heldTool === 'consumable' &&
       gameState.state.heldConsumableId === 'lantern' &&
       ex.lanternFuelSec > 0;
     const rightGlowstick =
-      gameState.state.heldTool === 'consumable' && gameState.state.heldConsumableId === 'glowstick';
+      !this.medkitState.active &&
+      gameState.state.heldTool === 'consumable' &&
+      gameState.state.heldConsumableId === 'glowstick';
 
     if ((ex.leftHandItem === 'lantern' && ex.hasLantern && ex.lanternFuelSec > 0 && inMine) || (rightLanternLit && inMine)) {
       const flicker = 1.0 + Math.sin(nowSec * 14) * 0.06 + Math.cos(nowSec * 23) * 0.04;
@@ -849,8 +1155,8 @@ export class FPSController {
       this.leftHandLight.intensity = 0;
     }
 
-    // Update lantern core brightness visually in whichever hand holds it when fuel empties
-    this.viewmodelRoot.traverse((o) => {
+    // Update lantern core brightness visually in whichever Kopi hand holds it
+    this.playerRig.root.traverse((o) => {
       if (o.isMesh && o.userData.isLanternFlame) {
         const lit = ex.lanternFuelSec > 0;
         o.material.emissiveIntensity = lit ? 1.5 : 0;
@@ -861,42 +1167,97 @@ export class FPSController {
       }
     });
 
-    // 4. Apply camera transform + head-bobbing + elevator vibration
-    const rideShake = this.elevatorRiding ? Math.sin(nowSec * 38) * 0.014 : 0;
-    const bobY = moving ? Math.sin(this.bobPhase) * 0.045 : Math.sin(nowSec * 2.0) * 0.008;
-    const bobX = moving ? Math.cos(this.bobPhase * 0.5) * 0.025 : 0;
-    this.camera.position.set(this.position.x, this.position.y + bobY + rideShake, this.position.z);
-    this.euler.set(this.pitch, this.yaw, 0, 'YXZ');
-    this.camera.quaternion.setFromEuler(this.euler);
-
-    // Right-hand Viewmodel swing & bob
+    // 4. Drive Kopi Miner 3D Body Pose + Chest-Mounted Bodycam POV
     if (this.swingTimer > 0) {
       this.swingTimer = Math.max(0, this.swingTimer - dt);
-      const prog = 1 - this.swingTimer / this.swingDuration;
-      const swingCurve = Math.sin(prog * Math.PI);
-      this.toolNode.position.set(
-        this.baseHandPos.x - swingCurve * 0.14,
-        this.baseHandPos.y - swingCurve * 0.16,
-        this.baseHandPos.z - swingCurve * 0.18
-      );
-      this.toolNode.rotation.set(-swingCurve * 1.15, swingCurve * 0.35, swingCurve * 0.4);
-    } else {
-      this.toolNode.position.set(
-        this.baseHandPos.x + bobX * 0.7,
-        this.baseHandPos.y + Math.abs(bobY) * 0.5,
-        this.baseHandPos.z
-      );
-      this.toolNode.rotation.set(0, 0, 0);
     }
 
-    // Left-hand Viewmodel subtle counter-bob
-    this.leftHandNode.position.set(
-      this.baseLeftPos.x - bobX * 0.55,
-      this.baseLeftPos.y + Math.abs(bobY) * 0.45,
-      this.baseLeftPos.z
-    );
+    const feetY = this.position.y - 1.65;
+    this.playerRig.root.position.set(this.position.x, feetY, this.position.z);
+    // Kopi Miner faces +Z; FPS yaw=0 faces -Z
+    this.playerRig.root.rotation.y = this.yaw + Math.PI;
 
-    // 5. Raycast from center crosshair
+    let animName = this._currentRightKind !== 'none' ? 'hold' : 'idle';
+    let swingNorm = null;
+    if (this.medkitState.active) {
+      animName = 'medkit';
+    } else if (this.swingTimer > 0) {
+      animName = 'mine';
+      swingNorm = 1 - this.swingTimer / Math.max(0.05, this.swingDuration);
+    } else if (moving) {
+      animName = isActuallySprinting ? 'run' : 'walk';
+    }
+
+    const targetPose = evaluateKopiPose(animName, this.bodycamTimer, {
+      rightItem: this._currentRightKind,
+      leftItem: this._currentLeftKind,
+      firstPerson: true,
+      swingNorm,
+      medkitElapsed: this.medkitState.elapsed,
+    });
+    applyFirstPersonLookPitch(
+      targetPose,
+      this.pitch,
+      this._currentRightKind !== 'none',
+      this._currentLeftKind !== 'none',
+      this.medkitState.active
+    );
+    dampPose(this.pose, targetPose, this.medkitState.active || this.swingTimer > 0 ? 22 : 13, dt);
+    this.playerRig.applyPose(this.pose);
+
+    // Chest/Collarbone Bodycam POV transform with subtle lens inertia, jolt & roll tilt
+    const yawDiff = Math.atan2(Math.sin(this.yaw - this.prevYaw), Math.cos(this.yaw - this.prevYaw));
+    const yawVel = dt > 0.0005 ? yawDiff / dt : 0;
+    this.prevYaw = this.yaw;
+
+    const camSmooth = Math.min(1, dt * 32);
+    const camYawErr = Math.atan2(Math.sin(this.yaw - this.camYaw), Math.cos(this.yaw - this.camYaw));
+    this.camYaw += camYawErr * camSmooth;
+    this.camPitch = THREE.MathUtils.lerp(this.camPitch, this.pitch, camSmooth);
+
+    const stepJoltY = moving
+      ? Math.sin(this.bobPhase) * (isActuallySprinting ? 0.046 : 0.026) + Math.abs(Math.cos(this.bobPhase * 0.5)) * 0.012
+      : Math.sin(nowSec * 1.9) * 0.006;
+    const stepRoll = moving ? Math.cos(this.bobPhase * 0.5) * (isActuallySprinting ? 0.024 : 0.012) : 0;
+    const rideShake = this.elevatorRiding ? Math.sin(nowSec * 38) * 0.013 : 0;
+
+    const targetRoll = THREE.MathUtils.clamp(-strafeNorm * 0.022 - yawVel * 0.014 + stepRoll, -0.055, 0.055);
+    this.camRoll = THREE.MathUtils.lerp(this.camRoll, targetRoll, Math.min(1, dt * 14));
+
+    const fwdX = -Math.sin(this.yaw);
+    const fwdZ = -Math.cos(this.yaw);
+    const rightX = Math.cos(this.yaw);
+    const rightZ = -Math.sin(this.yaw);
+    const chestSideBias = 0.025; // Slight right-collarbone bodycam offset
+    const chestFwdOffset = 0.225;
+    const bodycamY = feetY + 1.505 + stepJoltY + rideShake + this.pose.rootY * 0.65;
+
+    this.camera.position.set(
+      this.position.x + fwdX * chestFwdOffset + rightX * chestSideBias,
+      bodycamY,
+      this.position.z + fwdZ * chestFwdOffset + rightZ * chestSideBias
+    );
+    this.euler.set(this.camPitch, this.camYaw, this.camRoll, 'YXZ');
+    this.camera.quaternion.setFromEuler(this.euler);
+
+    // Subtle wide-angle Bodycam FOV (+8 deg base + +5 deg sprint surge)
+    const desiredFov = THREE.MathUtils.clamp(this.baseFov + 8 + (isActuallySprinting ? 5 : 0), 68, 102);
+    if (Math.abs(this.camera.fov - desiredFov) > 0.08) {
+      this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, desiredFov, Math.min(1, dt * 9));
+      this.camera.updateProjectionMatrix();
+    }
+
+    // Position dynamic light slightly in front/left of chest in world space
+    if (this.leftHandLight.intensity > 0) {
+      const sideSign = this._currentLeftKind !== 'none' ? -0.34 : 0.34;
+      this.leftHandLight.position.set(
+        this.position.x + fwdX * 0.45 + rightX * sideSign,
+        feetY + 1.32,
+        this.position.z + fwdZ * 0.45 + rightZ * sideSign
+      );
+    }
+
+    // 5. Raycast from center crosshair (skipping local Kopi Miner body meshes)
     this.raycaster.setFromCamera({ x: 0, y: 0 }, this.camera);
     const hits = this.raycaster.intersectObjects(this.world.scene.children, true);
     let found = null;
@@ -908,9 +1269,17 @@ export class FPSController {
       }
       return true;
     };
+    const isLocalBody = (node) => {
+      let p = node;
+      while (p) {
+        if (p === this.viewmodelRoot || p === this.playerRig.root || p.userData?.isLocalPlayer) return true;
+        p = p.parent;
+      }
+      return false;
+    };
 
     for (const h of hits) {
-      if (!isTreeVisible(h.object)) continue;
+      if (!isTreeVisible(h.object) || isLocalBody(h.object)) continue;
       if ((h.object.isMesh || h.object.isInstancedMesh) && (h.object.userData.rock || h.object.userData.interactable)) {
         if (h.object.userData.rock && h.object.userData.rock.alive) {
           found = { type: 'rock', rock: h.object.userData.rock, point: h.point, distance: h.distance };
@@ -922,16 +1291,7 @@ export class FPSController {
         }
       }
       if ((h.object.isMesh || h.object.isInstancedMesh) && !h.object.parent?.isCamera) {
-        let isVM = false;
-        let p = h.object;
-        while (p) {
-          if (p === this.viewmodelRoot) {
-            isVM = true;
-            break;
-          }
-          p = p.parent;
-        }
-        if (!isVM) break;
+        break;
       }
     }
     this.currentTarget = found;

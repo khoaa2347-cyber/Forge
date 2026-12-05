@@ -167,6 +167,9 @@ export const EXPLORATION_SHOP = {
   OIL_REFILL_ADD_SEC: 180, // 3 phút
   GLOWSTICK_BASE_COST: 600,
   GLOWSTICK_STEP: 200,
+  MEDKIT_COST: 10000,
+  MEDKIT_HEAL_AMOUNT: 50,
+  MEDKIT_USE_SEC: 8.0,
   DEFAULT_OXYGEN_SEC: 120, // 2 phút
   OXYGEN_LEVELS: [
     { level: 1, durationSec: 300, cost: 3000, label: 'Bình Oxy Cấp 1 (5 phút)' },

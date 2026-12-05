@@ -95,6 +95,35 @@
     <div id="target-hint"></div>
   </div>
 
+  <!-- Subtle Chest Bodycam Corner Viewfinder -->
+  <div id="bodycam-overlay" class="bodycam-overlay" aria-hidden="true">
+    <span class="bodycam-corner tl"></span>
+    <span class="bodycam-corner tr"></span>
+    <span class="bodycam-corner bl"></span>
+    <span class="bodycam-corner br"></span>
+    <div class="bodycam-tag"><i class="rec-dot"></i>BODYCAM // CH-01</div>
+  </div>
+
+  <!-- 8.0s Medkit Channel Progress Bar -->
+  <div id="medkit-cast-hud" class="medkit-cast-hud hidden" role="status" aria-live="polite">
+    <div class="medkit-cast-main">
+      <div class="medkit-cast-head">
+        <span class="medkit-cast-title">
+          <span class="svg-slot" data-ico="medkit"></span>
+          <span id="medkit-cast-stage">Mở hộp sơ cứu...</span>
+        </span>
+        <span id="medkit-cast-timer" class="medkit-cast-timer">8.0s</span>
+      </div>
+      <div class="medkit-cast-track">
+        <div id="medkit-cast-bar" class="medkit-cast-bar"></div>
+      </div>
+    </div>
+    <button type="button" id="btn-cancel-medkit" class="medkit-cancel-btn" aria-label="Hủy dùng Bộ Sơ Cứu">
+      <span class="svg-slot" data-ico="close"></span>
+      <span>Hủy</span>
+    </button>
+  </div>
+
   <!-- Psychological Horror Vignette, Centered Danger Alert & Smoky Mist Notification Ribbon -->
   <div id="danger-vignette" class="danger-vignette hidden" aria-hidden="true"></div>
   <div id="danger-alert-banner" class="danger-alert-banner hidden" role="alert">

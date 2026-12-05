@@ -1,6 +1,7 @@
 import * as THREE from '../vendor/three.module.min.js';
 import { sound } from './audio.js';
 import { MINE_TIERS, ORE_MAP } from './data.js';
+import { dampPose, evaluateKopiPose } from './kopi_miner.js';
 import { loadGLB } from './glb_loader.js';
 import {
   applyRockDamageVisual,
@@ -1711,9 +1712,14 @@ export class GameWorld {
       glowColor = ore.color;
     } else if (spec.kind === 'consumable') {
       mesh = createConsumableMesh(spec.consumableId);
-      const names = { lantern: 'Đèn Dầu', glowstick: 'Gậy Phát Sáng', oil_bottle: 'Chai Dầu Lửa' };
+      const names = {
+        lantern: 'Đèn Dầu',
+        glowstick: 'Gậy Phát Sáng',
+        oil_bottle: 'Chai Dầu Lửa',
+        medkit: 'Bộ Sơ Cứu',
+      };
       label = names[spec.consumableId] || 'Đồ Thám Hiểm';
-      glowColor = spec.consumableId === 'glowstick' ? '#22D3EE' : '#F59E0B';
+      glowColor = spec.consumableId === 'medkit' ? '#EF4444' : spec.consumableId === 'glowstick' ? '#22D3EE' : '#F59E0B';
     } else if (spec.kind === 'weapon' && spec.itemData) {
       mesh = createForgedItemMesh(spec.itemData);
       mesh.scale.setScalar(0.68);
@@ -1854,6 +1860,10 @@ export class GameWorld {
         tier: Number(data.tier) || 1,
         swingSeq: Number(data.swingSeq) || 0,
         swingAnim: 0,
+        moving: Boolean(data.moving),
+        sprinting: Boolean(data.sprinting),
+        medkitUsing: Boolean(data.medkitUsing),
+        medkitElapsed: 0,
         walkPhase: 0,
         name: data.name || 'Đồng Đội',
       };
@@ -1868,6 +1878,12 @@ export class GameWorld {
       entry.targetYaw = data.yaw || 0;
       entry.inMine = Boolean(data.inMine);
       entry.tier = Number(data.tier) || 1;
+      entry.moving = Boolean(data.moving);
+      entry.sprinting = Boolean(data.sprinting);
+      if (Boolean(data.medkitUsing) && !entry.medkitUsing) {
+        entry.medkitElapsed = 0;
+      }
+      entry.medkitUsing = Boolean(data.medkitUsing);
       if ((Number(data.swingSeq) || 0) > entry.swingSeq) {
         entry.swingSeq = Number(data.swingSeq);
         entry.swingAnim = 0.28;
@@ -2123,21 +2139,36 @@ export class GameWorld {
       const dyaw = Math.atan2(Math.sin(rp.targetYaw - rp.mesh.rotation.y), Math.cos(rp.targetYaw - rp.mesh.rotation.y));
       rp.mesh.rotation.y += dyaw * Math.min(1, dt * 12);
 
-      if (moveDist > 0.03) {
-        rp.walkPhase += dt * 11;
-      }
-      const legSwing = moveDist > 0.03 ? Math.sin(rp.walkPhase) * 0.45 : 0;
-      if (rp.mesh.userData.legL) rp.mesh.userData.legL.rotation.x = legSwing;
-      if (rp.mesh.userData.legR) rp.mesh.userData.legR.rotation.x = -legSwing;
-
       if (rp.swingAnim > 0) {
         rp.swingAnim = Math.max(0, rp.swingAnim - dt);
-        const prog = Math.sin((1 - rp.swingAnim / 0.28) * Math.PI);
-        if (rp.mesh.userData.rightArmPivot) {
-          rp.mesh.userData.rightArmPivot.rotation.x = -prog * 1.4;
+      }
+      if (rp.medkitUsing) {
+        rp.medkitElapsed = (rp.medkitElapsed || 0) + dt;
+      } else {
+        rp.medkitElapsed = 0;
+      }
+
+      const rig = rp.mesh.userData.kopiRig;
+      const pose = rp.mesh.userData.kopiPose;
+      if (rig && pose) {
+        let anim = 'idle';
+        let swingNorm = null;
+        if (rp.medkitUsing) {
+          anim = 'medkit';
+        } else if (rp.swingAnim > 0) {
+          anim = 'mine';
+          swingNorm = 1 - rp.swingAnim / 0.28;
+        } else if (rp.moving || moveDist > 0.03) {
+          anim = rp.sprinting ? 'run' : 'walk';
         }
-      } else if (rp.mesh.userData.rightArmPivot) {
-        rp.mesh.userData.rightArmPivot.rotation.x = -legSwing * 0.35;
+        const targetPose = evaluateKopiPose(anim, elapsed + (rp.id?.length || 0), {
+          rightItem: 'pickaxe',
+          leftItem: 'lantern',
+          swingNorm,
+          medkitElapsed: rp.medkitElapsed,
+        });
+        dampPose(pose, targetPose, 14, dt);
+        rig.applyPose(pose);
       }
     }
 

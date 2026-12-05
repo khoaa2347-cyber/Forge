@@ -579,6 +579,26 @@ class SoundEngine {
     this._noise(0.18, 920, 1.4, 0.04, 'bandpass', 0);
     this._tone(440, 426, 0.22, 'sine', 0.045, 0.02);
   }
+
+  playMedkitOpen() {
+    if (!this._ready()) return;
+    this._tone(340, 520, 0.07, 'triangle', 0.14, 0);
+    this._noise(0.14, 1100, 1.2, 0.1, 'bandpass', 0.04);
+  }
+
+  playMedkitWrapTick() {
+    if (!this._ready()) return;
+    this._noise(0.18, 720, 1.1, 0.09, 'bandpass', 0);
+    this._tone(210, 260, 0.09, 'sine', 0.06, 0.02);
+  }
+
+  playMedkitComplete() {
+    if (!this._ready()) return;
+    this._noise(0.12, 2200, 1.6, 0.08, 'highpass', 0);
+    this._tone(440, 440, 0.18, 'sine', 0.14, 0.04);
+    this._tone(554.37, 554.37, 0.2, 'sine', 0.15, 0.12);
+    this._tone(659.25, 659.25, 0.34, 'triangle', 0.16, 0.2);
+  }
 }
 
 export const sound = new SoundEngine();

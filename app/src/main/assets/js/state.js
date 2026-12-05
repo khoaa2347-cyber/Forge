@@ -47,12 +47,13 @@ function createDefaultState() {
       hasPickaxe: true,
       hasHammer: true,
     },
+    hp: 100,
     hotbar: [{ kind: 'pickaxe' }, { kind: 'hammer' }, null, null], // 4-slot hotbar
     activeSlot: 0,
     equippedItemId: null, // Item currently held in FPS viewmodel if player equips it
     heldTool: 'pickaxe', // 'pickaxe' | 'hammer' | 'weapon' | 'ore' | 'consumable' | 'none'
     heldOreId: null, // Raw ore id currently carried in right hand
-    heldConsumableId: null, // 'lantern' | 'glowstick' | 'oil_bottle' currently carried in right hand
+    heldConsumableId: null, // 'lantern' | 'glowstick' | 'oil_bottle' | 'medkit' currently carried in right hand
     settings: {
       fov: 75,
       sensitivity: 1.0,
@@ -78,6 +79,7 @@ function createDefaultState() {
       oilRefillCount: 0,
       glowsticks: 0,
       glowstickBuyCount: 0,
+      medkits: 0,
       oxygenLevel: 0,
       leftHandItem: 'lantern', // 'lantern' | 'glowstick' | 'none'
     },
@@ -150,6 +152,7 @@ class GameStateManager {
           hasHammer: parsed.tools && typeof parsed.tools.hasHammer === 'boolean' ? parsed.tools.hasHammer : true,
         },
         activeSlot: Number.isInteger(parsed.activeSlot) ? Math.max(0, Math.min(3, parsed.activeSlot)) : 0,
+        hp: typeof parsed.hp === 'number' ? Math.max(0, Math.min(100, parsed.hp)) : 100,
       };
       this._migrateAndSanitizeHotbar(parsed.hotbar);
       this._syncActiveHandFromHotbar();
@@ -542,6 +545,40 @@ class GameStateManager {
     this.save();
     this.emit();
     return { ok: true, fuel: ex.lanternFuelSec };
+  }
+
+  setHp(nextHp, shouldSave = false) {
+    const clamped = Math.max(0, Math.min(100, Number(nextHp) || 0));
+    this.state.hp = clamped;
+    if (shouldSave) this.save();
+  }
+
+  buyMedkit() {
+    const ex = this.state.exploration;
+    const cost = EXPLORATION_SHOP.MEDKIT_COST;
+    if (this.state.gold < cost) return { ok: false, reason: `Cần ${cost.toLocaleString()} Vàng!` };
+    this.state.gold -= cost;
+    ex.medkits = (ex.medkits || 0) + 1;
+    this.save();
+    this.emit();
+    return { ok: true, count: ex.medkits };
+  }
+
+  consumeMedkit(fromHand = false) {
+    const ex = this.state.exploration;
+    if (fromHand) {
+      if (this.state.heldTool !== 'consumable' || this.state.heldConsumableId !== 'medkit') {
+        return { ok: false, reason: 'Không cầm Bộ Sơ Cứu trên tay!' };
+      }
+      this.state.hotbar[this.state.activeSlot] = null;
+      this._syncActiveHandFromHotbar();
+    } else {
+      if ((ex.medkits || 0) <= 0) return { ok: false, reason: 'Hết Bộ Sơ Cứu trong Balo!' };
+      ex.medkits -= 1;
+    }
+    this.save();
+    this.emit();
+    return { ok: true, healAmount: EXPLORATION_SHOP.MEDKIT_HEAL_AMOUNT };
   }
 
   buyGlowstick() {
@@ -958,7 +995,7 @@ class GameStateManager {
               clean[i] = { kind: 'consumable', consumableId: 'lantern' };
               seenLantern = true;
             }
-          } else if (s.consumableId === 'glowstick' || s.consumableId === 'oil_bottle') {
+          } else if (s.consumableId === 'glowstick' || s.consumableId === 'oil_bottle' || s.consumableId === 'medkit') {
             clean[i] = { kind: 'consumable', consumableId: s.consumableId };
           }
         }
@@ -1100,11 +1137,13 @@ class GameStateManager {
     }
     if (slot.kind === 'consumable' && slot.consumableId) {
       const cId = slot.consumableId;
-      const labels = { lantern: 'Đèn Dầu', glowstick: 'Gậy Sáng', oil_bottle: 'Chai Dầu Lửa' };
+      const labels = { lantern: 'Đèn Dầu', glowstick: 'Gậy Sáng', oil_bottle: 'Chai Dầu Lửa', medkit: 'Bộ Sơ Cứu' };
       if (cId === 'glowstick') {
         this.state.exploration.glowsticks = (this.state.exploration.glowsticks || 0) + 1;
       } else if (cId === 'oil_bottle') {
         this.state.exploration.oilBottles = (this.state.exploration.oilBottles || 0) + 1;
+      } else if (cId === 'medkit') {
+        this.state.exploration.medkits = (this.state.exploration.medkits || 0) + 1;
       } else if (cId === 'lantern') {
         this.state.exploration.hasLantern = true;
       }
@@ -1205,7 +1244,7 @@ class GameStateManager {
       this._placeEntryIntoHotbar({ kind: 'consumable', consumableId: drop.consumableId }, pref);
       this.save();
       this.emit();
-      const labels = { lantern: 'Đèn Dầu', glowstick: 'Gậy Sáng', oil_bottle: 'Chai Dầu Lửa' };
+      const labels = { lantern: 'Đèn Dầu', glowstick: 'Gậy Sáng', oil_bottle: 'Chai Dầu Lửa', medkit: 'Bộ Sơ Cứu' };
       return { ok: true, kind: 'consumable', label: labels[drop.consumableId] || 'Vật phẩm', autoStowed: autoStowedPreview };
     }
     if (drop.kind === 'weapon' && drop.itemData) {
@@ -1271,7 +1310,7 @@ class GameStateManager {
 
   equipConsumableFromBag(consumableId) {
     const ex = this.state.exploration;
-    const labels = { lantern: 'Đèn Dầu', glowstick: 'Gậy Sáng', oil_bottle: 'Chai Dầu Lửa' };
+    const labels = { lantern: 'Đèn Dầu', glowstick: 'Gậy Sáng', oil_bottle: 'Chai Dầu Lửa', medkit: 'Bộ Sơ Cứu' };
     if (consumableId === 'lantern') {
       if (!ex.hasLantern) return { ok: false, reason: 'Bạn chưa sở hữu Đèn Dầu!' };
       this._placeEntryIntoHotbar({ kind: 'consumable', consumableId: 'lantern' }, this.state.activeSlot);
@@ -1286,6 +1325,10 @@ class GameStateManager {
       if ((ex.oilBottles || 0) <= 0) return { ok: false, reason: 'Hết Chai Dầu Lửa!' };
       ex.oilBottles -= 1;
       this._placeEntryIntoHotbar({ kind: 'consumable', consumableId: 'oil_bottle' }, this.state.activeSlot);
+    } else if (consumableId === 'medkit') {
+      if ((ex.medkits || 0) <= 0) return { ok: false, reason: 'Hết Bộ Sơ Cứu!' };
+      ex.medkits -= 1;
+      this._placeEntryIntoHotbar({ kind: 'consumable', consumableId: 'medkit' }, this.state.activeSlot);
     } else {
       return { ok: false, reason: 'Vật phẩm không hợp lệ!' };
     }
@@ -1331,7 +1374,7 @@ class GameStateManager {
       this._syncActiveHandFromHotbar();
       this.save();
       this.emit();
-      const labels = { lantern: 'Đèn Dầu', glowstick: 'Gậy Sáng', oil_bottle: 'Chai Dầu Lửa' };
+      const labels = { lantern: 'Đèn Dầu', glowstick: 'Gậy Sáng', oil_bottle: 'Chai Dầu Lửa', medkit: 'Bộ Sơ Cứu' };
       return { kind: 'consumable', consumableId: cId, label: labels[cId] || 'Vật phẩm' };
     }
     if (slot.kind === 'weapon' && slot.itemId) {

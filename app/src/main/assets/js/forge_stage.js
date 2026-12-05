@@ -163,6 +163,7 @@ export class ForgeStage3D {
       this.camState.curLook.copy(this.camera.position).addScaledVector(fwd, 2.5);
     }
     this.controller.viewmodelRoot.visible = false;
+    this.controller.setCutsceneHide?.(true);
   }
 
   _restoreCameraAndVM() {
@@ -173,6 +174,7 @@ export class ForgeStage3D {
       this.savedView = null;
     }
     this.controller.viewmodelRoot.visible = true;
+    this.controller.setCutsceneHide?.(false);
     this.controller.refreshViewmodel();
   }
 

@@ -3931,3 +3931,191 @@ body.in-main-menu #target-hud {
     grid-template-columns: repeat(2, 1fr);
   }
 }
+
+/* ============================================================================
+   BODYCAM VIEWFINDER & 8.0s MEDKIT HEAL PROGRESS HUD (Zero vh units)
+   ============================================================================ */
+.bodycam-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9;
+  pointer-events: none;
+  transition: opacity 0.22s ease;
+}
+
+body.in-main-menu .bodycam-overlay,
+body.modal-open .bodycam-overlay,
+body.cutscene-active .bodycam-overlay {
+  opacity: 0;
+}
+
+.bodycam-corner {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  border-color: rgba(229, 224, 216, 0.26);
+  border-style: solid;
+}
+
+.bodycam-corner.tl {
+  top: max(10px, env(safe-area-inset-top));
+  left: max(10px, env(safe-area-inset-left));
+  border-width: 2px 0 0 2px;
+}
+
+.bodycam-corner.tr {
+  top: max(10px, env(safe-area-inset-top));
+  right: max(10px, env(safe-area-inset-right));
+  border-width: 2px 2px 0 0;
+}
+
+.bodycam-corner.bl {
+  bottom: max(10px, env(safe-area-inset-bottom));
+  left: max(10px, env(safe-area-inset-left));
+  border-width: 0 0 2px 2px;
+}
+
+.bodycam-corner.br {
+  bottom: max(10px, env(safe-area-inset-bottom));
+  right: max(10px, env(safe-area-inset-right));
+  border-width: 0 2px 2px 0;
+}
+
+.bodycam-tag {
+  position: absolute;
+  left: max(20px, calc(env(safe-area-inset-left) + 14px));
+  bottom: max(14px, calc(env(safe-area-inset-bottom) + 10px));
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: rgba(14, 11, 9, 0.42);
+  border: 1px solid rgba(229, 224, 216, 0.16);
+  font-family: 'Courier Prime', monospace;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  color: rgba(229, 224, 216, 0.64);
+}
+
+.bodycam-tag .rec-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #ef4444;
+  box-shadow: 0 0 6px rgba(239, 68, 68, 0.85);
+  animation: bodycamPulse 1.4s ease-in-out infinite;
+}
+
+@keyframes bodycamPulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.25;
+  }
+}
+
+.medkit-cast-hud {
+  position: fixed;
+  left: 50%;
+  bottom: max(88px, calc(env(safe-area-inset-bottom) + 84px));
+  transform: translateX(-50%);
+  z-index: 42;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: min(350px, calc(100% - 28px));
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: linear-gradient(180deg, rgba(43, 29, 20, 0.96), rgba(23, 15, 10, 0.96));
+  border: 2px solid #b8860b;
+  box-shadow: 0 6px 0 rgba(9, 6, 4, 0.92), 0 12px 26px rgba(0, 0, 0, 0.78);
+}
+
+.medkit-cast-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.medkit-cast-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.medkit-cast-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #fef3c7;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.medkit-cast-title .ui-ico {
+  color: #f87171;
+  width: 16px;
+  height: 16px;
+}
+
+.medkit-cast-timer {
+  font-family: 'Courier Prime', monospace;
+  font-size: 12px;
+  font-weight: 700;
+  color: #34d399;
+  flex-shrink: 0;
+}
+
+.medkit-cast-track {
+  height: 10px;
+  border-radius: 5px;
+  background: #170f0a;
+  border: 1px solid rgba(184, 134, 11, 0.48);
+  overflow: hidden;
+}
+
+.medkit-cast-bar {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #dc2626, #f59e0b 52%, #22c55e);
+  transition: width 0.06s linear;
+}
+
+.medkit-cancel-btn {
+  min-width: 48px;
+  min-height: 44px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1.5px solid #ef4444;
+  background: linear-gradient(180deg, #7f1d1d, #450a0a);
+  color: #fee2e2;
+  font-size: 11px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.medkit-cancel-btn:active {
+  transform: scale(0.95);
+}
+
+@media (max-height: 440px) {
+  .medkit-cast-hud {
+    bottom: max(68px, calc(env(safe-area-inset-bottom) + 64px));
+    width: min(310px, calc(100% - 24px));
+    padding: 6px 8px;
+  }
+}

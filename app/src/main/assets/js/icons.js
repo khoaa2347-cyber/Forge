@@ -20,6 +20,7 @@ export const ICONS = {
   lantern: `<path d="M9 5h6M10 5V3.5h4V5M8 8.5h8l1.2 8.5H6.8L8 8.5z" fill="currentColor" fill-opacity="0.2"/><path d="M6.5 17h11l-1 3.5h-9L6.5 17zM12 11v3.5"/>`,
   oil: `<path d="M8 8h8v11a2 2 0 0 1-2 2h-4a2 2 0 0 1-2-2V8z" fill="currentColor" fill-opacity="0.2"/><path d="M10 8V5h4v3M12 12c1.5 1.8 2 2.8 2 3.8a2 2 0 0 1-4 0c0-1 .5-2 2-3.8z"/>`,
   glowstick: `<rect x="9.5" y="3" width="5" height="18" rx="2.5" transform="rotate(28 12 12)" fill="currentColor" fill-opacity="0.25"/><path d="M17 5l2-1.5M18.5 9l2.5.2M5.5 15l-2-.2M7 19l-2 1.5"/>`,
+  medkit: `<path d="M9 6V4.5A1.5 1.5 0 0 1 10.5 3h3A1.5 1.5 0 0 1 15 4.5V6"/><rect x="3.5" y="6" width="17" height="14" rx="2.5" fill="currentColor" fill-opacity="0.22"/><path d="M12 9.5v7M8.5 13h7" stroke-width="2.4"/>`,
   lefthand: `<path d="M8 12V6.5a1.5 1.5 0 0 1 3 0V11m0-4.5a1.5 1.5 0 0 1 3 0V11m0-3.5a1.5 1.5 0 0 1 3 0V13a5.5 5.5 0 0 1-5.5 5.5h-1a5 5 0 0 1-5-5v-2.8a1.5 1.5 0 0 1 3 0V12" fill="currentColor" fill-opacity="0.16"/>`,
   elevator: `<rect x="4.5" y="3.5" width="15" height="17" rx="2" fill="currentColor" fill-opacity="0.14"/><path d="M12 3.5v17M8.2 10l1.8-2 1.8 2M15.8 14l-1.8 2-1.8-2"/>`,
   map: `<path d="M3.5 5.5l5.5-2 6 2 5.5-2v15l-5.5 2-6-2-5.5 2v-15z" fill="currentColor" fill-opacity="0.14"/><path d="M9 3.5v15M15 5.5v15"/>`,

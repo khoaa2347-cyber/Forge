@@ -63,6 +63,13 @@ export class GameUI {
     this.elevatorTransitInterval = null;
     this.isElevatorTraveling = false;
 
+    // 8-second Medkit cast HUD
+    this.medkitCastHud = document.getElementById('medkit-cast-hud');
+    this.medkitCastStage = document.getElementById('medkit-cast-stage');
+    this.medkitCastTimer = document.getElementById('medkit-cast-timer');
+    this.medkitCastBar = document.getElementById('medkit-cast-bar');
+    this.cancelMedkitBtn = document.getElementById('btn-cancel-medkit');
+
     this.crosshair = document.getElementById('crosshair');
     this.targetBox = document.getElementById('target-hud');
     this.targetTitle = document.getElementById('target-title');
@@ -130,7 +137,7 @@ export class GameUI {
     this.world.refreshDebtSign();
     this.world.refreshAllWallRacks();
     this.world.applyMineTierVisuals(1);
-    this.controller.resetVitals();
+    this.controller.resetVitals(isFullReset ? 100 : null);
     this.controller.refreshViewmodel();
     this.controller.refreshLeftHandViewmodel();
     this.onFovChange?.(gameState.state.settings.fov);
@@ -219,8 +226,32 @@ export class GameUI {
       this.controller.useActiveItem();
     });
 
+    this.cancelMedkitBtn?.addEventListener('click', () => {
+      this.controller.cancelMedkitUse(true);
+    });
+
     this.refreshTouchVisibility();
     this.syncSprintButton(this.controller.sprinting);
+  }
+
+  updateMedkitHUD(st) {
+    if (!this.medkitCastHud) return;
+    if (!st || !st.active) {
+      this.medkitCastHud.classList.add('hidden');
+      return;
+    }
+    this.medkitCastHud.classList.remove('hidden');
+    if (this.medkitCastStage) {
+      this.medkitCastStage.textContent = st.stageLabel || 'Đang dùng Bộ Sơ Cứu...';
+    }
+    const rem = Math.max(0, (st.duration || 8) - (st.elapsed || 0));
+    if (this.medkitCastTimer) {
+      this.medkitCastTimer.textContent = `${rem.toFixed(1)}s`;
+    }
+    if (this.medkitCastBar) {
+      const pct = Math.max(0, Math.min(100, (st.ratio || 0) * 100));
+      this.medkitCastBar.style.width = `${pct.toFixed(1)}%`;
+    }
   }
 
   refreshTouchVisibility() {
@@ -301,6 +332,9 @@ export class GameUI {
         } else if (entry.consumableId === 'oil_bottle') {
           btn.setAttribute('aria-label', `Ô ${idx + 1}: Chai Dầu Lửa`);
           inner += `<span class="hotbar-ico" style="color:#fb923c">${svgIcon('oil')}</span>`;
+        } else if (entry.consumableId === 'medkit') {
+          btn.setAttribute('aria-label', `Ô ${idx + 1}: Bộ Sơ Cứu`);
+          inner += `<span class="hotbar-ico" style="color:#f87171">${svgIcon('medkit')}</span>`;
         }
       }
       btn.innerHTML = inner;
@@ -318,6 +352,7 @@ export class GameUI {
       oil_bottle: `${svgIcon('oil')} Chai Dầu Lửa`,
       lantern: `${svgIcon('lantern')} Đèn Dầu`,
       glowstick: `${svgIcon('glowstick')} Gậy Sáng`,
+      medkit: `${svgIcon('medkit')} Bộ Sơ Cứu`,
     };
     const eqWeapon = st.heldTool === 'weapon' ? st.inventory.find((i) => i.id === st.equippedItemId) : null;
     const toolHtml = {
@@ -349,8 +384,12 @@ export class GameUI {
       this.swapLeftBtn.classList.toggle('hidden', !hasAnyLeft);
     }
     if (this.useItemLabel) {
-      if (st.heldTool === 'consumable' && st.heldConsumableId === 'oil_bottle') {
+      if (st.heldTool === 'consumable' && st.heldConsumableId === 'medkit') {
+        this.useItemLabel.textContent = 'Dùng (8s)';
+      } else if (st.heldTool === 'consumable' && st.heldConsumableId === 'oil_bottle') {
         this.useItemLabel.textContent = 'Đổ Dầu';
+      } else if ((ex.medkits || 0) > 0 && this.controller && this.controller.hp < this.controller.maxHp) {
+        this.useItemLabel.textContent = `Sơ Cứu (${ex.medkits})`;
       } else if (ex.leftHandItem === 'glowstick' && ex.glowsticks > 0) {
         this.useItemLabel.textContent = `Gậy (${ex.glowsticks})`;
       } else if ((ex.oilBottles || 0) > 0 && ex.hasLantern) {
@@ -619,7 +658,7 @@ export class GameUI {
     if (this.isElevatorTraveling) return;
     const lost = gameState.applySuffocationPenalty();
     this.world.exitToWorkshop();
-    this.controller.resetVitals();
+    this.controller.resetVitals(50);
     this.controller.position.set(0, 1.65, 3.6);
     this.controller.yaw = 0;
     this.controller.refreshViewmodel();
@@ -869,6 +908,17 @@ export class GameUI {
               !nextO2 || st.gold < nextO2.cost ? 'disabled' : ''
             }>${nextO2 ? `Nâng ${nextO2.label} (${nextO2.cost.toLocaleString()} G)` : `${svgIcon('check')} ĐÃ ĐẠT CẤP 4 TỐI ĐA`}</button>
           </div>
+
+          <div class="shop-card" style="border-color:#EF4444">
+            <div>
+              <strong>${svgIcon('medkit')} Bộ Sơ Cứu (Medkit)</strong>
+              <div class="muted-text">Máu không tự hồi phục! Thao tác băng bó 8 giây để hồi từ từ +${EXPLORATION_SHOP.MEDKIT_HEAL_AMOUNT} HP.</div>
+              <div class="up-bonus">Trong balo: <strong>x${ex.medkits || 0} hộp</strong> • Giá cố định: ${EXPLORATION_SHOP.MEDKIT_COST.toLocaleString()} G</div>
+            </div>
+            <button class="small-btn ${st.gold >= EXPLORATION_SHOP.MEDKIT_COST ? 'amber' : ''}" id="btn-buy-medkit" ${
+              st.gold < EXPLORATION_SHOP.MEDKIT_COST ? 'disabled' : ''
+            }>Mua Bộ Sơ Cứu (${EXPLORATION_SHOP.MEDKIT_COST.toLocaleString()} G)</button>
+          </div>
             ${
               !st.tools?.hasPickaxe || !st.tools?.hasHammer
                 ? `<div class="shop-card" style="grid-column:1 / -1;border-color:#F59E0B">
@@ -969,6 +1019,17 @@ export class GameUI {
           sound.playEnhanceSuccess(3);
           this.controller.refillOxygen();
           this.showToast(`${svgIcon('oxygen')} Đã nâng cấp lên ${res.upgrade.label}!`, '#34D399');
+          this.openDebtCollector(highlightId, 'shop');
+        } else {
+          this.showToast(res.reason, '#F87171');
+        }
+      });
+
+      document.getElementById('btn-buy-medkit')?.addEventListener('click', () => {
+        const res = gameState.buyMedkit();
+        if (res.ok) {
+          sound.playCoins();
+          this.showToast(`${svgIcon('medkit')} Đã mua Bộ Sơ Cứu! (Trong balo: x${res.count})`, '#34D399');
           this.openDebtCollector(highlightId, 'shop');
         } else {
           this.showToast(res.reason, '#F87171');
@@ -1566,6 +1627,23 @@ export class GameUI {
               }
             </div>
           </div>
+
+          <div class="item-row">
+            <div>
+              <strong>${svgIcon('medkit')} Bộ Sơ Cứu (Medkit)</strong>
+              <div class="muted-text">Trong balo: <strong>x${ex.medkits || 0} hộp</strong> • Thao tác 8s để hồi từ từ +50 HP (Mua giá 10,000 G ở Ông Chủ Nợ).</div>
+            </div>
+            <div class="row-actions">
+              ${
+                (ex.medkits || 0) > 0
+                  ? `<button class="small-btn ${holdCons === 'medkit' ? 'cyan' : 'green'}" data-hold-cons="medkit">${
+                      holdCons === 'medkit' ? `${svgIcon('check')} Đang Cầm` : `${svgIcon('hand')} Cầm Tay`
+                    }</button>
+                    <button class="small-btn amber" id="btn-bag-use-medkit">${svgIcon('medkit')} Dùng Ngay (8s)</button>`
+                  : ''
+              }
+            </div>
+          </div>
         </div>
       `;
 
@@ -1612,6 +1690,11 @@ export class GameUI {
         } else {
           this.showToast(res.reason, '#F87171');
         }
+      });
+
+      document.getElementById('btn-bag-use-medkit')?.addEventListener('click', () => {
+        this.closeAllModals();
+        this.controller.startMedkitUse(false);
       });
     } else {
       content.innerHTML =

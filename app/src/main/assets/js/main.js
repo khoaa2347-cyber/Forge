@@ -60,7 +60,7 @@ function bootGame() {
   const camera = new THREE.PerspectiveCamera(
     gameState.state.settings.fov || 75,
     window.innerWidth / window.innerHeight,
-    0.08,
+    0.06,
     260
   );
   scene.add(camera);
@@ -162,6 +162,7 @@ function bootGame() {
     onSuffocate: () => gameUI?.handleSuffocation(),
     onPlayerCollapse: (cause) => gameUI?.handleCollapse(cause),
     onVitalsChanged: (hp, maxHp, sta, maxSta, ex) => gameUI?.updateVitalsHUD(hp, maxHp, sta, maxSta, ex),
+    onMedkitProgress: (st) => gameUI?.updateMedkitHUD(st),
     onLeftHandChanged: () => gameUI?.refreshHUD(),
     onToast: (msg, color) => gameUI?.showToast(msg, color),
   });
@@ -173,6 +174,7 @@ function bootGame() {
     controller,
     forgeUI,
     onFovChange: (fov) => {
+      controller?.setBaseFov?.(fov);
       camera.fov = fov;
       camera.updateProjectionMatrix();
     },
@@ -200,6 +202,7 @@ function bootGame() {
       gameUI?.closeAllModals(true);
     },
     onFovChange: (fov) => {
+      controller?.setBaseFov?.(fov);
       camera.fov = fov;
       camera.updateProjectionMatrix();
     },
@@ -319,6 +322,9 @@ function bootGame() {
           tier: world.activeTier,
           heldTool: gameState.state.heldTool,
           swingSeq: controller.swingSeq,
+          moving: controller.isMoving,
+          sprinting: controller.isActuallySprinting,
+          medkitUsing: controller.medkitState.active,
         });
       }
     }

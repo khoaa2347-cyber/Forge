@@ -1,5 +1,6 @@
 import * as THREE from '../vendor/three.module.min.js';
 import { ORE_MAP, computeAlloyProfile } from './data.js';
+import { createKopiMinerRig, createDefaultPose } from './kopi_miner.js';
 import { createDamascusLongswordGroup } from './longsword_model.js';
 import { createGltfWeaponGroup } from './gltf_weapon_builder.js';
 import { DAGGER_GLTF_DATA } from './dagger_asset.js';
@@ -903,89 +904,98 @@ export function createOilBottleMesh() {
   return g;
 }
 
+export function createMedkitMesh() {
+  const g = new THREE.Group();
+  const caseBaseMat = flatMat('#2F3E34', { roughness: 0.56, metalness: 0.28 });
+  const lidMat = flatMat('#B91C1C', { roughness: 0.42, metalness: 0.16 });
+  const whiteMat = flatMat('#F8FAFC', { roughness: 0.35, metalness: 0.04 });
+  const brassMat = flatMat('#D97706', { roughness: 0.28, metalness: 0.84 });
+  const rubberMat = flatMat('#1E293B', { roughness: 0.85, metalness: 0.08 });
+  const ampouleMat = flatMat('#34D399', {
+    roughness: 0.16,
+    metalness: 0.18,
+    emissive: '#10B981',
+    emissiveIntensity: 0.55,
+  });
+
+  // Lower waterproof metal tray
+  const tray = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.075, 0.175), caseBaseMat);
+  tray.position.y = 0.04;
+  g.add(tray);
+
+  // Inner tray compartments (bandage roll & green healing injector ampoule visible when lid opens)
+  const innerGauze = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.085, 10), whiteMat);
+  innerGauze.rotation.z = Math.PI / 2;
+  innerGauze.position.set(-0.045, 0.078, 0.01);
+  const innerAmpoule = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.095, 8), ampouleMat);
+  innerAmpoule.rotation.z = Math.PI / 2;
+  innerAmpoule.position.set(0.055, 0.076, -0.02);
+  const ampouleCap = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.022, 8), brassMat);
+  ampouleCap.rotation.z = Math.PI / 2;
+  ampouleCap.position.set(0.098, 0.076, -0.02);
+  g.add(innerGauze, innerAmpoule, ampouleCap);
+
+  // Hinged top lid
+  const lidPivot = new THREE.Group();
+  lidPivot.position.set(0, 0.078, -0.086);
+  const lid = new THREE.Mesh(new THREE.BoxGeometry(0.244, 0.046, 0.178), lidMat);
+  lid.position.set(0, 0.022, 0.086);
+  lidPivot.add(lid);
+
+  const crossBadge = new THREE.Mesh(new THREE.BoxGeometry(0.096, 0.008, 0.096), whiteMat);
+  crossBadge.position.set(0, 0.047, 0.086);
+  const crossV = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.012, 0.072), lidMat);
+  crossV.position.set(0, 0.05, 0.086);
+  const crossH = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.012, 0.024), lidMat);
+  crossH.position.set(0, 0.05, 0.086);
+  lidPivot.add(crossBadge, crossV, crossH);
+
+  // Front brass latches & top carry handle
+  for (const lx of [-0.068, 0.068]) {
+    const latch = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.024, 0.014), brassMat);
+    latch.position.set(lx, 0.004, 0.178);
+    lidPivot.add(latch);
+  }
+  const handle = new THREE.Mesh(new THREE.TorusGeometry(0.036, 0.009, 6, 12, Math.PI), rubberMat);
+  handle.position.set(0, 0.035, 0.176);
+  handle.rotation.x = Math.PI * 0.45;
+  lidPivot.add(handle);
+
+  g.add(lidPivot);
+  g.userData.lidPivot = lidPivot;
+  return g;
+}
+
 export function createConsumableMesh(consumableId) {
   if (consumableId === 'lantern') return createOilLanternMesh();
   if (consumableId === 'glowstick') return createGlowstickMesh();
+  if (consumableId === 'medkit') return createMedkitMesh();
   return createOilBottleMesh();
 }
 
 export function createRemoteMinerAvatar(name = 'Đồng Đội') {
   const g = new THREE.Group();
-  const coatMat = flatMat('#78350F', { roughness: 0.8 });
-  const armorMat = flatMat('#475569', { metalness: 0.72, roughness: 0.35 });
-  const skinMat = flatMat('#F1C29B', { roughness: 0.78 });
-  const bootMat = flatMat('#1E1B18', { roughness: 0.9 });
-  const helmMat = flatMat('#B45309', { metalness: 0.65, roughness: 0.32 });
-  const lampMat = flatMat('#FEF08A', { emissive: '#FBBF24', emissiveIntensity: 1.4 });
+  const rig = createKopiMinerRig({ localPlayer: false, anisotropy: 2 });
+  // Kopi Miner faces +Z while FPS yaw=0 faces -Z
+  rig.root.rotation.y = Math.PI;
+  g.add(rig.root);
 
-  const legL = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.56, 0.2), bootMat);
-  legL.position.set(-0.12, 0.28, 0);
-  const legR = legL.clone();
-  legR.position.x = 0.12;
-  g.add(legL, legR);
-
-  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.62, 0.28), coatMat);
-  torso.position.y = 0.87;
-  const chestPlate = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.28, 0.31), armorMat);
-  chestPlate.position.y = 0.98;
-  g.add(torso, chestPlate);
-
-  const head = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.32, 0.32), skinMat);
-  head.position.y = 1.36;
-  const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.22, 8, 6, 0, Math.PI * 2, 0, Math.PI * 0.58), helmMat);
-  helmet.position.y = 1.44;
-  const lamp = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.055, 0.06, 8), lampMat);
-  lamp.rotation.x = Math.PI / 2;
-  lamp.position.set(0, 1.48, -0.2);
-  g.add(head, helmet, lamp);
-
-  const armL = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.48, 0.14), coatMat);
-  armL.position.set(-0.32, 0.92, 0);
-  const leftLantern = createOilLanternMesh();
-  leftLantern.scale.setScalar(0.65);
-  leftLantern.position.set(0, -0.26, -0.06);
-  armL.add(leftLantern);
-  g.add(armL);
-
-  const rightArmPivot = new THREE.Group();
-  rightArmPivot.position.set(0.32, 1.12, 0);
-  const armR = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.48, 0.14), coatMat);
-  armR.position.set(0, -0.2, 0);
   const pick = createPickaxeMesh();
-  pick.scale.setScalar(0.75);
-  pick.position.set(0, -0.4, -0.15);
-  pick.rotation.set(0.35, 0, 0);
-  rightArmPivot.add(armR, pick);
-  g.add(rightArmPivot);
+  pick.scale.setScalar(0.85);
+  pick.rotation.set(Math.PI / 2, 0, 0);
+  rig.setRightItemMesh(pick, 'pickaxe', false);
 
-  // Crisp floating nameplate above head
+  const lantern = createOilLanternMesh();
+  lantern.scale.setScalar(0.8);
+  lantern.rotation.set(0.15, 0, 0);
+  rig.setLeftItemMesh(lantern);
+
+  // Crisp floating nameplate above helmet
   const canvas = document.createElement('canvas');
   canvas.width = 256;
   canvas.height = 64;
   const ctx = canvas.getContext('2d');
-  ctx.fillStyle = 'rgba(12, 10, 9, 0.82)';
-  ctx.fillRect(10, 10, 236, 44);
-  ctx.strokeStyle = '#fbbf24';
-  ctx.lineWidth = 3;
-  ctx.strokeRect(10, 10, 236, 44);
-  ctx.fillStyle = '#fef3c7';
-  ctx.font = 'bold 24px system-ui, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(String(name || 'Đồng Đội').slice(0, 16), 128, 33);
-
-  const labelTex = new THREE.CanvasTexture(canvas);
-  const labelMat = new THREE.SpriteMaterial({ map: labelTex, transparent: true, depthTest: false });
-  const labelSprite = new THREE.Sprite(labelMat);
-  labelSprite.scale.set(1.25, 0.31, 1);
-  labelSprite.position.set(0, 1.88, 0);
-  g.add(labelSprite);
-
-  g.userData.rightArmPivot = rightArmPivot;
-  g.userData.legL = legL;
-  g.userData.legR = legR;
-  g.userData.labelSprite = labelSprite;
-  g.userData.setName = (nextName) => {
+  const drawName = (txt) => {
     ctx.clearRect(0, 0, 256, 64);
     ctx.fillStyle = 'rgba(12, 10, 9, 0.82)';
     ctx.fillRect(10, 10, 236, 44);
@@ -996,7 +1006,22 @@ export function createRemoteMinerAvatar(name = 'Đồng Đội') {
     ctx.font = 'bold 24px system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(String(nextName || 'Đồng Đội').slice(0, 16), 128, 33);
+    ctx.fillText(String(txt || 'Đồng Đội').slice(0, 16), 128, 33);
+  };
+  drawName(name);
+
+  const labelTex = new THREE.CanvasTexture(canvas);
+  const labelMat = new THREE.SpriteMaterial({ map: labelTex, transparent: true, depthTest: false });
+  const labelSprite = new THREE.Sprite(labelMat);
+  labelSprite.scale.set(1.25, 0.31, 1);
+  labelSprite.position.set(0, 2.02, 0);
+  g.add(labelSprite);
+
+  g.userData.kopiRig = rig;
+  g.userData.kopiPose = createDefaultPose();
+  g.userData.labelSprite = labelSprite;
+  g.userData.setName = (nextName) => {
+    drawName(nextName);
     labelTex.needsUpdate = true;
   };
   return g;

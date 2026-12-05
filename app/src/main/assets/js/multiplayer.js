@@ -361,6 +361,9 @@ export class MultiplayerManager {
       existing.tier = Number(msg.tier) || 1;
       existing.heldTool = msg.heldTool || 'pickaxe';
       existing.swingSeq = Number(msg.swingSeq) || 0;
+      existing.moving = Boolean(msg.moving);
+      existing.sprinting = Boolean(msg.sprinting);
+      existing.medkitUsing = Boolean(msg.medkitUsing);
       existing.lastSeen = Date.now();
       this.peers.set(peerId, existing);
       this.callbacks.onPeerState?.(peerId, existing);
@@ -402,6 +405,9 @@ export class MultiplayerManager {
       tier: Number(stateObj.tier) || 1,
       heldTool: stateObj.heldTool || 'pickaxe',
       swingSeq: stateObj.swingSeq || 0,
+      moving: Boolean(stateObj.moving),
+      sprinting: Boolean(stateObj.sprinting),
+      medkitUsing: Boolean(stateObj.medkitUsing),
     });
   }
 
