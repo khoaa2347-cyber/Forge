@@ -105,6 +105,8 @@ export class MenuAndSettingsController {
     onRefreshTouch,
     onShowToast,
     onConfirmContract,
+    onTestModeEntered,
+    onExitTestModeReset,
   }) {
     this.world = world;
     this.controller = controller;
@@ -120,6 +122,8 @@ export class MenuAndSettingsController {
     this.onRefreshTouch = onRefreshTouch;
     this.onShowToast = onShowToast;
     this.onConfirmContract = onConfirmContract;
+    this.onTestModeEntered = onTestModeEntered;
+    this.onExitTestModeReset = onExitTestModeReset;
 
     this.activeSettingsCat = 'display';
     this.focusedKey = 'graphicsQuality';
@@ -160,7 +164,8 @@ export class MenuAndSettingsController {
     const btnNew = document.getElementById('menu-btn-new');
     const btnCont = document.getElementById('menu-btn-continue');
     const btnMulti = document.getElementById('menu-btn-multi');
-    const buttons = [btnNew, btnCont, btnMulti].filter(Boolean);
+    const btnTest = document.getElementById('menu-btn-test');
+    const buttons = [btnNew, btnCont, btnMulti, btnTest].filter(Boolean);
 
     const selectBtn = (btn) => {
       buttons.forEach((b) => b.classList.toggle('selected', b === btn));
@@ -191,6 +196,16 @@ export class MenuAndSettingsController {
       this.openMenuSubscreen('multi');
     });
 
+    btnTest?.addEventListener('click', () => {
+      sound.init();
+      sound.playUiSelect();
+      selectBtn(btnTest);
+      gameState.enterTestMode();
+      this.onTestModeEntered?.();
+      this.enterGame();
+      this.onShowToast?.(`${svgIcon('wrench')} Đã vào Chế Độ TEST MODE (Save riêng)!`, '#22D3EE');
+    });
+
     document.getElementById('btn-menu-sub-back')?.addEventListener('click', () => {
       sound.playUiSelect();
       this.closeMenuSubscreen();
@@ -198,6 +213,10 @@ export class MenuAndSettingsController {
   }
 
   openMainMenu() {
+    if (gameState.isTestMode) {
+      gameState.exitTestMode();
+      this.onExitTestModeReset?.();
+    }
     this.inMainMenu = true;
     this.closeMenuSubscreen();
     this.settingsModal?.classList.add('hidden');

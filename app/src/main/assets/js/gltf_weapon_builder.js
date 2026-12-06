@@ -48,6 +48,9 @@ function getGeometry(gltfData, meshIdx, primIdx = 0) {
     if (acc.componentType === 5123) {
       return new THREE.BufferAttribute(new Uint16Array(buffer, offset, acc.count * itemSize), itemSize);
     }
+    if (acc.componentType === 5125) {
+      return new THREE.BufferAttribute(new Uint32Array(buffer, offset, acc.count * itemSize), itemSize);
+    }
     throw new Error(`Unsupported glTF componentType: ${acc.componentType}`);
   };
 
@@ -278,10 +281,21 @@ export function createGltfWeaponGroup({
   lScale = 1,
   wScale = 1,
   tScale = 1,
+  onlyNodeName = null,
+  resetNodeTransform = false,
 }) {
   const materials = createMaterials(gltfData, item, auraColor);
-  const rootNodeIdx = gltfData.scenes?.[gltfData.scene ?? 0]?.nodes?.[0] ?? 0;
-  const root = buildNode(gltfData, rootNodeIdx, materials);
+  let targetNodeIdx = gltfData.scenes?.[gltfData.scene ?? 0]?.nodes?.[0] ?? 0;
+  if (onlyNodeName && Array.isArray(gltfData.nodes)) {
+    const foundIdx = gltfData.nodes.findIndex((n) => n && n.name === onlyNodeName);
+    if (foundIdx >= 0) targetNodeIdx = foundIdx;
+  }
+  const root = buildNode(gltfData, targetNodeIdx, materials);
+  if (resetNodeTransform) {
+    root.position.set(0, 0, 0);
+    root.quaternion.identity();
+    root.scale.set(1, 1, 1);
+  }
 
   root.scale.set(baseScale * wScale, baseScale * lScale, baseScale * tScale);
   root.position.set(offsetX * wScale, offsetY * lScale, offsetZ * tScale);

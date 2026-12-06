@@ -74,6 +74,7 @@ export const ICONS = {
   sculk: `<circle cx="12" cy="12" r="2.2" fill="currentColor"/><circle cx="12" cy="12" r="5.5" stroke-dasharray="3 2"/><circle cx="12" cy="12" r="9" stroke-opacity="0.7"/>`,
   dripstone: `<path d="M4 4h16l-2.5 7-2-3.5L12 19 8.5 7.5 6.5 11 4 4z" fill="currentColor" fill-opacity="0.24"/>`,
   sulfur: `<path d="M12 3.5c3.2 4.3 5.5 7.4 5.5 10.5a5.5 5.5 0 1 1-11 0c0-3.1 2.3-6.2 5.5-10.5z" fill="currentColor" fill-opacity="0.24"/><circle cx="10.5" cy="14" r="1" fill="currentColor"/><circle cx="14" cy="15.5" r="1.2" fill="currentColor"/>`,
+  wrench: `<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" fill="currentColor" fill-opacity="0.18"/>`,
 };
 
 export function svgIcon(name, className = 'ui-ico') {

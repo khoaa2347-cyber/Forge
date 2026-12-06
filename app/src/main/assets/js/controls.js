@@ -15,6 +15,7 @@ import {
 } from './kopi_miner.js';
 import {
   createConsumableMesh,
+  createDualSaberSingleMesh,
   createForgedItemMesh,
   createGlowstickMesh,
   createHammerMesh,
@@ -84,6 +85,10 @@ export class FPSController {
     this.dizzyRemaining = 0;
     this.dizzyWasActive = false;
     this.deadState = null;
+    this.knockbackRagdoll = null;
+    this.finisherState = null;
+    this.godMode = false;
+    this.freezeVitals = false;
     this.insideElevatorTriggered = false;
     this.fuelSaveTimer = 0;
     this.pulleySoundTimer = 0;
@@ -141,7 +146,14 @@ export class FPSController {
   }
 
   _isInputBlocked() {
-    return this.modalOpen || this.mainMenuActive || this.hudEditing || Boolean(this.deadState?.active);
+    return (
+      this.modalOpen ||
+      this.mainMenuActive ||
+      this.hudEditing ||
+      Boolean(this.deadState?.active) ||
+      Boolean(this.knockbackRagdoll?.active) ||
+      Boolean(this.finisherState?.active)
+    );
   }
 
   getLightContext() {
@@ -163,6 +175,13 @@ export class FPSController {
       hasLanternLight: Boolean(leftLanternLit || rightLanternLit),
       hasGlowstickLight: Boolean(hasGlowstick),
       dir,
+      finisherEntity: this.finisherState?.screamerEntity || null,
+      ignoreScreamer: Boolean(
+        this.deadState?.active ||
+        this.finisherState?.active ||
+        this.knockbackRagdoll?.active ||
+        this.elevatorRiding
+      ),
     };
   }
 
@@ -178,7 +197,7 @@ export class FPSController {
 
   triggerJump() {
     if (this._isInputBlocked() || this.medkitState.active || !this.isGrounded) return false;
-    this.jumpVel = 6.2;
+    this.jumpVel = 7.1; // +30% jump height (~1.40m apex vs 1.07m)
     this.isGrounded = false;
     if (this.isCrouching) {
       this.isCrouching = false;
@@ -190,6 +209,9 @@ export class FPSController {
 
   triggerDeath(cause = 'burn') {
     if (this.deadState?.active) return;
+    if (this.godMode) return;
+    this.knockbackRagdoll = null;
+    this.finisherState = null;
     this.hp = 0;
     this.pendingHeal = 0;
     gameState.setHp(0, true);
@@ -219,14 +241,157 @@ export class FPSController {
       cause,
       elapsed: 0,
       corpseBaseY,
+      corpsePos: new THREE.Vector3(this.position.x, corpseBaseY, this.position.z),
       startCamPos: this.camera.position.clone(),
       startCamLook: this.camera.position.clone().addScaledVector(fwd, 1.5),
       uiShown: false,
-      ragdoll: createRagdollState(cause),
+      ragdoll: createRagdollState(cause, {
+        knockX: -fwd.x,
+        knockZ: -fwd.z,
+        knockSpeed: 1.4,
+      }),
     };
 
     window.AndroidBridge?.vibrate?.(220, 255);
     this.callbacks.onDeathStarted?.(cause);
+  }
+
+  triggerKnockbackRagdoll(fromPos = null, stunDuration = 2.0, knockSpeed = 7.4) {
+    if (this.deadState?.active || this.finisherState?.active) return;
+    if (this.medkitState.active) this.cancelMedkitUse(false);
+    if (this.sprinting) this.setSprinting(false);
+    this.isCrouching = false;
+    this.callbacks.onCrouchChanged?.(false);
+    this.keys = {};
+    this.joyInput.x = 0;
+    this.joyInput.y = 0;
+    this.joyTouchId = null;
+    this.lookTouchId = null;
+
+    let kx = -Math.sin(this.yaw);
+    let kz = -Math.cos(this.yaw);
+    if (fromPos) {
+      const dx = this.position.x - fromPos.x;
+      const dz = this.position.z - fromPos.z;
+      const d = Math.hypot(dx, dz);
+      if (d > 0.05) {
+        kx = dx / d;
+        kz = dz / d;
+      }
+    }
+
+    const baseGroundY = this.elevatorRiding ? 0 : this.world.getGroundY(this.position.x, this.position.z);
+    this.playerRig.setBodycamMode(false);
+    const fwd = new THREE.Vector3();
+    this.camera.getWorldDirection(fwd);
+
+    this.knockbackRagdoll = {
+      active: true,
+      elapsed: 0,
+      stunDuration,
+      recoverDuration: 0.44,
+      recoverStarted: false,
+      recoverStartPose: null,
+      worldPos: new THREE.Vector3(this.position.x, baseGroundY, this.position.z),
+      startCamPos: this.camera.position.clone(),
+      startCamLook: this.camera.position.clone().addScaledVector(fwd, 1.5),
+      ragdoll: createRagdollState('screamer', {
+        knockX: kx,
+        knockZ: kz,
+        knockSpeed,
+        fallSign: -1,
+      }),
+    };
+    window.AndroidBridge?.vibrate?.(180, 240);
+  }
+
+  triggerScreamerFinisher(screamerEntity, fromPos = null) {
+    if (this.deadState?.active || this.finisherState?.active) return;
+    this.knockbackRagdoll = null;
+    this.hp = 0;
+    this.pendingHeal = 0;
+    gameState.setHp(0, true);
+    this.cancelMedkitUse(false);
+    if (this.sprinting) this.setSprinting(false);
+    this.isCrouching = false;
+    this.callbacks.onCrouchChanged?.(false);
+    this.keys = {};
+    this.joyInput.x = 0;
+    this.joyInput.y = 0;
+    this.joyTouchId = null;
+    this.lookTouchId = null;
+    if (document.pointerLockElement) {
+      document.exitPointerLock();
+    }
+
+    document.body.classList.add('player-dead');
+    this.playerRig.setBodycamMode(false);
+    this.leftHandLight.intensity = 0;
+
+    let kx = -Math.sin(this.yaw);
+    let kz = -Math.cos(this.yaw);
+    if (fromPos) {
+      const dx = this.position.x - fromPos.x;
+      const dz = this.position.z - fromPos.z;
+      const d = Math.hypot(dx, dz);
+      if (d > 0.05) {
+        kx = dx / d;
+        kz = dz / d;
+      }
+    }
+
+    const baseGroundY = this.elevatorRiding ? 0 : this.world.getGroundY(this.position.x, this.position.z);
+    const fwd = new THREE.Vector3();
+    this.camera.getWorldDirection(fwd);
+    if (screamerEntity?.setAnim) {
+      screamerEntity.setAnim('finisher');
+    }
+
+    this.finisherState = {
+      active: true,
+      elapsed: 0,
+      duration: 2.35,
+      uiShown: false,
+      screamerEntity,
+      corpsePos: new THREE.Vector3(this.position.x, baseGroundY, this.position.z),
+      startCamPos: this.camera.position.clone(),
+      startCamLook: this.camera.position.clone().addScaledVector(fwd, 1.4),
+      orbitStartYaw: this.yaw + 0.55,
+      ragdoll: createRagdollState('screamer_finisher', {
+        knockX: kx,
+        knockZ: kz,
+        knockSpeed: 3.4,
+        fallSign: -1,
+      }),
+    };
+
+    window.AndroidBridge?.vibrate?.(280, 255);
+    this.callbacks.onDeathStarted?.('screamer');
+  }
+
+  reviveInPlace() {
+    this.deadState = null;
+    this.knockbackRagdoll = null;
+    this.finisherState = null;
+    document.body.classList.remove('player-dead');
+    this.burnRemaining = 0;
+    this.burnDangerTriggered = false;
+    this.burnSoundTimer = 0;
+    this.sulfurStandTime = 0;
+    this.dizzyRemaining = 0;
+    this.dizzyWasActive = false;
+    this.playerRig.setBodycamMode(true);
+    this.playerRig.setBodycamCrouch?.(this.crouchMix);
+    this.pose = createDefaultPose();
+    this.playerRig.applyPose(this.pose);
+    this.resetVitals(100);
+    const groundY = this.elevatorRiding ? 0 : this.world.getGroundY(this.position.x, this.position.z);
+    this.position.y = groundY + this.currentEyeOffset;
+    this.jumpOffset = 0;
+    this.jumpVel = 0;
+    this.isGrounded = true;
+    this.callbacks.onBurnChanged?.(0);
+    this.callbacks.onDizzyChanged?.(0);
   }
 
   respawnFromDeath() {
@@ -271,7 +436,7 @@ export class FPSController {
   }
 
   applyIcicleDamage(amount = 20) {
-    if (!amount || amount <= 0 || this.deadState?.active) return;
+    if (!amount || amount <= 0 || this.deadState?.active || this.finisherState?.active || this.godMode) return;
     this.hp = Math.max(0, this.hp - amount);
     this.pendingHeal = 0;
     if (this.medkitState.active) this.cancelMedkitUse(false);
@@ -282,6 +447,30 @@ export class FPSController {
     this.callbacks.onVitalsChanged?.(this.hp, this.maxHp, this.stamina, this.maxStamina, this.staminaExhausted);
     if (this.hp <= 0) {
       this.triggerDeath('icicle');
+    }
+  }
+
+  applyScreamerStrike(damage = 35, screamerEntity = null, fromPos = null) {
+    if (!damage || damage <= 0) return;
+    if (this.deadState?.active || this.finisherState?.active || this.knockbackRagdoll?.active) return;
+    if (this.godMode) {
+      this.callbacks.onToast?.(`${svgIcon('shield')} Bất Tử: Đã đỡ đòn tấn công của Kẻ Hét!`, '#34D399');
+      return;
+    }
+
+    this.hp = Math.max(0, this.hp - damage);
+    this.pendingHeal = 0;
+    if (this.medkitState.active) this.cancelMedkitUse(false);
+    gameState.setHp(this.hp, true);
+    this.callbacks.onVitalsChanged?.(this.hp, this.maxHp, this.stamina, this.maxStamina, this.staminaExhausted);
+
+    if (this.hp <= 0) {
+      this.callbacks.onDangerAlert?.('KẺ HÉT ĐÃ KẾT LIỄU BẠN!', 'stinger', 2500);
+      this.triggerScreamerFinisher(screamerEntity, fromPos);
+    } else {
+      this.callbacks.onDangerAlert?.(`BỊ KẺ HÉT ĐÁNH VĂNG! (-${damage} HP)`, 'stinger', 2000);
+      this.callbacks.onToast?.(`${svgIcon('skull')} Kẻ Hét vung tay hất văng bạn! (-${damage} HP • Choáng 2s)`, '#EF4444');
+      this.triggerKnockbackRagdoll(fromPos, 2.0, 7.6);
     }
   }
 
@@ -387,14 +576,22 @@ export class FPSController {
     this.callbacks.onVitalsChanged?.(this.hp, this.maxHp, this.stamina, this.maxStamina, this.staminaExhausted);
   }
 
-  _configureHandMesh(kind, mesh) {
+  _configureHandMesh(kind, mesh, templateId = null) {
     if (!mesh) return;
     if (kind === 'pickaxe' || kind === 'hammer') {
       mesh.scale.setScalar(0.84);
       mesh.rotation.set(Math.PI * 0.56, 0.08, -0.08);
       mesh.position.set(0, -0.04, 0.02);
-    } else if (kind === 'weapon') {
-      mesh.scale.setScalar(0.76);
+    } else if (kind === 'weapon' || kind === 'weapon_offhand') {
+      const sc =
+        templateId === 'giao' || templateId === 'trong_kiem'
+          ? 0.68
+          : templateId === 'luoi_hai_2_dau'
+            ? 0.66
+            : templateId === 'song_kiem'
+              ? 0.78
+              : 0.76;
+      mesh.scale.setScalar(sc);
       mesh.rotation.set(Math.PI * 0.56, 0, 0);
       mesh.position.set(0, -0.04, 0.02);
     } else if (kind === 'ore') {
@@ -426,6 +623,7 @@ export class FPSController {
     const tool = gameState.state.heldTool;
     let mesh = null;
     let kind = 'none';
+    let tmplId = null;
 
     if (tool === 'pickaxe') {
       kind = 'pickaxe';
@@ -437,7 +635,8 @@ export class FPSController {
       const item = gameState.state.inventory.find((i) => i.id === gameState.state.equippedItemId);
       if (item) {
         kind = 'weapon';
-        mesh = createForgedItemMesh(item);
+        tmplId = item.templateId;
+        mesh = item.templateId === 'song_kiem' ? createDualSaberSingleMesh(item, 'right') : createForgedItemMesh(item);
       }
     } else if (tool === 'ore' && gameState.state.heldOreId) {
       kind = 'ore';
@@ -448,7 +647,7 @@ export class FPSController {
     }
 
     if (mesh) {
-      this._configureHandMesh(kind, mesh);
+      this._configureHandMesh(kind, mesh, tmplId);
     }
     this._currentRightKind = kind;
     this.playerRig.setRightItemMesh(mesh, kind, kind === 'pickaxe');
@@ -462,17 +661,24 @@ export class FPSController {
     // Never show duplicate unique Oil Lantern when held in right-hand Hotbar
     const rightHoldingLantern =
       gameState.isLanternInHotbar() || (st.heldTool === 'consumable' && st.heldConsumableId === 'lantern');
-    if (item === 'lantern' && rightHoldingLantern) {
-      this._currentLeftKind = 'none';
-      this.playerRig.setLeftItemMesh(null);
-      return;
-    }
+    const allowLanternInLeft = !(item === 'lantern' && rightHoldingLantern);
 
     const shouldHold =
-      (item === 'lantern' && ex.hasLantern) ||
-      (item === 'glowstick' && ex.glowsticks > 0);
+      allowLanternInLeft &&
+      ((item === 'lantern' && ex.hasLantern) || (item === 'glowstick' && ex.glowsticks > 0));
 
     if (!shouldHold) {
+      // If dual-wielding Song Kiếm and left hand is free, equip off-hand saber cleanly!
+      if (st.heldTool === 'weapon' && st.equippedItemId) {
+        const eq = st.inventory.find((i) => i.id === st.equippedItemId);
+        if (eq && eq.templateId === 'song_kiem') {
+          const offhand = createDualSaberSingleMesh(eq, 'left');
+          this._configureHandMesh('weapon_offhand', offhand, 'song_kiem');
+          this._currentLeftKind = 'weapon_offhand';
+          this.playerRig.setLeftItemMesh(offhand);
+          return;
+        }
+      }
       this._currentLeftKind = 'none';
       this.playerRig.setLeftItemMesh(null);
       return;
@@ -1115,15 +1321,144 @@ export class FPSController {
     this.bodycamTimer += dt;
     this.playerRig.root.visible = !this.cutsceneHidden;
 
-    // 0. 3D Ragdoll Death Sequence & Angled Top-Down 3rd-Person Camera Pullback
+    // 0A. Kẻ Hét 3rd-Person Rotating Finisher Camera + Brutal Execution Scene
+    if (this.finisherState?.active) {
+      const fs = this.finisherState;
+      fs.elapsed += dt;
+      stepRagdollState(fs.ragdoll, this.pose, dt, fs.corpsePos, this.world);
+      this.position.set(fs.corpsePos.x, fs.corpsePos.y + 1.65, fs.corpsePos.z);
+      this.playerRig.root.position.set(fs.corpsePos.x, fs.corpsePos.y, fs.corpsePos.z);
+      this.playerRig.root.rotation.y = this.yaw + Math.PI;
+      this.playerRig.applyPose(this.pose);
+
+      // Keep Kẻ Hét right beside player's fallen body facing down at them during finisher animation
+      if (fs.screamerEntity?.root) {
+        const sr = fs.screamerEntity.root;
+        const scFwdX = Math.sin(this.yaw);
+        const scFwdZ = Math.cos(this.yaw);
+        const targetSX = fs.corpsePos.x + scFwdX * 1.18;
+        const targetSZ = fs.corpsePos.z + scFwdZ * 1.18;
+        const sGroundY = this.elevatorRiding ? 0 : this.world.getGroundY(targetSX, targetSZ);
+        sr.position.lerp(new THREE.Vector3(targetSX, sGroundY, targetSZ), Math.min(1, dt * 8));
+        sr.lookAt(fs.corpsePos.x, sr.position.y, fs.corpsePos.z);
+        fs.screamerEntity.update?.(dt);
+      }
+
+      const orbitT = Math.min(1, fs.elapsed / 1.9);
+      const easeIn = Math.min(1, fs.elapsed / 0.45);
+      const orbitAngle = fs.orbitStartYaw + orbitT * 2.15;
+      let camX = fs.corpsePos.x + Math.sin(orbitAngle) * 3.1;
+      let camZ = fs.corpsePos.z + Math.cos(orbitAngle) * 3.1;
+      if (this.world.inMine && !this.elevatorRiding) {
+        const clamped = this.world.resolveCollision(camX, camZ, 0.35, fs.corpsePos.y);
+        camX = clamped.x;
+        camZ = clamped.z;
+      }
+      const ceilAtCam = this.world.getCeilingY(camX, camZ);
+      const desiredY = Math.min(fs.corpsePos.y + 1.95, ceilAtCam - 0.35);
+      const desiredCamPos = new THREE.Vector3(camX, desiredY, camZ);
+      const lookTarget = new THREE.Vector3(fs.corpsePos.x, fs.corpsePos.y + 0.65, fs.corpsePos.z);
+
+      this.camera.position.lerpVectors(fs.startCamPos, desiredCamPos, easeIn);
+      const curLook = new THREE.Vector3().lerpVectors(fs.startCamLook, lookTarget, easeIn);
+      this.camera.lookAt(curLook);
+      sound.updateListener?.(this.camera);
+
+      if (fs.elapsed >= fs.duration && !fs.uiShown) {
+        fs.uiShown = true;
+        sound.playYouDiedHorror();
+        this.callbacks.onDeathOverlayReady?.('screamer');
+      }
+      return;
+    }
+
+    // 0B. Recoverable 2.0s Physics Ragdoll Stun (after surviving Kẻ Hét swipe)
+    if (this.knockbackRagdoll?.active) {
+      const kr = this.knockbackRagdoll;
+      kr.elapsed += dt;
+      if (kr.elapsed < kr.stunDuration) {
+        stepRagdollState(kr.ragdoll, this.pose, dt, kr.worldPos, this.world);
+        this.position.set(kr.worldPos.x, kr.worldPos.y + 1.65, kr.worldPos.z);
+        this.playerRig.root.position.set(kr.worldPos.x, kr.worldPos.y, kr.worldPos.z);
+        this.playerRig.root.rotation.y = this.yaw + Math.PI;
+        this.playerRig.applyPose(this.pose);
+
+        // Angled low 3rd-person tumble cam clamped safely inside cave
+        const pullT = Math.min(1, kr.elapsed / 0.32);
+        const backAng = this.yaw + 0.42;
+        let camX = kr.worldPos.x + Math.sin(backAng) * 2.15;
+        let camZ = kr.worldPos.z + Math.cos(backAng) * 2.15;
+        if (this.world.inMine && !this.elevatorRiding) {
+          const clamped = this.world.resolveCollision(camX, camZ, 0.32, kr.worldPos.y);
+          camX = clamped.x;
+          camZ = clamped.z;
+        }
+        const ceilAtCam = this.world.getCeilingY(camX, camZ);
+        const desiredY = Math.min(kr.worldPos.y + 2.1, ceilAtCam - 0.36);
+        const desiredCam = new THREE.Vector3(camX, desiredY, camZ);
+        const corpseCenter = new THREE.Vector3(kr.worldPos.x, kr.worldPos.y + 0.35, kr.worldPos.z);
+        this.camera.position.lerpVectors(kr.startCamPos, desiredCam, pullT);
+        const curLook = new THREE.Vector3().lerpVectors(kr.startCamLook, corpseCenter, pullT);
+        this.camera.lookAt(curLook);
+        sound.updateListener?.(this.camera);
+        return;
+      }
+
+      // Smooth 0.44s stand-up recovery
+      if (!kr.recoverStarted) {
+        kr.recoverStarted = true;
+        kr.recoverStartPose = { ...this.pose };
+        kr.recoverStartCamPos = this.camera.position.clone();
+      }
+      const recT = Math.min(1, (kr.elapsed - kr.stunDuration) / kr.recoverDuration);
+      const easeRec = 1 - Math.pow(1 - recT, 3);
+      const standPose = evaluateKopiPose(this._currentRightKind !== 'none' ? 'hold' : 'idle', this.bodycamTimer, {
+        rightItem: this._currentRightKind,
+        leftItem: this._currentLeftKind,
+        firstPerson: true,
+      });
+      dampPose(this.pose, standPose, 16, dt);
+      this.playerRig.root.position.set(kr.worldPos.x, kr.worldPos.y, kr.worldPos.z);
+      this.playerRig.applyPose(this.pose);
+
+      const feetY = kr.worldPos.y;
+      const fwdX = -Math.sin(this.yaw);
+      const fwdZ = -Math.cos(this.yaw);
+      const targetCam = new THREE.Vector3(
+        kr.worldPos.x + fwdX * 0.18,
+        feetY + 1.53,
+        kr.worldPos.z + fwdZ * 0.18
+      );
+      this.camera.position.lerpVectors(kr.recoverStartCamPos, targetCam, easeRec);
+      const eyeLook = targetCam.clone().add(new THREE.Vector3(fwdX, Math.sin(this.pitch), fwdZ));
+      this.camera.lookAt(eyeLook);
+      sound.updateListener?.(this.camera);
+
+      if (recT >= 1) {
+        this.knockbackRagdoll = null;
+        this.position.set(kr.worldPos.x, kr.worldPos.y + this.currentEyeOffset, kr.worldPos.z);
+        this.camYaw = this.yaw;
+        this.camPitch = this.pitch;
+        this.prevYaw = this.yaw;
+        this.playerRig.setBodycamMode(true);
+        this.playerRig.setBodycamCrouch?.(this.crouchMix);
+      }
+      return;
+    }
+
+    // 0C. 3D Ragdoll Death Sequence & Angled Top-Down 3rd-Person Camera Pullback
     if (this.deadState?.active) {
       this.deadState.elapsed += dt;
       if (this.burnRemaining > 0) {
         this.burnRemaining = Math.max(0, this.burnRemaining - dt);
       }
-      this.playerRig.root.position.set(this.position.x, this.deadState.corpseBaseY, this.position.z);
+      const cPos = this.deadState.corpsePos || (this.deadState.corpsePos = new THREE.Vector3(this.position.x, this.deadState.corpseBaseY, this.position.z));
+      stepRagdollState(this.deadState.ragdoll, this.pose, dt, cPos, this.world);
+      this.position.x = cPos.x;
+      this.position.z = cPos.z;
+      this.deadState.corpseBaseY = cPos.y;
+      this.playerRig.root.position.set(cPos.x, cPos.y, cPos.z);
       this.playerRig.root.rotation.y = this.yaw + Math.PI;
-      stepRagdollState(this.deadState.ragdoll, this.pose, dt);
       this.playerRig.applyPose(this.pose);
 
       const corpseFire = this.burnRemaining > 0 ? this.burnRemaining : (this.deadState.cause === 'burn' ? 2.5 : 0);
@@ -1132,16 +1467,22 @@ export class FPSController {
       const pullT = Math.min(1, this.deadState.elapsed / 1.45);
       const easeOut = 1 - Math.pow(1 - pullT, 3);
       const backAng = this.yaw + 0.48;
-      const desiredX = this.position.x + Math.sin(backAng) * 2.25;
-      const desiredZ = this.position.z + Math.cos(backAng) * 2.25;
+      let desiredX = cPos.x + Math.sin(backAng) * 2.25;
+      let desiredZ = cPos.z + Math.cos(backAng) * 2.25;
+      if (this.world.inMine && !this.elevatorRiding) {
+        const cl = this.world.resolveCollision(desiredX, desiredZ, 0.32, cPos.y);
+        desiredX = cl.x;
+        desiredZ = cl.z;
+      }
       const ceilAtCam = this.world.getCeilingY(desiredX, desiredZ);
-      const desiredY = Math.min(this.deadState.corpseBaseY + 2.75, ceilAtCam - 0.42);
+      const desiredY = Math.min(cPos.y + 2.75, ceilAtCam - 0.42);
       const desiredCamPos = new THREE.Vector3(desiredX, desiredY, desiredZ);
-      const corpseCenter = new THREE.Vector3(this.position.x, this.deadState.corpseBaseY + 0.25, this.position.z);
+      const corpseCenter = new THREE.Vector3(cPos.x, cPos.y + 0.25, cPos.z);
 
       this.camera.position.lerpVectors(this.deadState.startCamPos, desiredCamPos, easeOut);
       const curLook = new THREE.Vector3().lerpVectors(this.deadState.startCamLook, corpseCenter, easeOut);
       this.camera.lookAt(curLook);
+      sound.updateListener?.(this.camera);
 
       if (this.deadState.elapsed >= 1.0 && !this.deadState.uiShown) {
         this.deadState.uiShown = true;
@@ -1412,7 +1753,7 @@ export class FPSController {
       }
 
       // Tier 5 Lava contact triggers/refreshes 8.0s full-body 3D fire (5 HP/s = 40 HP total)
-      const touchingLava = this.world.isPlayerTouchingLava(this.position.x, this.position.z, this.position.y - this.currentEyeOffset);
+      const touchingLava = !this.godMode && this.world.isPlayerTouchingLava(this.position.x, this.position.z, this.position.y - this.currentEyeOffset);
       if (touchingLava) {
         if (!this.burnDangerTriggered || this.burnRemaining <= 0.1) {
           this.burnDangerTriggered = true;
@@ -1424,7 +1765,7 @@ export class FPSController {
       }
 
       // Sulfur Acid Pools: standing >= 3.0s triggers 5.0s Dizzy state
-      if (activeTier === 'sulfur') {
+      if (activeTier === 'sulfur' && !this.godMode) {
         const feetForSulfur = this.position.y - this.currentEyeOffset;
         const touchingAcid = this.world.isPlayerTouchingSulfur(this.position.x, this.position.z, feetForSulfur);
         if (touchingAcid) {
@@ -1448,7 +1789,7 @@ export class FPSController {
         gameState.state.heldTool === 'consumable' &&
         gameState.state.heldConsumableId === 'lantern' &&
         ex.lanternFuelSec > 0;
-      if ((lanternLit || rightLanternHolding) && !this.modalOpen) {
+      if ((lanternLit || rightLanternHolding) && !this.modalOpen && !this.freezeVitals) {
         ex.lanternFuelSec = Math.max(0, ex.lanternFuelSec - dt);
         this.fuelSaveTimer += dt;
         if (this.fuelSaveTimer >= 3.0) {
@@ -1461,11 +1802,13 @@ export class FPSController {
           this.callbacks.onLanternOut?.();
           this.callbacks.onToast?.(`${svgIcon('oil')} Đèn Dầu đã cạn! Hãy dùng Bình Dầu hoặc Gậy Phát Sáng!`, '#EF4444');
         }
+      } else if (this.freezeVitals && ex.hasLantern) {
+        ex.lanternFuelSec = EXPLORATION_SHOP.LANTERN_MAX_SEC || 300;
       }
 
       // Oxygen countdown on Tiers 2..5 AND all Special Tiers (Tier 1 has clean natural air)
       const needsOxygen = typeof activeTier === 'string' || Number(activeTier) >= 2;
-      if (needsOxygen && this.position.z >= 19.4 && !this.modalOpen) {
+      if (needsOxygen && this.position.z >= 19.4 && !this.modalOpen && !this.freezeVitals && !this.godMode) {
         this.oxygenRemaining = Math.max(0, this.oxygenRemaining - dt);
         const maxO2 = gameState.getMaxOxygenSec();
         if (this.oxygenRemaining > 0 && (this.oxygenRemaining <= 20 || this.oxygenRemaining / maxO2 <= 0.2)) {
@@ -1491,13 +1834,16 @@ export class FPSController {
             return;
           }
         }
-      } else if (!needsOxygen) {
+      } else if (!needsOxygen || this.freezeVitals) {
         this.oxygenRemaining = gameState.getMaxOxygenSec();
       }
     } else if (!inMine) {
       // Workshop refills Oxygen only — HP NEVER recovers passively
       this.oxygenRemaining = gameState.getMaxOxygenSec();
       this.sulfurStandTime = 0;
+      if (this.freezeVitals && ex.hasLantern) {
+        ex.lanternFuelSec = EXPLORATION_SHOP.LANTERN_MAX_SEC || 300;
+      }
     }
 
     if (this.dizzyRemaining > 0) {
@@ -1510,7 +1856,7 @@ export class FPSController {
     }
 
     // Active 8s Burning damage-over-time (5 HP/s -> 40 HP total across 8s)
-    if (this.burnRemaining > 0) {
+    if (this.burnRemaining > 0 && !this.godMode) {
       this.burnRemaining = Math.max(0, this.burnRemaining - dt);
       this.hp = Math.max(0, this.hp - 5.0 * dt);
       this.pendingHeal = 0;
@@ -1526,7 +1872,8 @@ export class FPSController {
         this.triggerDeath('burn');
         return;
       }
-    } else if (this.burnDangerTriggered) {
+    } else if (this.burnDangerTriggered || this.godMode) {
+      if (this.godMode) this.burnRemaining = 0;
       this.burnDangerTriggered = false;
       this.callbacks.onBurnChanged?.(0);
     }
@@ -1690,6 +2037,7 @@ export class FPSController {
       'YXZ'
     );
     this.camera.quaternion.setFromEuler(this.euler);
+    sound.updateListener?.(this.camera);
 
     // Dynamic Bodycam FOV matching player's exact FOV setting (+5 deg sprint surge + dizzy pulse)
     const liveBaseFov = Number(gameState.state.settings.fov) || this.baseFov || 75;

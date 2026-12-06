@@ -640,6 +640,243 @@ class SoundEngine {
     this._tone(240, 480, 0.14, 'sine', 0.09, 0);
     this._noise(0.14, 980, 1.4, 0.06, 'bandpass', 0.02);
   }
+
+  updateListener(camera) {
+    if (!this.ctx || !camera) return;
+    const listener = this.ctx.listener;
+    if (!listener) return;
+    const t = this.ctx.currentTime;
+    const pos = camera.position;
+    // Camera local forward is (0, 0, -1), up is (0, 1, 0)
+    const m = camera.matrixWorld?.elements;
+    const fx = m ? -m[8] : 0;
+    const fy = m ? -m[9] : 0;
+    const fz = m ? -m[10] : -1;
+    const ux = m ? m[4] : 0;
+    const uy = m ? m[5] : 1;
+    const uz = m ? m[6] : 0;
+
+    if (typeof listener.positionX !== 'undefined') {
+      listener.positionX.setValueAtTime(pos.x, t);
+      listener.positionY.setValueAtTime(pos.y, t);
+      listener.positionZ.setValueAtTime(pos.z, t);
+      listener.forwardX.setValueAtTime(fx, t);
+      listener.forwardY.setValueAtTime(fy, t);
+      listener.forwardZ.setValueAtTime(fz, t);
+      listener.upX.setValueAtTime(ux, t);
+      listener.upY.setValueAtTime(uy, t);
+      listener.upZ.setValueAtTime(uz, t);
+    } else if (typeof listener.setPosition === 'function') {
+      listener.setPosition(pos.x, pos.y, pos.z);
+      listener.setOrientation?.(fx, fy, fz, ux, uy, uz);
+    }
+  }
+
+  _createSpatialOut(worldPos, refDistance = 2.4, maxDistance = 28, rolloff = 1.25) {
+    const dest = this.compressor || this.masterGain;
+    if (!worldPos || typeof this.ctx.createPanner !== 'function') {
+      return dest;
+    }
+    const panner = this.ctx.createPanner();
+    try {
+      panner.panningModel = 'HRTF';
+    } catch (_e) {
+      panner.panningModel = 'equalpower';
+    }
+    panner.distanceModel = 'inverse';
+    panner.refDistance = refDistance;
+    panner.maxDistance = maxDistance;
+    panner.rolloffFactor = rolloff;
+    const t = this.ctx.currentTime;
+    if (typeof panner.positionX !== 'undefined') {
+      panner.positionX.setValueAtTime(worldPos.x, t);
+      panner.positionY.setValueAtTime(worldPos.y ?? 1.2, t);
+      panner.positionZ.setValueAtTime(worldPos.z, t);
+    } else if (typeof panner.setPosition === 'function') {
+      panner.setPosition(worldPos.x, worldPos.y ?? 1.2, worldPos.z);
+    }
+    panner.connect(dest);
+    return panner;
+  }
+
+  _getDistortionCurve(amount = 48) {
+    if (this._distCurve && this._distAmount === amount) return this._distCurve;
+    const n = 256;
+    const curve = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      const x = (i * 2) / n - 1;
+      curve[i] = ((3 + amount) * x * 20 * (Math.PI / 180)) / (Math.PI + amount * Math.abs(x));
+    }
+    this._distCurve = curve;
+    this._distAmount = amount;
+    return curve;
+  }
+
+  playScreamerRoar(worldPos = null) {
+    if (!this._ready()) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const out = this._createSpatialOut(worldPos, 3.0, 34, 1.05);
+
+    // 1. Sawtooth + FM synthesis piercing shriek sweep
+    const carrier = ctx.createOscillator();
+    carrier.type = 'sawtooth';
+    carrier.frequency.setValueAtTime(390, now);
+    carrier.frequency.exponentialRampToValueAtTime(980, now + 0.16);
+    carrier.frequency.exponentialRampToValueAtTime(640, now + 0.55);
+    carrier.frequency.exponentialRampToValueAtTime(240, now + 1.15);
+
+    const mod = ctx.createOscillator();
+    mod.type = 'triangle';
+    mod.frequency.setValueAtTime(34, now);
+    mod.frequency.linearRampToValueAtTime(52, now + 0.35);
+    mod.frequency.linearRampToValueAtTime(24, now + 1.1);
+
+    const modGain = ctx.createGain();
+    modGain.gain.setValueAtTime(160, now);
+    modGain.gain.exponentialRampToValueAtTime(320, now + 0.25);
+    modGain.gain.exponentialRampToValueAtTime(70, now + 1.15);
+    mod.connect(modGain);
+    modGain.connect(carrier.frequency);
+
+    const shaper = ctx.createWaveShaper();
+    shaper.curve = this._getDistortionCurve(42);
+    shaper.oversample = '2x';
+
+    const shriekFilter = ctx.createBiquadFilter();
+    shriekFilter.type = 'bandpass';
+    shriekFilter.frequency.setValueAtTime(1150, now);
+    shriekFilter.frequency.exponentialRampToValueAtTime(1650, now + 0.25);
+    shriekFilter.frequency.exponentialRampToValueAtTime(680, now + 1.15);
+    shriekFilter.Q.value = 1.6;
+
+    const shriekGain = ctx.createGain();
+    shriekGain.gain.setValueAtTime(0.001, now);
+    shriekGain.gain.linearRampToValueAtTime(0.36, now + 0.06);
+    shriekGain.gain.exponentialRampToValueAtTime(0.18, now + 0.72);
+    shriekGain.gain.exponentialRampToValueAtTime(0.001, now + 1.22);
+
+    carrier.connect(shaper);
+    shaper.connect(shriekFilter);
+    shriekFilter.connect(shriekGain);
+    shriekGain.connect(out);
+
+    // 2. Cavernous deep growl & echo layer
+    const sub = ctx.createOscillator();
+    sub.type = 'sawtooth';
+    sub.frequency.setValueAtTime(118, now);
+    sub.frequency.exponentialRampToValueAtTime(52, now + 1.2);
+
+    const subFilter = ctx.createBiquadFilter();
+    subFilter.type = 'lowpass';
+    subFilter.frequency.setValueAtTime(320, now);
+    subFilter.Q.value = 1.4;
+
+    const subGain = ctx.createGain();
+    subGain.gain.setValueAtTime(0.001, now);
+    subGain.gain.linearRampToValueAtTime(0.34, now + 0.08);
+    subGain.gain.exponentialRampToValueAtTime(0.001, now + 1.28);
+
+    sub.connect(subFilter);
+    subFilter.connect(subGain);
+    subGain.connect(out);
+
+    // 3. Delayed cave echo tail
+    const delay = ctx.createDelay(0.4);
+    delay.delayTime.setValueAtTime(0.16, now);
+    const echoGain = ctx.createGain();
+    echoGain.gain.setValueAtTime(0.34, now);
+    shriekGain.connect(delay);
+    delay.connect(echoGain);
+    echoGain.connect(out);
+
+    carrier.start(now);
+    mod.start(now);
+    sub.start(now);
+    carrier.stop(now + 1.25);
+    mod.stop(now + 1.25);
+    sub.stop(now + 1.32);
+  }
+
+  playScreamerWhoosh(worldPos = null) {
+    if (!this._ready() || !this.noiseBuffer) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const out = this._createSpatialOut(worldPos, 2.2, 24, 1.3);
+
+    // Heavy cutting air whoosh (filtered white noise fast frequency sweep)
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(2200, now);
+    filter.frequency.exponentialRampToValueAtTime(280, now + 0.24);
+    filter.Q.value = 1.45;
+
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.001, now);
+    nGain.gain.linearRampToValueAtTime(0.38, now + 0.045);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+
+    src.connect(filter);
+    filter.connect(nGain);
+    nGain.connect(out);
+    src.start(now);
+    src.stop(now + 0.3);
+
+    // Low impact air displacement punch
+    const thud = ctx.createOscillator();
+    thud.type = 'triangle';
+    thud.frequency.setValueAtTime(140, now + 0.03);
+    thud.frequency.exponentialRampToValueAtTime(42, now + 0.22);
+    const tGain = ctx.createGain();
+    tGain.gain.setValueAtTime(0.001, now);
+    tGain.gain.linearRampToValueAtTime(0.24, now + 0.05);
+    tGain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+    thud.connect(tGain);
+    tGain.connect(out);
+    thud.start(now + 0.02);
+    thud.stop(now + 0.26);
+  }
+
+  playScreamerFootstep(worldPos = null, heavy = true) {
+    if (!this._ready()) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const out = this._createSpatialOut(worldPos, 2.0, heavy ? 25 : 18, 1.35);
+
+    const thud = ctx.createOscillator();
+    thud.type = 'sine';
+    const startHz = heavy ? 96 + Math.random() * 14 : 78 + Math.random() * 10;
+    thud.frequency.setValueAtTime(startHz, now);
+    thud.frequency.exponentialRampToValueAtTime(32, now + (heavy ? 0.13 : 0.1));
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(heavy ? 0.3 : 0.14, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + (heavy ? 0.15 : 0.11));
+
+    thud.connect(gain);
+    gain.connect(out);
+    thud.start(now);
+    thud.stop(now + 0.16);
+
+    if (this.noiseBuffer) {
+      const nSrc = ctx.createBufferSource();
+      nSrc.buffer = this.noiseBuffer;
+      const nFilt = ctx.createBiquadFilter();
+      nFilt.type = 'lowpass';
+      nFilt.frequency.setValueAtTime(heavy ? 360 : 240, now);
+      const nGain = ctx.createGain();
+      nGain.gain.setValueAtTime(heavy ? 0.11 : 0.05, now);
+      nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+      nSrc.connect(nFilt);
+      nFilt.connect(nGain);
+      nGain.connect(out);
+      nSrc.start(now);
+      nSrc.stop(now + 0.1);
+    }
+  }
 }
 
 export const sound = new SoundEngine();

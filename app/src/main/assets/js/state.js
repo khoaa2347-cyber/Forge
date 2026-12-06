@@ -17,6 +17,7 @@ import {
 } from './data.js';
 
 const STORAGE_KEY = 'tho_ren_ham_mo_3d_save_v1';
+const TEST_SAVE_STORAGE_KEY = 'tho_ren_ham_mo_3d_test_save_v1';
 const SETTINGS_STORAGE_KEY = 'tho_ren_ham_mo_3d_settings_v1';
 
 export function generateRandomWorldSeed() {
@@ -116,6 +117,8 @@ class GameStateManager {
     this.listeners = new Set();
     this.sessionMinedOres = {}; // Ores gathered during the current underground dive
     this.hasSaveFile = false;
+    this.isTestMode = false;
+    this._mainHasSaveFile = false;
     this.load();
   }
 
@@ -204,53 +207,47 @@ class GameStateManager {
     }
   }
 
-  load() {
-    const persistentSettings = this._readPersistentSettings();
-    try {
-      const raw = window.localStorage.getItem(STORAGE_KEY);
-      if (!raw) {
-        this.hasSaveFile = false;
-        if (persistentSettings) {
-          this.state.settings = this._sanitizeSettings(persistentSettings);
-        }
-        return;
-      }
-      this.hasSaveFile = true;
-      const parsed = JSON.parse(raw);
-      const def = createDefaultState();
-      const mergedSettings = this._sanitizeSettings(persistentSettings || parsed.settings || {});
-      this.state = {
-        ...def,
-        ...parsed,
-        worldSeed: parsed.worldSeed ? String(parsed.worldSeed) : def.worldSeed,
-        exploredMap: { ...def.exploredMap, ...(parsed.exploredMap || {}) },
-        openedChests: parsed.openedChests && typeof parsed.openedChests === 'object' ? parsed.openedChests : {},
-        exploration: { ...def.exploration, ...(parsed.exploration || {}) },
-        stats: { ...def.stats, ...(parsed.stats || {}) },
-        ores: { ...def.ores, ...(parsed.ores || {}) },
-        settings: mergedSettings,
-        lifetimeStats: { ...def.lifetimeStats, ...(parsed.lifetimeStats || {}) },
-        inventory: Array.isArray(parsed.inventory) ? parsed.inventory : [],
-        wallRacks:
-          Array.isArray(parsed.wallRacks) && parsed.wallRacks.length === 6
-            ? parsed.wallRacks
-            : [null, null, null, null, null, null],
-        tools: {
-          hasPickaxe: parsed.tools && typeof parsed.tools.hasPickaxe === 'boolean' ? parsed.tools.hasPickaxe : true,
-          hasHammer: parsed.tools && typeof parsed.tools.hasHammer === 'boolean' ? parsed.tools.hasHammer : true,
-        },
-        activeSlot: Number.isInteger(parsed.activeSlot) ? Math.max(0, Math.min(3, parsed.activeSlot)) : 0,
-        hp: typeof parsed.hp === 'number' ? Math.max(0, Math.min(100, parsed.hp)) : 100,
-        dayNumber: Math.max(1, Math.floor(Number(parsed.dayNumber) || 1)),
-        timeOfDaySec: Math.max(0, Math.min(DAY_NIGHT_CONFIG.TOTAL_SEC - 0.01, Number(parsed.timeOfDaySec) || 0)),
-        debtMilestoneTotal: Number(parsed.debtMilestoneTotal) || DEBT_MILESTONES[Math.min(Number(parsed.debtMilestoneIndex) || 0, DEBT_MILESTONES.length - 1)].amount,
-        debtDeadlineDay: Number(parsed.debtDeadlineDay) || (DEBT_MILESTONES[Math.min(Number(parsed.debtMilestoneIndex) || 0, DEBT_MILESTONES.length - 1)].daysLimit || 3),
-        debtExtendedOnce: Boolean(parsed.debtExtendedOnce),
-        isBankruptGameOver: Boolean(parsed.isBankruptGameOver),
-        activeSpecialTier: parsed.activeSpecialTier && SPECIAL_TIER_MAP[parsed.activeSpecialTier] ? parsed.activeSpecialTier : null,
-        specialTierDay: Number(parsed.specialTierDay) || 0,
-        lastSpecialTier: parsed.lastSpecialTier && SPECIAL_TIER_MAP[parsed.lastSpecialTier] ? parsed.lastSpecialTier : null,
-      };
+  _getActiveStorageKey() {
+    return this.isTestMode ? TEST_SAVE_STORAGE_KEY : STORAGE_KEY;
+  }
+
+  _hydrateStateFromRaw(raw, persistentSettings) {
+    const def = createDefaultState();
+    const parsed = JSON.parse(raw);
+    const mergedSettings = this._sanitizeSettings(persistentSettings || parsed.settings || {});
+    this.state = {
+      ...def,
+      ...parsed,
+      worldSeed: parsed.worldSeed ? String(parsed.worldSeed) : def.worldSeed,
+      exploredMap: { ...def.exploredMap, ...(parsed.exploredMap || {}) },
+      openedChests: parsed.openedChests && typeof parsed.openedChests === 'object' ? parsed.openedChests : {},
+      exploration: { ...def.exploration, ...(parsed.exploration || {}) },
+      stats: { ...def.stats, ...(parsed.stats || {}) },
+      ores: { ...def.ores, ...(parsed.ores || {}) },
+      settings: mergedSettings,
+      lifetimeStats: { ...def.lifetimeStats, ...(parsed.lifetimeStats || {}) },
+      inventory: Array.isArray(parsed.inventory) ? parsed.inventory : [],
+      wallRacks:
+        Array.isArray(parsed.wallRacks) && parsed.wallRacks.length === 6
+          ? parsed.wallRacks
+          : [null, null, null, null, null, null],
+      tools: {
+        hasPickaxe: parsed.tools && typeof parsed.tools.hasPickaxe === 'boolean' ? parsed.tools.hasPickaxe : true,
+        hasHammer: parsed.tools && typeof parsed.tools.hasHammer === 'boolean' ? parsed.tools.hasHammer : true,
+      },
+      activeSlot: Number.isInteger(parsed.activeSlot) ? Math.max(0, Math.min(3, parsed.activeSlot)) : 0,
+      hp: typeof parsed.hp === 'number' ? Math.max(0, Math.min(100, parsed.hp)) : 100,
+      dayNumber: Math.max(1, Math.floor(Number(parsed.dayNumber) || 1)),
+      timeOfDaySec: Math.max(0, Math.min(DAY_NIGHT_CONFIG.TOTAL_SEC - 0.01, Number(parsed.timeOfDaySec) || 0)),
+      debtMilestoneTotal: Number(parsed.debtMilestoneTotal) || DEBT_MILESTONES[Math.min(Number(parsed.debtMilestoneIndex) || 0, DEBT_MILESTONES.length - 1)].amount,
+      debtDeadlineDay: Number(parsed.debtDeadlineDay) || (DEBT_MILESTONES[Math.min(Number(parsed.debtMilestoneIndex) || 0, DEBT_MILESTONES.length - 1)].daysLimit || 3),
+      debtExtendedOnce: Boolean(parsed.debtExtendedOnce),
+      isBankruptGameOver: Boolean(parsed.isBankruptGameOver),
+      activeSpecialTier: parsed.activeSpecialTier && SPECIAL_TIER_MAP[parsed.activeSpecialTier] ? parsed.activeSpecialTier : null,
+      specialTierDay: Number(parsed.specialTierDay) || 0,
+      lastSpecialTier: parsed.lastSpecialTier && SPECIAL_TIER_MAP[parsed.lastSpecialTier] ? parsed.lastSpecialTier : null,
+    };
+    if (!this.isTestMode) {
       if (this.state.dayNumber >= DAY_NIGHT_CONFIG.SPECIAL_INTERVAL_DAYS && this.state.dayNumber % DAY_NIGHT_CONFIG.SPECIAL_INTERVAL_DAYS === 0) {
         if (!this.state.activeSpecialTier || this.state.specialTierDay !== this.state.dayNumber) {
           this.rollSpecialTierForDay(this.state.dayNumber);
@@ -261,26 +258,97 @@ class GameStateManager {
           this.state.activeMineTier = 1;
         }
       }
-      this._migrateAndSanitizeHotbar(parsed.hotbar);
-      this._syncActiveHandFromHotbar();
+    }
+    this._migrateAndSanitizeHotbar(parsed.hotbar);
+    this._syncActiveHandFromHotbar();
+  }
+
+  load() {
+    const persistentSettings = this._readPersistentSettings();
+    try {
+      const raw = window.localStorage.getItem(this._getActiveStorageKey());
+      if (!raw) {
+        this.state = createDefaultState();
+        if (persistentSettings) {
+          this.state.settings = this._sanitizeSettings(persistentSettings);
+        }
+        if (!this.isTestMode) {
+          this.hasSaveFile = false;
+          this._mainHasSaveFile = false;
+        }
+        return;
+      }
+      if (!this.isTestMode) {
+        this.hasSaveFile = true;
+        this._mainHasSaveFile = true;
+      }
+      this._hydrateStateFromRaw(raw, persistentSettings);
       this.saveSettings();
     } catch (_e) {
       this.state = createDefaultState();
       if (persistentSettings) {
         this.state.settings = this._sanitizeSettings(persistentSettings);
       }
-      this.hasSaveFile = false;
+      if (!this.isTestMode) {
+        this.hasSaveFile = false;
+        this._mainHasSaveFile = false;
+      }
     }
   }
 
   save() {
     this.saveSettings();
     try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(this.state));
-      this.hasSaveFile = true;
+      window.localStorage.setItem(this._getActiveStorageKey(), JSON.stringify(this.state));
+      if (!this.isTestMode) {
+        this.hasSaveFile = true;
+        this._mainHasSaveFile = true;
+      }
     } catch (_e) {
       // Ignore storage quota errors
     }
+  }
+
+  enterTestMode() {
+    if (!this.isTestMode) {
+      // Persist current main state only if a main save already exists
+      if (this._mainHasSaveFile) {
+        this.save();
+      } else {
+        this.saveSettings();
+      }
+    }
+    this.isTestMode = true;
+    const persistentSettings = this._readPersistentSettings();
+    try {
+      const rawTest = window.localStorage.getItem(TEST_SAVE_STORAGE_KEY);
+      if (rawTest) {
+        this._hydrateStateFromRaw(rawTest, persistentSettings || this.state.settings);
+      } else {
+        const fresh = createDefaultState();
+        fresh.settings = this._sanitizeSettings(persistentSettings || this.state.settings);
+        fresh.gold = 50000;
+        this.state = fresh;
+      }
+    } catch (_e) {
+      const fresh = createDefaultState();
+      fresh.settings = this._sanitizeSettings(persistentSettings || this.state.settings);
+      fresh.gold = 50000;
+      this.state = fresh;
+    }
+    this.sessionMinedOres = {};
+    this.save();
+    this.emit();
+    return this.state;
+  }
+
+  exitTestMode() {
+    if (!this.isTestMode) return;
+    this.save();
+    this.isTestMode = false;
+    this.sessionMinedOres = {};
+    this.load();
+    this.emit();
   }
 
   startNewGame({ seed = null, difficulty = 'normal', playerName = null } = {}) {
@@ -564,22 +632,98 @@ class GameStateManager {
     return { ok: true, unlocked: true };
   }
 
-  setActiveMineTier(tierKey) {
+  setActiveMineTier(tierKey, forceBypass = false) {
     if (typeof tierKey === 'string' && SPECIAL_TIER_MAP[tierKey]) {
-      if (!this.isSpecialTierOpenToday() || this.state.activeSpecialTier !== tierKey) return false;
+      if (!forceBypass && (!this.isSpecialTierOpenToday() || this.state.activeSpecialTier !== tierKey)) {
+        return false;
+      }
       this.state.activeMineTier = tierKey;
       this.save();
       this.emit();
       return true;
     }
     const tierNum = Number(tierKey);
-    if (tierNum <= this.state.unlockedMineTier && tierNum >= 1 && tierNum <= 5) {
+    if (tierNum >= 1 && tierNum <= 5 && (forceBypass || tierNum <= this.state.unlockedMineTier)) {
+      if (forceBypass && tierNum > this.state.unlockedMineTier) {
+        this.state.unlockedMineTier = tierNum;
+      }
       this.state.activeMineTier = tierNum;
       this.save();
       this.emit();
       return true;
     }
     return false;
+  }
+
+  addAllOresCheat(amount = 99) {
+    const qty = Math.max(1, Math.floor(Number(amount) || 99));
+    if (!this.state.ores) this.state.ores = {};
+    for (const o of ORES) {
+      this.state.ores[o.id] = (Number(this.state.ores[o.id]) || 0) + qty;
+    }
+    this.save();
+    this.emit();
+    return ORES.length;
+  }
+
+  addGoldCheat(amount = 1000000) {
+    const add = Math.max(0, Math.floor(Number(amount) || 0));
+    this.state.gold = (Number(this.state.gold) || 0) + add;
+    this.save();
+    this.emit();
+    return this.state.gold;
+  }
+
+  grantFullExplorationGear() {
+    if (!this.state.exploration) this.state.exploration = {};
+    const ex = this.state.exploration;
+    ex.hasLantern = true;
+    ex.lanternFuelSec = 300;
+    ex.oilBottles = (Number(ex.oilBottles) || 0) + 99;
+    ex.glowsticks = (Number(ex.glowsticks) || 0) + 99;
+    ex.medkits = Math.max(10, Number(ex.medkits) || 0);
+    ex.oxygenLevel = 4;
+    if (!ex.leftHandItem || ex.leftHandItem === 'none') {
+      ex.leftHandItem = 'lantern';
+    }
+    this.save();
+    this.emit();
+    return ex;
+  }
+
+  fastForwardDays(days = 1) {
+    const count = Math.max(1, Math.floor(Number(days) || 1));
+    const events = {
+      newDay: true,
+      daysAdded: count,
+      debtExtended: false,
+      gameOver: false,
+      newDeadlineDay: this.state.debtDeadlineDay,
+      specialOpened: null,
+      specialClosed: null,
+    };
+    for (let i = 0; i < count; i++) {
+      this.state.dayNumber = (this.state.dayNumber || 1) + 1;
+      this.state.timeOfDaySec = 0;
+      const stepEv = {
+        newDay: true,
+        debtExtended: false,
+        gameOver: false,
+        specialOpened: null,
+        specialClosed: null,
+      };
+      this._processDayChange(stepEv);
+      if (stepEv.debtExtended) {
+        events.debtExtended = true;
+        events.newDeadlineDay = stepEv.newDeadlineDay;
+      }
+      if (stepEv.gameOver) events.gameOver = true;
+      if (stepEv.specialOpened) events.specialOpened = stepEv.specialOpened;
+      if (stepEv.specialClosed) events.specialClosed = stepEv.specialClosed;
+    }
+    this.save();
+    this.emit();
+    return events;
   }
 
   getPickaxeDamage() {

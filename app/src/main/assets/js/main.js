@@ -80,9 +80,11 @@ function bootGame() {
   window.addEventListener('pointerdown', unlockAudio, { once: true, capture: true });
   window.addEventListener('keydown', unlockAudio, { once: true, capture: true });
 
-  world = new GameWorld(scene);
-  world.setBrightnessMultiplier(gameState.state.settings.brightness ?? 1.0);
   let gameUI = null;
+  world = new GameWorld(scene, {
+    onAlert: (msg, severity, dur) => gameUI?.triggerDangerAlert(msg, severity, dur),
+  });
+  world.setBrightnessMultiplier(gameState.state.settings.brightness ?? 1.0);
   let controller = null;
   let forgeStage = null;
   let menuController = null;
@@ -237,9 +239,36 @@ function bootGame() {
       world.refreshDebtSign();
       world.refreshAllWallRacks();
       gameUI?.updateTimeHUD();
+      gameUI?.syncTestModeUI();
       if (gameState.state.isBankruptGameOver) {
         gameUI?.showBankruptGameOver();
       }
+    },
+    onTestModeEntered: () => {
+      controller.godMode = false;
+      controller.freezeVitals = false;
+      world.setFullbright(false);
+      world.resetForNewSeed();
+      world.refreshDebtSign();
+      world.refreshAllWallRacks();
+      controller.resetVitals(100);
+      controller.refreshViewmodel();
+      controller.refreshLeftHandViewmodel();
+      gameUI?.refreshHUD();
+      gameUI?.syncTestModeUI();
+    },
+    onExitTestModeReset: () => {
+      controller.godMode = false;
+      controller.freezeVitals = false;
+      world.setFullbright(false);
+      world.resetForNewSeed();
+      world.refreshDebtSign();
+      world.refreshAllWallRacks();
+      controller.resetVitals(null);
+      controller.refreshViewmodel();
+      controller.refreshLeftHandViewmodel();
+      gameUI?.refreshHUD();
+      gameUI?.syncTestModeUI();
     },
     onReturnMainMenu: () => {
       if (world.inMine) world.exitToWorkshop();
@@ -247,6 +276,7 @@ function bootGame() {
       gameUI?.hideBankruptGameOver();
       gameUI?.updateDizzyHUD(0);
       gameUI?.closeAllModals(true);
+      gameUI?.syncTestModeUI();
     },
     onFovChange: (fov) => {
       controller?.setBaseFov?.(fov);
@@ -377,6 +407,10 @@ function bootGame() {
     const worldRes = world.update(dt, elapsed, controller.position, lightCtx);
     if (worldRes?.icicleDamage > 0 && !gameUI.isAnyModalOpen()) {
       controller.applyIcicleDamage(worldRes.icicleDamage);
+    }
+    if (worldRes?.screamerHit && !gameUI.isAnyModalOpen()) {
+      const hit = worldRes.screamerHit;
+      controller.applyScreamerStrike(hit.damage, hit.entity, hit.fromPos);
     }
     gameUI.updateSurvivalHUD();
 

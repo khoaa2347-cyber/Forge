@@ -22,6 +22,7 @@ import {
   flatMat,
   resetRockDamageVisual,
 } from './meshes.js';
+import { ScreamerManager } from './screamer_ai.js';
 import { gameState } from './state.js';
 import {
   BLOCK,
@@ -68,8 +69,9 @@ function createTiledBoxGeometry(w, h, d, tileScaleX = 1, tileScaleY = 1) {
 }
 
 export class GameWorld {
-  constructor(scene) {
+  constructor(scene, { onAlert } = {}) {
     this.scene = scene;
+    this.onAlert = onAlert || null;
     this.colliders = [];
     this.interactables = [];
     this.particles = [];
@@ -86,6 +88,7 @@ export class GameWorld {
     this.workshopLights = [];
     this.tunnelLight = null;
     this.brightnessMul = 1.0;
+    this.fullbright = false;
 
     // Detailed Workshop GLB root + animated references
     this.workshopRoot = new THREE.Group();
@@ -180,6 +183,9 @@ export class GameWorld {
     this.activeTier = gameState.state.activeMineTier || 1;
     this.mineContainer = new THREE.Group();
     this.scene.add(this.mineContainer);
+    this.screamerManager = new ScreamerManager(this.mineContainer, {
+      onAlert: (...args) => this.onAlert?.(...args),
+    });
     this.tierStates = new Map();
     this.rocks = [];
     this.workshopDrops = [];
@@ -373,20 +379,20 @@ export class GameWorld {
       plaqueGroup.position.set(cfg.pos[0], cfg.pos[1], cfg.pos[2]);
       plaqueGroup.rotation.y = cfg.rotY;
 
-      // Slim dark-oak back board pushed against wall; zero bulky front bars covering weapons
-      const board = new THREE.Mesh(new THREE.BoxGeometry(0.88, 1.18, 0.04), plaqueOakMat);
-      board.position.set(0, -0.02, -0.08);
-      const topBar = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.036, 0.052), plaqueTrimMat);
-      topBar.position.set(0, 0.56, -0.075);
-      const botBar = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.036, 0.052), plaqueTrimMat);
-      botBar.position.set(0, -0.60, -0.075);
+      // Compact dark-oak back plaque recessed against wall so weapons & armor stand cleanly in front
+      const board = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.94, 0.024), plaqueOakMat);
+      board.position.set(0, -0.02, -0.14);
+      const topBar = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.028, 0.032), plaqueTrimMat);
+      topBar.position.set(0, 0.45, -0.135);
+      const botBar = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.028, 0.032), plaqueTrimMat);
+      botBar.position.set(0, -0.49, -0.135);
       plaqueGroup.add(board, topBar, botBar);
 
-      // Two thin recessed rear pegs sitting behind the mounted weapon/armor
-      for (const sx of [-0.14, 0.14]) {
-        const peg = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.016, 0.07, 6), plaquePegMat);
+      // Two slim rear pegs tucked behind mounted item
+      for (const sx of [-0.11, 0.11]) {
+        const peg = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.013, 0.055, 6), plaquePegMat);
         peg.rotation.x = Math.PI / 2;
-        peg.position.set(sx, 0.16, -0.035);
+        peg.position.set(sx, 0.12, -0.098);
         plaqueGroup.add(peg);
       }
 
@@ -1304,6 +1310,7 @@ export class GameWorld {
     }
     this.tierStates.clear();
     this.rocks = [];
+    this.screamerManager.resetForNewSeed(gameState.state.worldSeed || '123456');
     this.refreshElevatorConsole(null);
     if (this.inMine) {
       this.enterMineTier(this.activeTier);
@@ -1459,6 +1466,7 @@ export class GameWorld {
       const group = createRockMesh(tierCfg, idx + tierHash);
       group.position.set(spot.x, spot.y, spot.z);
       rootGroup.add(group);
+      const rockScale = group.userData?.damageRig?.scale || 1.0;
       const rockObj = {
         index: idx,
         ix: spot.ix,
@@ -1470,6 +1478,8 @@ export class GameWorld {
         alive: true,
         respawnTimer: 0,
         basePos: new THREE.Vector3(spot.x, spot.y, spot.z),
+        colliderRadius: 1.06 * rockScale,
+        colliderHeight: 1.34 * rockScale,
         shakeTime: 0,
       };
       group.traverse((child) => {
@@ -1531,6 +1541,7 @@ export class GameWorld {
     if (this.workshopDoor.group) this.workshopDoor.group.visible = false;
 
     this._applyCaveLighting(tierNum);
+    this.screamerManager.onEnterTier(tierNum, tierState);
     this.setElevatorDoors(0, 1);
     this.refreshElevatorConsole(null);
   }
@@ -1545,6 +1556,7 @@ export class GameWorld {
     }
     this.rocks = [];
     this._clearSculkPulses();
+    this.screamerManager.onExitToWorkshop();
 
     for (const pl of this.glowLightPool) {
       pl.visible = false;
@@ -1563,6 +1575,62 @@ export class GameWorld {
   setBrightnessMultiplier(brightness) {
     this.brightnessMul = Math.max(0.5, Math.min(2.0, Number(brightness) || 1.0));
     this.applyTimeOfDayLighting(this.isNightTime);
+  }
+
+  setFullbright(enabled) {
+    this.fullbright = Boolean(enabled);
+    this.applyTimeOfDayLighting(this.isNightTime);
+  }
+
+  spawnScreamerAhead(playerPos, playerYaw) {
+    const ts = this.getActiveTierState();
+    if (!this.inMine || !ts) return null;
+    return this.screamerManager.spawnAhead(playerPos, playerYaw, this.activeTier, ts);
+  }
+
+  clearAllMonsters() {
+    const count = this.screamerManager.screamers.length;
+    this.screamerManager.clearAll();
+    return count;
+  }
+
+  teleportPlayerToZone(controller, dest) {
+    if (!controller) return;
+    controller.elevatorRiding = false;
+    controller.iceVelX = 0;
+    controller.iceVelZ = 0;
+    controller.jumpOffset = 0;
+    controller.jumpVel = 0;
+    controller.isGrounded = true;
+
+    if (dest === 'workshop') {
+      this.exitToWorkshop();
+      controller.refillOxygen?.();
+      controller.position.set(0, controller.currentEyeOffset || 1.65, 3.6);
+      controller.yaw = 0;
+      controller.camYaw = 0;
+      controller.prevYaw = 0;
+      controller.pitch = -0.05;
+      controller.camPitch = -0.05;
+      controller.refreshLeftHandViewmodel?.();
+      this.refreshElevatorConsole(null);
+      return;
+    }
+
+    gameState.setActiveMineTier(dest, true);
+    this.enterMineTier(dest);
+    const spawnX = 0;
+    const spawnZ = ORIGIN_Z + 2.4;
+    this.revealAroundPlayer(spawnX, spawnZ, 5);
+    const groundY = this.getGroundY(spawnX, spawnZ);
+    controller.position.set(spawnX, groundY + (controller.currentEyeOffset || 1.65), spawnZ);
+    controller.yaw = Math.PI;
+    controller.camYaw = Math.PI;
+    controller.prevYaw = Math.PI;
+    controller.pitch = -0.04;
+    controller.camPitch = -0.04;
+    controller.refreshLeftHandViewmodel?.();
+    this.refreshElevatorConsole(controller.position);
   }
 
   applyTimeOfDayLighting(isNight) {
@@ -1612,6 +1680,21 @@ export class GameWorld {
     const isPitchDark = tierKey === 'deep_dark';
     const nightMul = isNight && !isPitchDark ? 0.56 : 1.0;
     const b = Math.max(0.5, Math.min(2.0, this.brightnessMul ?? 1.0));
+    if (this.fullbright) {
+      this.scene.background = new THREE.Color('#2A3342');
+      this.scene.fog = new THREE.FogExp2('#2A3342', 0.0022);
+      this.scene.environmentIntensity = 1.1 * b;
+      this.ambientLight.intensity = 1.75 * b;
+      this.hemiLight.intensity = 1.55 * b;
+      this.hemiLight.color.set('#F8FAFC');
+      this.dirLight.intensity = 1.15 * b;
+      this.fillDir.intensity = 0.72 * b;
+      for (const wl of this.workshopLights) {
+        wl.light.intensity = wl.base * 1.1 * b;
+      }
+      return;
+    }
+
     const extraLift = b > 1.0 ? (b - 1.0) * (isPitchDark ? 0.035 : 0.11) : 0;
 
     this.scene.background = new THREE.Color(cfg.ambientColor);
@@ -1761,13 +1844,14 @@ export class GameWorld {
           }
         }
 
-        // Smooth cylindrical push around unbroken ore vein boulders
+        // Smooth cylindrical push around unbroken ore vein boulders (scaled to actual rock size)
         for (const rock of this.rocks) {
           if (!rock.alive) continue;
-          if (currentFeetY >= rock.basePos.y + 0.92) continue;
+          const colH = rock.colliderHeight || 1.32;
+          if (currentFeetY >= rock.basePos.y + colH) continue;
           const dx = x - rock.basePos.x;
           const dz = z - rock.basePos.z;
-          const minDist = 0.85 + r;
+          const minDist = (rock.colliderRadius || 1.04) + r;
           const dSq = dx * dx + dz * dz;
           if (dSq > 0.0001 && dSq < minDist * minDist) {
             const d = Math.sqrt(dSq);
@@ -1908,8 +1992,30 @@ export class GameWorld {
     const item = gameState.state.wallRacks[index];
     if (item) {
       const mesh = createForgedItemMesh(item);
-      mesh.scale.setScalar(0.84);
-      mesh.position.set(0, -0.20, 0.05);
+      if (item.category === 'weapon' && item.templateId !== 'song_kiem') {
+        mesh.rotation.z = -0.18;
+      }
+      mesh.updateMatrixWorld(true);
+      const rawBox = new THREE.Box3().setFromObject(mesh);
+      const rawSize = new THREE.Vector3();
+      const rawCenter = new THREE.Vector3();
+      if (Number.isFinite(rawBox.min.x)) {
+        rawBox.getSize(rawSize);
+        const maxDim = Math.max(0.25, rawSize.x, rawSize.y);
+        const targetSpan = item.category === 'armor' ? 0.68 : 0.88;
+        const normScale = Math.min(0.92, targetSpan / maxDim);
+        mesh.scale.multiplyScalar(normScale);
+        mesh.updateMatrixWorld(true);
+        const fittedBox = new THREE.Box3().setFromObject(mesh);
+        fittedBox.getCenter(rawCenter);
+        mesh.position.x -= rawCenter.x;
+        mesh.position.y -= rawCenter.y - 0.02;
+        mesh.position.z += 0.02 - fittedBox.min.z;
+      } else {
+        mesh.scale.setScalar(0.8);
+        mesh.position.set(0, -0.05, 0.05);
+      }
+
       mesh.traverse((o) => {
         if (o.isMesh) {
           o.userData.interactable = {
@@ -2582,8 +2688,8 @@ export class GameWorld {
                   const rx = nx - r.basePos.x;
                   const rz = nz - r.basePos.z;
                   const d = Math.hypot(rx, rz);
-                  const minRad = 1.02;
-                  if (d < minRad && ny < r.basePos.y + 1.55) {
+                  const minRad = r.colliderRadius || 1.06;
+                  if (d < minRad && ny < r.basePos.y + (r.colliderHeight || 1.34) + 0.22) {
                     const invD = d > 0.001 ? 1 / d : 1;
                     const pushX = d > 0.001 ? rx * invD : 1;
                     const pushZ = d > 0.001 ? rz * invD : 0;
@@ -2735,10 +2841,15 @@ export class GameWorld {
     }
 
     let icicleDamage = 0;
+    let screamerHit = null;
 
     if (this.inMine && playerPos) {
       const ts = this.getActiveTierState();
       if (ts) {
+        screamerHit = this.screamerManager.update(dt, this.activeTier, ts, playerPos, gameState.getMoveSpeed(), {
+          finisherEntity: lightContext?.finisherEntity || null,
+          ignorePlayer: Boolean(lightContext?.ignoreScreamer),
+        });
         // 1. Pooled Glowsticks & Dropped Lanterns
         const lightEmitters = ts.glowsticks.map((g) => ({
           pos: g.pos,
@@ -2980,6 +3091,6 @@ export class GameWorld {
       p.mesh.scale.setScalar(fade);
     }
 
-    return { icicleDamage };
+    return { icicleDamage, screamerHit };
   }
 }

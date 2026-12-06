@@ -1152,6 +1152,20 @@ function applyHeldArmOverlays(pose, anim, t, rightKind, leftKind, firstPerson = 
       pose.armLYaw = lerp(pose.armLYaw, -0.2, blendL);
       pose.forearmLPitch = lerp(pose.forearmLPitch, -0.98, blendL);
       pose.handLPitch = lerp(pose.handLPitch, 0.12, blendL);
+    } else if (leftKind === 'weapon_offhand') {
+      if (isSwing) {
+        pose.armLPitch = lerp(pose.armLPitch, -0.92, 0.85);
+        pose.armLRoll = lerp(pose.armLRoll, 0.24, 0.85);
+        pose.armLYaw = lerp(pose.armLYaw, -0.34, 0.85);
+        pose.forearmLPitch = lerp(pose.forearmLPitch, -0.76, 0.85);
+        pose.handLPitch = lerp(pose.handLPitch, 0.22, 0.85);
+      } else {
+        pose.armLPitch = lerp(pose.armLPitch, -0.62 - sway * 0.025, blendL);
+        pose.armLRoll = lerp(pose.armLRoll, 0.2, blendL);
+        pose.armLYaw = lerp(pose.armLYaw, -0.18, blendL);
+        pose.forearmLPitch = lerp(pose.forearmLPitch, -0.94 + sway * 0.025, blendL);
+        pose.handLPitch = lerp(pose.handLPitch, -0.14, blendL);
+      }
     }
   }
 }
@@ -1558,90 +1572,191 @@ export function dampPose(currentPose, targetPose, lambda, dt) {
   }
 }
 
-// Articulated 3D Ragdoll collapse solver for player death
-export function createRagdollState(cause = 'burn') {
-  const fallSign = Math.random() < 0.62 ? -1 : 1; // -1 = backward collapse, +1 = forward crumple
+// Articulated 3D Physics Ragdoll solver with world-space momentum, wall slide, ground bounce,
+// anatomical joint limits & natural two-phase collapse (supports both death & 2s stun knockback)
+export function createRagdollState(cause = 'burn', opts = {}) {
+  const dirX = Number.isFinite(opts.knockX) ? opts.knockX : 0;
+  const dirZ = Number.isFinite(opts.knockZ) ? opts.knockZ : 0;
+  const knockSpeed = Number.isFinite(opts.knockSpeed) ? opts.knockSpeed : (cause === 'screamer' ? 7.6 : 1.4);
+  const fallSign = typeof opts.fallSign === 'number'
+    ? opts.fallSign
+    : (cause === 'screamer' || cause === 'screamer_finisher' ? -1 : (Math.random() < 0.65 ? -1 : 1));
   const sideSign = Math.random() < 0.5 ? -1 : 1;
+
+  // Compute initial upward pop + backward fling velocity
+  const baseUp = cause === 'screamer' ? 3.2 : cause === 'screamer_finisher' ? 2.1 : 1.1;
+
   const targets = {
-    pelvisPitch: fallSign * (Math.PI * 0.46 + (Math.random() - 0.5) * 0.12),
-    pelvisRoll: sideSign * (0.28 + Math.random() * 0.32),
-    pelvisYaw: sideSign * (0.22 + Math.random() * 0.35),
-    spinePitch: fallSign * (0.22 + Math.random() * 0.18),
-    spineYaw: -sideSign * (0.18 + Math.random() * 0.2),
-    spineRoll: sideSign * (0.14 + Math.random() * 0.18),
-    headPitch: fallSign * 0.38,
-    headYaw: sideSign * 0.42,
-    headRoll: -sideSign * 0.25,
-    armLPitch: -0.45 - Math.random() * 0.85,
-    armLYaw: 0.25 + Math.random() * 0.4,
-    armLRoll: 0.72 + Math.random() * 0.48,
-    forearmLPitch: -0.35 - Math.random() * 0.6,
-    armRPitch: -0.35 - Math.random() * 0.9,
-    armRYaw: -0.25 - Math.random() * 0.4,
-    armRRoll: -0.78 - Math.random() * 0.45,
-    forearmRPitch: -0.3 - Math.random() * 0.6,
-    thighLPitch: fallSign < 0 ? -0.28 - Math.random() * 0.28 : 0.15 + Math.random() * 0.2,
-    thighLRoll: 0.18 + Math.random() * 0.22,
-    kneeLPitch: 0.32 + Math.random() * 0.55,
-    thighRPitch: fallSign < 0 ? -0.14 - Math.random() * 0.32 : 0.22 + Math.random() * 0.22,
-    thighRRoll: -0.2 - Math.random() * 0.2,
-    kneeRPitch: 0.45 + Math.random() * 0.6,
-    capeBackPitch: fallSign < 0 ? 0.15 : 0.9,
+    pelvisPitch: fallSign * (Math.PI * 0.48 + (Math.random() - 0.5) * 0.08),
+    pelvisRoll: sideSign * (0.24 + Math.random() * 0.28),
+    pelvisYaw: sideSign * (0.28 + Math.random() * 0.36),
+    spinePitch: fallSign * (0.24 + Math.random() * 0.14),
+    spineYaw: -sideSign * (0.2 + Math.random() * 0.18),
+    spineRoll: sideSign * (0.14 + Math.random() * 0.14),
+    headPitch: fallSign * (0.34 + Math.random() * 0.12),
+    headYaw: sideSign * (0.38 + Math.random() * 0.22),
+    headRoll: -sideSign * (0.22 + Math.random() * 0.14),
+    armLPitch: fallSign < 0 ? -0.62 - Math.random() * 0.55 : -0.42 - Math.random() * 0.4,
+    armLYaw: 0.28 + Math.random() * 0.35,
+    armLRoll: 0.84 + Math.random() * 0.42,
+    forearmLPitch: -0.42 - Math.random() * 0.45,
+    armRPitch: fallSign < 0 ? -0.48 - Math.random() * 0.6 : -0.35 - Math.random() * 0.45,
+    armRYaw: -0.28 - Math.random() * 0.35,
+    armRRoll: -0.88 - Math.random() * 0.4,
+    forearmRPitch: -0.38 - Math.random() * 0.45,
+    thighLPitch: fallSign < 0 ? -0.36 - Math.random() * 0.24 : 0.12 + Math.random() * 0.18,
+    thighLRoll: 0.2 + Math.random() * 0.18,
+    kneeLPitch: 0.44 + Math.random() * 0.52,
+    ankleLPitch: 0.18 + Math.random() * 0.25,
+    thighRPitch: fallSign < 0 ? -0.18 - Math.random() * 0.28 : 0.18 + Math.random() * 0.18,
+    thighRRoll: -0.22 - Math.random() * 0.16,
+    kneeRPitch: 0.52 + Math.random() * 0.55,
+    ankleRPitch: 0.15 + Math.random() * 0.25,
+    capeBackPitch: fallSign < 0 ? 0.1 : 0.78,
+  };
+
+  const limits = {
+    pelvisPitch: [-1.72, 1.72],
+    pelvisRoll: [-0.95, 0.95],
+    spinePitch: [-0.65, 0.75],
+    headPitch: [-0.75, 0.75],
+    armLPitch: [-2.4, 1.1],
+    armRPitch: [-2.4, 1.1],
+    armLRoll: [-0.2, 1.55],
+    armRRoll: [-1.55, 0.2],
+    forearmLPitch: [-2.15, -0.05],
+    forearmRPitch: [-2.15, -0.05],
+    thighLPitch: [-1.25, 0.85],
+    thighRPitch: [-1.25, 0.85],
+    kneeLPitch: [0.05, 1.85],
+    kneeRPitch: [0.05, 1.85],
   };
 
   return {
     cause,
     age: 0,
-    yVel: 0.55,
-    bounced: false,
+    vx: dirX * knockSpeed,
+    vy: baseUp,
+    vz: dirZ * knockSpeed,
+    isGrounded: false,
+    bounces: 0,
     settled: false,
+    fallSign,
+    sideSign,
     targets,
+    limits,
     vels: {
-      pelvisPitch: fallSign * 4.4,
-      pelvisRoll: sideSign * 2.1,
-      spinePitch: fallSign * 2.8,
-      armLRoll: 3.4,
-      armRRoll: -3.2,
-      kneeLPitch: 3.1,
-      kneeRPitch: 3.5,
+      pelvisPitch: fallSign * (5.2 + Math.random() * 1.4),
+      pelvisRoll: sideSign * 2.8,
+      spinePitch: fallSign * 3.4,
+      headPitch: -fallSign * 2.2, // Head whips back slightly on initial impact before dropping
+      armLPitch: -3.2,
+      armRPitch: -2.8,
+      armLRoll: 4.1,
+      armRRoll: -4.1,
+      kneeLPitch: 3.6,
+      kneeRPitch: 4.1,
     },
   };
 }
 
-export function stepRagdollState(ragState, pose, dt) {
+export function stepRagdollState(ragState, pose, dt, worldPos = null, world = null) {
   if (!ragState || !pose) return;
-  const hDt = Math.min(0.04, Math.max(0.001, dt));
+  const hDt = Math.min(0.035, Math.max(0.001, dt));
   ragState.age += hDt;
 
-  // Vertical free-fall drop of pelvis center to cave rock surface (~-0.78m relative to standing feet root)
-  const floorRootY = -0.76;
-  if (!ragState.settled) {
-    ragState.yVel -= 14.5 * hDt;
-    pose.rootY += ragState.yVel * hDt;
-    if (pose.rootY <= floorRootY) {
-      pose.rootY = floorRootY;
-      if (!ragState.bounced && Math.abs(ragState.yVel) > 1.8) {
-        ragState.yVel = Math.abs(ragState.yVel) * 0.24;
-        ragState.bounced = true;
+  // 1. World-space ballistic XZ slide + wall bounce + sloped floor contact
+  if (worldPos && world) {
+    const curFloorY = world.getGroundY(worldPos.x, worldPos.z);
+    const curSpeed = Math.hypot(ragState.vx, ragState.vz);
+    if (curSpeed > 0.015) {
+      const nextX = worldPos.x + ragState.vx * hDt;
+      const nextZ = worldPos.z + ragState.vz * hDt;
+      const resolved = world.resolveCollision(nextX, nextZ, 0.46, Math.max(curFloorY, worldPos.y));
+      if (Math.abs(resolved.x - nextX) > 0.008) {
+        ragState.vx *= -0.32;
+        ragState.vels.spinePitch = (ragState.vels.spinePitch || 0) + ragState.fallSign * 1.4;
+      }
+      if (Math.abs(resolved.z - nextZ) > 0.008) {
+        ragState.vz *= -0.32;
+        ragState.vels.spinePitch = (ragState.vels.spinePitch || 0) + ragState.fallSign * 1.4;
+      }
+      worldPos.x = resolved.x;
+      worldPos.z = resolved.z;
+
+      const drag = Math.exp((ragState.isGrounded ? -7.2 : -1.6) * hDt);
+      ragState.vx *= drag;
+      ragState.vz *= drag;
+      if (Math.hypot(ragState.vx, ragState.vz) < 0.04) {
+        ragState.vx = 0;
+        ragState.vz = 0;
+      }
+    }
+
+    const groundY = world.getGroundY(worldPos.x, worldPos.z);
+    ragState.vy -= 18.0 * hDt;
+    worldPos.y += ragState.vy * hDt;
+    if (worldPos.y <= groundY) {
+      worldPos.y = groundY;
+      if (ragState.vy < -2.2 && ragState.bounces < 2) {
+        ragState.vy = Math.abs(ragState.vy) * 0.28;
+        ragState.bounces += 1;
+        ragState.isGrounded = false;
+        // Ground-slam limb rebound ripple
+        ragState.vels.armLRoll = (ragState.vels.armLRoll || 0) + 1.8;
+        ragState.vels.armRRoll = (ragState.vels.armRRoll || 0) - 1.8;
+        ragState.vels.headPitch = (ragState.vels.headPitch || 0) + ragState.fallSign * 1.5;
       } else {
-        ragState.yVel = 0;
-        if (ragState.age > 0.95) {
-          ragState.settled = true;
+        ragState.vy = 0;
+        ragState.isGrounded = true;
+      }
+    } else {
+      ragState.isGrounded = false;
+    }
+
+    // Smoothly drop pelvis pivot down onto ground plane once airborne drop settles
+    const desiredRootY = ragState.isGrounded ? -0.74 : -0.45;
+    pose.rootY = damp(pose.rootY, desiredRootY, ragState.isGrounded ? 16 : 5, hDt);
+  } else {
+    // Legacy fallback vertical drop if no world passed
+    const floorRootY = -0.74;
+    if (!ragState.settled) {
+      ragState.vy -= 16.5 * hDt;
+      pose.rootY += ragState.vy * hDt;
+      if (pose.rootY <= floorRootY) {
+        pose.rootY = floorRootY;
+        if (ragState.bounces < 2 && Math.abs(ragState.vy) > 1.8) {
+          ragState.vy = Math.abs(ragState.vy) * 0.25;
+          ragState.bounces += 1;
+        } else {
+          ragState.vy = 0;
+          if (ragState.age > 0.9) ragState.settled = true;
         }
       }
     }
   }
 
-  // Integrate damped spring collapse across articulated joints
-  const stiffness = ragState.age < 0.45 ? 11.5 : 7.5;
-  const damping = 5.4;
+  // 2. Articulated damped spring collapse with anatomical joint limits
+  const stiffness = ragState.age < 0.26 ? 13.5 : ragState.age < 0.75 ? 9.2 : 6.4;
+  const damping = ragState.age < 0.35 ? 4.2 : 6.1;
   for (const [k, targetVal] of Object.entries(ragState.targets)) {
     const cur = pose[k] ?? 0;
     const prevVel = ragState.vels[k] ?? 0;
     const accel = (targetVal - cur) * stiffness - prevVel * damping;
-    const nextVel = prevVel + accel * hDt;
+    let nextVel = prevVel + accel * hDt;
+    let nextVal = cur + nextVel * hDt;
+    const lim = ragState.limits?.[k];
+    if (lim) {
+      if (nextVal < lim[0]) {
+        nextVal = lim[0];
+        if (nextVel < 0) nextVel *= -0.25;
+      } else if (nextVal > lim[1]) {
+        nextVal = lim[1];
+        if (nextVel > 0) nextVel *= -0.25;
+      }
+    }
     ragState.vels[k] = nextVel;
-    pose[k] = cur + nextVel * hDt;
+    pose[k] = nextVal;
   }
 }
 

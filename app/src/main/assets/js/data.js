@@ -302,6 +302,10 @@ export const GEAR_TEMPLATES = {
   dai_dao: { id: 'dai_dao', name: 'Đại Đao', category: 'weapon', idealOres: 18, basePower: 64, baseSpeed: 0.92, baseValue: 295 },
   chuy: { id: 'chuy', name: 'Chùy', category: 'weapon', idealOres: 25, basePower: 82, baseSpeed: 0.78, baseValue: 390 },
   luoi_hai: { id: 'luoi_hai', name: 'Lưỡi Hái', category: 'weapon', idealOres: 34, basePower: 105, baseSpeed: 0.96, baseValue: 520 },
+  giao: { id: 'giao', name: 'Giáo', category: 'weapon', idealOres: 42, basePower: 128, baseSpeed: 1.15, baseValue: 660 },
+  song_kiem: { id: 'song_kiem', name: 'Song Kiếm', category: 'weapon', idealOres: 52, basePower: 148, baseSpeed: 1.42, baseValue: 820 },
+  luoi_hai_2_dau: { id: 'luoi_hai_2_dau', name: 'Lưỡi Hái 2 Đầu', category: 'weapon', idealOres: 64, basePower: 185, baseSpeed: 1.02, baseValue: 1080 },
+  trong_kiem: { id: 'trong_kiem', name: 'Trọng Kiếm', category: 'weapon', idealOres: 80, basePower: 235, baseSpeed: 0.68, baseValue: 1450 },
 
   // Nhánh Giáp (ít quặng -> nhiều quặng)
   mu: { id: 'mu', name: 'Mũ Giáp', category: 'armor', idealOres: 3, basePower: 26, baseSpeed: 1.25, baseValue: 115 },
@@ -315,7 +319,18 @@ export const GEAR_TEMPLATES = {
   ung: { id: 'ung', name: 'Ủng Chiến', category: 'armor', idealOres: 8, basePower: 30, baseSpeed: 1.3, baseValue: 125 },
 };
 
-export const WEAPON_BRANCH = ['dao_gam', 'kiem', 'katana', 'dai_dao', 'chuy', 'luoi_hai'];
+export const WEAPON_BRANCH = [
+  'dao_gam',
+  'kiem',
+  'katana',
+  'dai_dao',
+  'chuy',
+  'luoi_hai',
+  'giao',
+  'song_kiem',
+  'luoi_hai_2_dau',
+  'trong_kiem',
+];
 export const ARMOR_BRANCH = ['mu', 'giay', 'quan', 'giap_nguc'];
 
 export const ENHANCE_TABLE = [

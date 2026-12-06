@@ -137,11 +137,26 @@ export class GameUI {
     this.dangerTimer = null;
     this.lastDangerSoundMs = 0;
 
+    // Test Mode floating panel
+    this.testPanelFab = document.getElementById('btn-test-panel');
+    this.testPanelDrawer = document.getElementById('test-panel-drawer');
+    this.testPanelCloseBtn = document.getElementById('btn-close-test-panel');
+    this.testPanelTabs = Array.from(document.querySelectorAll('#test-panel-tabs .test-tab'));
+    this.testPanelBody = document.getElementById('test-panel-body');
+    this.activeTestTab = 'teleport';
+
     hydrateSvgSlots(document);
     this._bindButtons();
+    this._bindTestPanel();
     this.refreshHUD();
     this.updateTimeHUD();
-    gameState.subscribe(() => this.refreshHUD());
+    this.syncTestModeUI();
+    gameState.subscribe(() => {
+      this.refreshHUD();
+      if (this.testPanelDrawer && !this.testPanelDrawer.classList.contains('hidden')) {
+        this.renderTestPanelTab(this.activeTestTab);
+      }
+    });
   }
 
   setMenuController(mc) {
@@ -193,6 +208,8 @@ export class GameUI {
         this.deathCauseSub.textContent = 'Bóng tối hầm sâu và cơn ngạt thở đã cướp đi sinh mạng của bạn.';
       } else if (cause === 'icicle') {
         this.deathCauseSub.textContent = 'Nhũ băng tan rơi từ trần hang đã giáng trúng đầu bạn.';
+      } else if (cause === 'screamer') {
+        this.deathCauseSub.textContent = 'Kẻ Hét đã phát hiện và kết liễu bạn trong hầm mỏ tăm tối.';
       } else {
         this.deathCauseSub.textContent = 'Ngọn lửa dung nham thiêu rụi sinh mạng thợ rèn của bạn.';
       }
@@ -282,7 +299,12 @@ export class GameUI {
     this.world.refreshElevatorConsole(this.controller.position);
     this.world.refreshDebtSign();
 
-    if (this.world.inMine && typeof this.world.activeTier === 'string' && !gameState.isSpecialTierOpenToday()) {
+    if (
+      this.world.inMine &&
+      typeof this.world.activeTier === 'string' &&
+      !gameState.isSpecialTierOpenToday() &&
+      !gameState.isTestMode
+    ) {
       this.world.exitToWorkshop();
       this.controller.refillOxygen();
       this.controller.position.set(0, 1.65, 3.6);
@@ -1122,6 +1144,271 @@ export class GameUI {
     this.genericTitle.innerHTML = `${svgIcon('globe')} Phòng Chơi Mạng P2P`;
     this.genericModal.classList.remove('hidden');
     this.menuController.renderMultiplayerPanel(this.genericBody, false);
+  }
+
+  // ============ CHẾ ĐỘ TEST MODE — BẢNG ĐIỀU KHIỂN TOÀN NĂNG ============
+  _bindTestPanel() {
+    if (!this.testPanelFab || !this.testPanelDrawer) return;
+
+    // Prevent canvas swipe/look gestures when tapping or scrolling inside the drawer
+    ['touchstart', 'touchmove', 'pointerdown'].forEach((evt) => {
+      this.testPanelDrawer.addEventListener(evt, (e) => e.stopPropagation(), { passive: true });
+      this.testPanelFab.addEventListener(evt, (e) => e.stopPropagation(), { passive: true });
+    });
+
+    this.testPanelFab.addEventListener('click', () => {
+      if (!gameState.isTestMode) return;
+      sound.playUiSelect();
+      if (this.testPanelDrawer.classList.contains('hidden')) {
+        this.openTestPanel();
+      } else {
+        this.closeTestPanel();
+      }
+    });
+
+    this.testPanelCloseBtn?.addEventListener('click', () => {
+      sound.playUiSelect();
+      this.closeTestPanel();
+    });
+
+    this.testPanelTabs.forEach((tabBtn) => {
+      tabBtn.addEventListener('click', () => {
+        sound.playUiSelect();
+        this.activeTestTab = tabBtn.dataset.testTab || 'teleport';
+        this.testPanelTabs.forEach((b) => b.classList.toggle('active', b === tabBtn));
+        this.renderTestPanelTab(this.activeTestTab);
+      });
+    });
+  }
+
+  syncTestModeUI() {
+    const show = Boolean(gameState.isTestMode) && !this.menuController?.inMainMenu;
+    this.testPanelFab?.classList.toggle('hidden', !show);
+    if (!show) {
+      this.closeTestPanel();
+    } else if (this.testPanelDrawer && !this.testPanelDrawer.classList.contains('hidden')) {
+      this.renderTestPanelTab(this.activeTestTab);
+    }
+  }
+
+  openTestPanel() {
+    if (!gameState.isTestMode || !this.testPanelDrawer) return;
+    this.testPanelDrawer.classList.remove('hidden');
+    this.testPanelTabs.forEach((b) => b.classList.toggle('active', (b.dataset.testTab || 'teleport') === this.activeTestTab));
+    this.renderTestPanelTab(this.activeTestTab);
+  }
+
+  closeTestPanel() {
+    this.testPanelDrawer?.classList.add('hidden');
+  }
+
+  renderTestPanelTab(tab = this.activeTestTab) {
+    if (!this.testPanelBody) return;
+    const body = this.testPanelBody;
+
+    if (tab === 'teleport') {
+      const normalBtns = MINE_TIERS.map(
+        (t) => `<button type="button" class="test-action-btn primary" data-tp="${t.tier}">Tầng ${t.tier}</button>`
+      ).join('');
+      const specialBtns = SPECIAL_TIERS.map(
+        (sp) => `<button type="button" class="test-action-btn amber" data-tp="${sp.tier}">${sp.name}</button>`
+      ).join('');
+
+      body.innerHTML = `
+        <div class="test-section-label">Khu Vực Chính</div>
+        <div class="test-btn-grid single-col">
+          <button type="button" class="test-action-btn green" data-tp="workshop">${svgIcon('flame')} Dịch Chuyển Về Xưởng Rèn</button>
+        </div>
+        <div class="test-section-label">5 Tầng Hầm Mỏ Thường</div>
+        <div class="test-btn-grid">${normalBtns}</div>
+        <div class="test-section-label">4 Tầng Đặc Biệt (Mở Khóa Ngay)</div>
+        <div class="test-btn-grid single-col">${specialBtns}</div>
+      `;
+
+      body.querySelectorAll('[data-tp]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          sound.playElevatorArrive?.();
+          const raw = btn.dataset.tp;
+          const dest = raw === 'workshop' ? 'workshop' : /^\d+$/.test(raw) ? Number(raw) : raw;
+          this.closeAllModals(true);
+          this.hideDeathOverlay();
+          this.hideBankruptGameOver();
+          this.world.teleportPlayerToZone(this.controller, dest);
+          this.closeTestPanel();
+          this.refreshHUD();
+          this.updateTimeHUD();
+          const label = dest === 'workshop' ? 'Xưởng Rèn' : getTierConfig(dest).name;
+          this.showToast(`${svgIcon('elevator')} Đã dịch chuyển tới ${label}!`, '#22D3EE');
+        });
+      });
+      return;
+    }
+
+    if (tab === 'monster') {
+      const activeCount = this.world.screamerManager?.screamers?.length || 0;
+      body.innerHTML = `
+        <div class="test-section-label">Quái Vật Hiện Tại: ${activeCount} con</div>
+        <div class="test-btn-grid single-col">
+          <button type="button" class="test-action-btn danger" id="btn-test-spawn-screamer">${svgIcon('skull')} Triệu Hồi Kẻ Hét (Trước Mặt 10m)</button>
+          <button type="button" class="test-action-btn" id="btn-test-clear-monsters">${svgIcon('check')} Xóa Tất Cả Quái Trong Map</button>
+        </div>
+      `;
+
+      document.getElementById('btn-test-spawn-screamer')?.addEventListener('click', () => {
+        sound.playUiSelect();
+        this.closeAllModals(true);
+        this.hideDeathOverlay();
+        this.hideBankruptGameOver();
+        if (!this.world.inMine) {
+          this.world.teleportPlayerToZone(this.controller, 1);
+        }
+        const spawned = this.world.spawnScreamerAhead(this.controller.position, this.controller.yaw);
+        this.closeTestPanel();
+        this.refreshHUD();
+        if (spawned) {
+          this.showToast(`${svgIcon('skull')} Đã triệu hồi Kẻ Hét trước mặt!`, '#F87171');
+        } else {
+          this.showToast('Không thể triệu hồi quái tại vị trí hiện tại!', '#FBBF24');
+        }
+      });
+
+      document.getElementById('btn-test-clear-monsters')?.addEventListener('click', () => {
+        sound.playUiSelect();
+        const removed = this.world.clearAllMonsters();
+        this.renderTestPanelTab('monster');
+        this.showToast(`${svgIcon('check')} Đã xóa ${removed} quái vật khỏi bản đồ!`, '#34D399');
+      });
+      return;
+    }
+
+    if (tab === 'resources') {
+      body.innerHTML = `
+        <div class="test-section-label">Cấp Khoáng Sản, Vàng &amp; Đồ Thám Hiểm</div>
+        <div class="test-btn-grid single-col">
+          <button type="button" class="test-action-btn primary" id="btn-test-ores-99">${svgIcon('ore')} Quặng Vô Hạn (+99 Tất Cả Loại)</button>
+          <button type="button" class="test-action-btn amber" id="btn-test-gold-1m">${svgIcon('gold')} +1,000,000 Vàng</button>
+          <button type="button" class="test-action-btn green" id="btn-test-full-gear">${svgIcon('lantern')} Nhận Full Đồ Thám Hiểm (Đèn + 99 Dầu/Gậy + Oxy Lv4)</button>
+        </div>
+      `;
+
+      document.getElementById('btn-test-ores-99')?.addEventListener('click', () => {
+        sound.playRareChime?.(true);
+        const totalTypes = gameState.addAllOresCheat(99);
+        this.refreshHUD();
+        this.showToast(`${svgIcon('ore')} Đã thêm +99 cho toàn bộ ${totalTypes} loại quặng vào Balo!`, '#22D3EE');
+      });
+
+      document.getElementById('btn-test-gold-1m')?.addEventListener('click', () => {
+        sound.playCoinSpend?.();
+        gameState.addGoldCheat(1000000);
+        this.world.refreshDebtSign();
+        this.refreshHUD();
+        this.showToast(`${svgIcon('gold')} Đã cộng +1,000,000 Vàng!`, '#FBBF24');
+      });
+
+      document.getElementById('btn-test-full-gear')?.addEventListener('click', () => {
+        sound.playItemPickup?.();
+        gameState.grantFullExplorationGear();
+        this.controller.refillOxygen();
+        this.controller.refreshLeftHandViewmodel();
+        this.controller.refreshViewmodel();
+        this.refreshHUD();
+        this.showToast(`${svgIcon('lantern')} Đã cấp Đèn Dầu đầy, 99 Chai Dầu, 99 Gậy Sáng & Oxy Lv4!`, '#34D399');
+      });
+      return;
+    }
+
+    // Tab 4: Environment & Cheats
+    const isGod = Boolean(this.controller?.godMode);
+    const isFullbright = Boolean(this.world?.fullbright);
+    const isFreeze = Boolean(this.controller?.freezeVitals);
+
+    body.innerHTML = `
+      <div class="test-section-label">Tiện Ích Môi Trường &amp; Nhân Vật</div>
+      <button type="button" class="test-toggle-row" id="btn-test-god">
+        <div class="test-toggle-info">
+          <strong>Bất Tử (God Mode)</strong>
+          <span>Miễn nhiễm sát thương Kẻ Hét, Dung Nham, Nhũ Băng &amp; Ngạt</span>
+        </div>
+        <span class="test-toggle-pill ${isGod ? 'on' : ''}">${isGod ? 'BẬT' : 'TẮT'}</span>
+      </button>
+      <button type="button" class="test-toggle-row" id="btn-test-fullbright">
+        <div class="test-toggle-info">
+          <strong>Đèn Sáng Toàn Map (Fullbright)</strong>
+          <span>Chiếu sáng rõ địa hình đa giác mọi tầng hang động</span>
+        </div>
+        <span class="test-toggle-pill ${isFullbright ? 'on' : ''}">${isFullbright ? 'BẬT' : 'TẮT'}</span>
+      </button>
+      <button type="button" class="test-toggle-row" id="btn-test-freeze">
+        <div class="test-toggle-info">
+          <strong>Đóng Băng Oxy &amp; Dầu Đèn</strong>
+          <span>Giữ thanh Oxy và Đèn Dầu luôn đầy 100%</span>
+        </div>
+        <span class="test-toggle-pill ${isFreeze ? 'on' : ''}">${isFreeze ? 'BẬT' : 'TẮT'}</span>
+      </button>
+      <div class="test-section-label">Thời Gian &amp; Hồi Sinh</div>
+      <div class="test-btn-grid">
+        <button type="button" class="test-action-btn amber" id="btn-test-day-1">${svgIcon('sun')} Qua Ngày (+1)</button>
+        <button type="button" class="test-action-btn amber" id="btn-test-day-5">${svgIcon('sun')} Qua Ngày (+5)</button>
+      </div>
+      <div class="test-btn-grid single-col">
+        <button type="button" class="test-action-btn green" id="btn-test-revive">${svgIcon('medkit')} Hồi Sinh Ngay Tại Chỗ</button>
+      </div>
+    `;
+
+    document.getElementById('btn-test-god')?.addEventListener('click', () => {
+      sound.playUiSelect();
+      this.controller.godMode = !this.controller.godMode;
+      this.renderTestPanelTab('env');
+      this.showToast(`Bất Tử (God Mode): ${this.controller.godMode ? 'BẬT' : 'TẮT'}`, '#34D399');
+    });
+
+    document.getElementById('btn-test-fullbright')?.addEventListener('click', () => {
+      sound.playUiSelect();
+      this.world.setFullbright(!this.world.fullbright);
+      this.renderTestPanelTab('env');
+      this.showToast(`Fullbright Toàn Map: ${this.world.fullbright ? 'BẬT' : 'TẮT'}`, '#22D3EE');
+    });
+
+    document.getElementById('btn-test-freeze')?.addEventListener('click', () => {
+      sound.playUiSelect();
+      this.controller.freezeVitals = !this.controller.freezeVitals;
+      if (this.controller.freezeVitals) {
+        this.controller.refillOxygen();
+        if (gameState.state.exploration) {
+          gameState.state.exploration.lanternFuelSec = EXPLORATION_SHOP.LANTERN_MAX_SEC;
+        }
+      }
+      this.updateSurvivalHUD();
+      this.renderTestPanelTab('env');
+      this.showToast(`Đóng Băng Oxy & Dầu Đèn: ${this.controller.freezeVitals ? 'BẬT' : 'TẮT'}`, '#38BDF8');
+    });
+
+    document.getElementById('btn-test-day-1')?.addEventListener('click', () => {
+      sound.playBedSleep?.();
+      const ev = gameState.fastForwardDays(1);
+      this.handleDayRolloverEffects(ev);
+      this.renderTestPanelTab('env');
+      this.showToast(`${svgIcon('sun')} Đã tua nhanh +1 Ngày (Ngày ${gameState.state.dayNumber})`, '#FBBF24');
+    });
+
+    document.getElementById('btn-test-day-5')?.addEventListener('click', () => {
+      sound.playBedSleep?.();
+      const ev = gameState.fastForwardDays(5);
+      this.handleDayRolloverEffects(ev);
+      this.renderTestPanelTab('env');
+      this.showToast(`${svgIcon('sun')} Đã tua nhanh +5 Ngày (Ngày ${gameState.state.dayNumber})`, '#FBBF24');
+    });
+
+    document.getElementById('btn-test-revive')?.addEventListener('click', () => {
+      sound.playEnhanceSuccess?.(2);
+      this.controller.reviveInPlace();
+      this.hideDeathOverlay();
+      this.hideBankruptGameOver();
+      this.refreshHUD();
+      this.closeTestPanel();
+      this.showToast(`${svgIcon('medkit')} Đã hồi sinh ngay tại chỗ với 100% HP & Oxy!`, '#34D399');
+    });
   }
 
   // ============ ÔNG CHỦ NỢ & CỬA HÀNG ĐỒ THÁM HIỂM ============

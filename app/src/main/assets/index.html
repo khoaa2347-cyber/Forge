@@ -261,6 +261,11 @@
             <span class="ornate-label">CHƠI MẠNG</span>
             <span class="filigree right" aria-hidden="true"></span>
           </button>
+          <button class="ornate-menu-btn test-mode-btn" id="menu-btn-test">
+            <span class="filigree left" aria-hidden="true"></span>
+            <span class="ornate-label">CHẾ ĐỘ TEST MODE</span>
+            <span class="filigree right" aria-hidden="true"></span>
+          </button>
         </nav>
 
         <div class="menu-bottom-hints">
@@ -460,46 +465,31 @@
     </div>
   </div>
 
-  <!-- Sulfur Dizzy Vignette Overlay -->
-  <div id="dizzy-overlay" class="dizzy-overlay hidden" aria-hidden="true">
-    <div class="dizzy-badge">
-      <span class="svg-slot" data-ico="dizzy"></span>
-      <span id="dizzy-timer-text">CHÓNG MẶT 5.0s</span>
-    </div>
-  </div>
+  <!-- Test Mode Floating Toggle & Dev Control Drawer -->
+  <button type="button" class="test-panel-fab hidden" id="btn-test-panel" aria-label="Mở Bảng Điều Khiển Test Mode">
+    <span class="svg-slot" data-ico="wrench"></span>
+    <span>TEST PANEL</span>
+  </button>
 
-  <!-- Bed Rest Black Fade Transition Overlay -->
-  <div id="sleep-fade-overlay" class="sleep-fade-overlay hidden" aria-hidden="true">
-    <div class="sleep-fade-inner">
-      <span class="svg-slot" data-ico="bed"></span>
-      <div class="sleep-fade-msg" id="sleep-fade-msg">Đang nghỉ ngơi qua đêm...</div>
-    </div>
-  </div>
-
-  <!-- Debt Default Bankrupt Game Over Modal -->
-  <div id="bankrupt-gameover-overlay" class="bankrupt-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="bankrupt-title">
-    <div class="bankrupt-card">
-      <div class="contract-wax-seal" aria-hidden="true">
-        <span class="svg-slot" data-ico="skull"></span>
+  <aside id="test-panel-drawer" class="test-panel-drawer hidden" aria-label="Bảng Điều Khiển Test Mode">
+    <div class="test-panel-header">
+      <div class="test-panel-title-wrap">
+        <span class="svg-slot" data-ico="wrench"></span>
+        <div>
+          <div class="test-panel-title">TEST PANEL</div>
+          <div class="test-panel-sub">Lưu riêng Test Mode • An toàn cho save chính</div>
+        </div>
       </div>
-      <div class="bankrupt-kicker">THÔNG BÁO TỊCH THU TÀI SẢN</div>
-      <h1 id="bankrupt-title" class="bankrupt-title">KHẾ ƯỚC BỊ TỊCH THU — GAME OVER</h1>
-      <p id="bankrupt-detail" class="bankrupt-detail">
-        Bạn đã quá hạn trả nợ mà không hoàn thành đủ khoản khế ước với Ông Chủ Nợ. Xưởng Rèn và toàn bộ trang bị đã bị niêm phong.
-      </p>
-      <div class="bankrupt-stats" id="bankrupt-stats"></div>
-      <div class="bankrupt-actions">
-        <button type="button" class="death-btn respawn" id="btn-bankrupt-newgame">
-          <span class="svg-slot" data-ico="reset"></span>
-          <span>Chơi Lại Từ Đầu</span>
-        </button>
-        <button type="button" class="death-btn exit" id="btn-bankrupt-menu">
-          <span class="svg-slot" data-ico="home"></span>
-          <span>Về Menu Chính</span>
-        </button>
-      </div>
+      <button type="button" class="icon-btn test-close-btn" id="btn-close-test-panel" aria-label="Đóng Test Panel">Đóng</button>
     </div>
-  </div>
+    <div class="test-tabs" id="test-panel-tabs" role="tablist">
+      <button type="button" class="test-tab active" data-test-tab="teleport">Dịch Chuyển</button>
+      <button type="button" class="test-tab" data-test-tab="monster">Quái Vật</button>
+      <button type="button" class="test-tab" data-test-tab="resources">Tài Nguyên</button>
+      <button type="button" class="test-tab" data-test-tab="env">Môi Trường</button>
+    </div>
+    <div class="test-panel-body" id="test-panel-body"></div>
+  </aside>
 
   <script type="module" src="js/main.js"></script>
 </body>
