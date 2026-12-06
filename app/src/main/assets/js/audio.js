@@ -614,6 +614,32 @@ class SoundEngine {
     this._tone(123.47, 110, 1.5, 'triangle', 0.12, 0.12);
     this._noise(0.95, 580, 1.6, 0.14, 'lowpass', 0.04);
   }
+
+  playBedSleep() {
+    if (!this._ready()) return;
+    this._tone(261.63, 261.63, 0.36, 'sine', 0.12, 0);
+    this._tone(329.63, 329.63, 0.42, 'sine', 0.11, 0.14);
+    this._tone(392.0, 392.0, 0.65, 'triangle', 0.12, 0.3);
+  }
+
+  playIceCrack() {
+    if (!this._ready()) return;
+    this._noise(0.24, 3400, 1.8, 0.22, 'highpass', 0);
+    this._tone(1680, 620, 0.18, 'triangle', 0.16, 0.01);
+    this._tone(920, 280, 0.24, 'sawtooth', 0.1, 0.06);
+  }
+
+  playSculkPulse() {
+    if (!this._ready()) return;
+    this._tone(190, 96, 0.38, 'sine', 0.085, 0);
+    this._tone(540, 680, 0.28, 'triangle', 0.045, 0.03);
+  }
+
+  playSulfurBubble() {
+    if (!this._ready()) return;
+    this._tone(240, 480, 0.14, 'sine', 0.09, 0);
+    this._noise(0.14, 980, 1.4, 0.06, 'bandpass', 0.02);
+  }
 }
 
 export const sound = new SoundEngine();

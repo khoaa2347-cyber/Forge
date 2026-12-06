@@ -1,5 +1,6 @@
 import {
   ARMOR_BRANCH,
+  DAY_NIGHT_CONFIG,
   DEBT_MILESTONES,
   ENHANCE_TABLE,
   EXPLORATION_SHOP,
@@ -7,9 +8,12 @@ import {
   MINE_TIERS,
   ORES,
   ORE_MAP,
+  SPECIAL_TIERS,
+  SPECIAL_TIER_MAP,
   UPGRADE_DEFS,
   WEAPON_BRANCH,
   computeAlloyProfile,
+  getTierConfig,
 } from './data.js';
 
 const STORAGE_KEY = 'tho_ren_ham_mo_3d_save_v1';
@@ -30,8 +34,17 @@ function createDefaultState() {
   return {
     gold: 150,
     debtMilestoneIndex: 0,
+    debtMilestoneTotal: DEBT_MILESTONES[0].amount,
     debtRemaining: DEBT_MILESTONES[0].amount,
+    debtDeadlineDay: DEBT_MILESTONES[0].daysLimit || 3,
+    debtExtendedOnce: false,
+    isBankruptGameOver: false,
     totalDebtPaid: 0,
+    dayNumber: 1,
+    timeOfDaySec: 0,
+    activeSpecialTier: null,
+    specialTierDay: 0,
+    lastSpecialTier: null,
     unlockedMineTier: 1,
     activeMineTier: 1,
     stats: {
@@ -153,7 +166,26 @@ class GameStateManager {
         },
         activeSlot: Number.isInteger(parsed.activeSlot) ? Math.max(0, Math.min(3, parsed.activeSlot)) : 0,
         hp: typeof parsed.hp === 'number' ? Math.max(0, Math.min(100, parsed.hp)) : 100,
+        dayNumber: Math.max(1, Math.floor(Number(parsed.dayNumber) || 1)),
+        timeOfDaySec: Math.max(0, Math.min(DAY_NIGHT_CONFIG.TOTAL_SEC - 0.01, Number(parsed.timeOfDaySec) || 0)),
+        debtMilestoneTotal: Number(parsed.debtMilestoneTotal) || DEBT_MILESTONES[Math.min(Number(parsed.debtMilestoneIndex) || 0, DEBT_MILESTONES.length - 1)].amount,
+        debtDeadlineDay: Number(parsed.debtDeadlineDay) || (DEBT_MILESTONES[Math.min(Number(parsed.debtMilestoneIndex) || 0, DEBT_MILESTONES.length - 1)].daysLimit || 3),
+        debtExtendedOnce: Boolean(parsed.debtExtendedOnce),
+        isBankruptGameOver: Boolean(parsed.isBankruptGameOver),
+        activeSpecialTier: parsed.activeSpecialTier && SPECIAL_TIER_MAP[parsed.activeSpecialTier] ? parsed.activeSpecialTier : null,
+        specialTierDay: Number(parsed.specialTierDay) || 0,
+        lastSpecialTier: parsed.lastSpecialTier && SPECIAL_TIER_MAP[parsed.lastSpecialTier] ? parsed.lastSpecialTier : null,
       };
+      if (this.state.dayNumber >= DAY_NIGHT_CONFIG.SPECIAL_INTERVAL_DAYS && this.state.dayNumber % DAY_NIGHT_CONFIG.SPECIAL_INTERVAL_DAYS === 0) {
+        if (!this.state.activeSpecialTier || this.state.specialTierDay !== this.state.dayNumber) {
+          this.rollSpecialTierForDay(this.state.dayNumber);
+        }
+      } else {
+        this.state.activeSpecialTier = null;
+        if (typeof this.state.activeMineTier === 'string') {
+          this.state.activeMineTier = 1;
+        }
+      }
       this._migrateAndSanitizeHotbar(parsed.hotbar);
       this._syncActiveHandFromHotbar();
     } catch (_e) {
@@ -191,6 +223,7 @@ class GameStateManager {
       fresh.ores.dong = 1;
       fresh.ores.sat_non = 0;
       fresh.debtRemaining = 15000;
+      fresh.debtMilestoneTotal = 15000;
     }
     this.state = fresh;
     this.sessionMinedOres = {};
@@ -239,9 +272,169 @@ class GameStateManager {
       return {
         amount: milestone.amount * Math.pow(2, extra),
         title: `Khế Ước Vô Tận #${extra + 1}`,
+        daysLimit: milestone.daysLimit || 10,
       };
     }
     return milestone;
+  }
+
+  isNight() {
+    return (this.state.timeOfDaySec || 0) >= DAY_NIGHT_CONFIG.DAY_SEC;
+  }
+
+  isSpecialTierOpenToday() {
+    const day = this.state.dayNumber || 1;
+    return (
+      day >= DAY_NIGHT_CONFIG.SPECIAL_INTERVAL_DAYS &&
+      day % DAY_NIGHT_CONFIG.SPECIAL_INTERVAL_DAYS === 0 &&
+      Boolean(this.state.activeSpecialTier && SPECIAL_TIER_MAP[this.state.activeSpecialTier])
+    );
+  }
+
+  getSpecialTierConfig() {
+    if (!this.isSpecialTierOpenToday()) return null;
+    return SPECIAL_TIER_MAP[this.state.activeSpecialTier] || null;
+  }
+
+  rollSpecialTierForDay(dayNum) {
+    if (dayNum >= DAY_NIGHT_CONFIG.SPECIAL_INTERVAL_DAYS && dayNum % DAY_NIGHT_CONFIG.SPECIAL_INTERVAL_DAYS === 0) {
+      const candidates = SPECIAL_TIERS.filter((t) => t.tier !== this.state.lastSpecialTier);
+      const pool = candidates.length > 0 ? candidates : SPECIAL_TIERS;
+      const chosen = pool[Math.floor(Math.random() * pool.length)];
+      this.state.activeSpecialTier = chosen.tier;
+      this.state.specialTierDay = dayNum;
+      this.state.lastSpecialTier = chosen.tier;
+      if (!this.state.exploredMap) this.state.exploredMap = {};
+      this.state.exploredMap[chosen.tier] = [];
+      return chosen.tier;
+    }
+    this.state.activeSpecialTier = null;
+    this.state.specialTierDay = 0;
+    return null;
+  }
+
+  getTimePhaseInfo() {
+    const t = Math.max(0, Math.min(DAY_NIGHT_CONFIG.TOTAL_SEC - 0.01, this.state.timeOfDaySec || 0));
+    const isNight = t >= DAY_NIGHT_CONFIG.DAY_SEC;
+    const remSec = isNight
+      ? Math.max(0, Math.ceil(DAY_NIGHT_CONFIG.TOTAL_SEC - t))
+      : Math.max(0, Math.ceil(DAY_NIGHT_CONFIG.DAY_SEC - t));
+    const mins = Math.floor(remSec / 60);
+    const secs = remSec % 60;
+    const countdownText = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+
+    // Map Day (0..600s) -> 06:00..18:00; Night (600..900s) -> 18:00..06:00
+    let gameMinutes = 360;
+    if (!isNight) {
+      gameMinutes = Math.floor(360 + (t / DAY_NIGHT_CONFIG.DAY_SEC) * 720);
+    } else {
+      gameMinutes = Math.floor(1080 + ((t - DAY_NIGHT_CONFIG.DAY_SEC) / DAY_NIGHT_CONFIG.NIGHT_SEC) * 720) % 1440;
+    }
+    const hh = String(Math.floor(gameMinutes / 60)).padStart(2, '0');
+    const mm = String(gameMinutes % 60).padStart(2, '0');
+
+    return {
+      dayNumber: this.state.dayNumber || 1,
+      timeOfDaySec: t,
+      isNight,
+      phaseRemainingSec: remSec,
+      countdownText,
+      clockText: `${hh}:${mm}`,
+      debtDeadlineDay: this.state.debtDeadlineDay || 3,
+      debtExtendedOnce: Boolean(this.state.debtExtendedOnce),
+      specialOpen: this.isSpecialTierOpenToday(),
+      specialTier: this.getSpecialTierConfig(),
+    };
+  }
+
+  _processDayChange(events) {
+    const prevSpecial = this.state.activeSpecialTier;
+    const newDay = this.state.dayNumber;
+
+    // Debt deadline check (only while debt remains > 0)
+    if (this.state.debtRemaining > 0 && newDay > (this.state.debtDeadlineDay || 3)) {
+      const ms = this.getCurrentDebtMilestone();
+      const target = Math.max(1, Number(this.state.debtMilestoneTotal) || ms.amount);
+      const paidRatio = (target - this.state.debtRemaining) / target;
+      if (paidRatio >= 0.5 && !this.state.debtExtendedOnce) {
+        this.state.debtDeadlineDay += 1;
+        this.state.debtExtendedOnce = true;
+        events.debtExtended = true;
+        events.newDeadlineDay = this.state.debtDeadlineDay;
+      } else {
+        this.state.isBankruptGameOver = true;
+        events.gameOver = true;
+      }
+    }
+
+    // Rotate / close Special Tier on day change
+    const openedTier = this.rollSpecialTierForDay(newDay);
+    if (prevSpecial && !openedTier) {
+      events.specialClosed = prevSpecial;
+    }
+    if (openedTier) {
+      events.specialOpened = SPECIAL_TIER_MAP[openedTier];
+    }
+  }
+
+  advanceTimeOfDay(dt) {
+    if (this.state.isBankruptGameOver) return null;
+    const events = {
+      turnedNight: false,
+      newDay: false,
+      debtExtended: false,
+      gameOver: false,
+      specialOpened: null,
+      specialClosed: null,
+    };
+    const prevNight = this.isNight();
+    let nextT = (this.state.timeOfDaySec || 0) + Math.max(0, dt || 0);
+
+    if (nextT >= DAY_NIGHT_CONFIG.TOTAL_SEC) {
+      nextT -= DAY_NIGHT_CONFIG.TOTAL_SEC;
+      this.state.dayNumber = (this.state.dayNumber || 1) + 1;
+      this.state.timeOfDaySec = nextT;
+      events.newDay = true;
+      this._processDayChange(events);
+      this.save();
+      this.emit();
+      return events;
+    }
+
+    this.state.timeOfDaySec = nextT;
+    const nowNight = this.isNight();
+    if (!prevNight && nowNight) {
+      events.turnedNight = true;
+      this.save();
+      this.emit();
+      return events;
+    }
+    return null;
+  }
+
+  sleepInBed() {
+    if (this.state.isBankruptGameOver) return { ok: false };
+    const prevHp = Number(this.state.hp) || 0;
+    const nextHp = Math.min(100, prevHp + DAY_NIGHT_CONFIG.BED_HEAL_HP);
+    const healed = Math.max(0, nextHp - prevHp);
+    this.state.hp = nextHp;
+    this.state.dayNumber = (this.state.dayNumber || 1) + 1;
+    this.state.timeOfDaySec = 0;
+
+    const events = {
+      ok: true,
+      healed,
+      newHp: nextHp,
+      newDay: true,
+      debtExtended: false,
+      gameOver: false,
+      specialOpened: null,
+      specialClosed: null,
+    };
+    this._processDayChange(events);
+    this.save();
+    this.emit();
+    return events;
   }
 
   getUpgradeCost(upgradeId) {
@@ -288,7 +481,15 @@ class GameStateManager {
     return { ok: true, unlocked: true };
   }
 
-  setActiveMineTier(tierNum) {
+  setActiveMineTier(tierKey) {
+    if (typeof tierKey === 'string' && SPECIAL_TIER_MAP[tierKey]) {
+      if (!this.isSpecialTierOpenToday() || this.state.activeSpecialTier !== tierKey) return false;
+      this.state.activeMineTier = tierKey;
+      this.save();
+      this.emit();
+      return true;
+    }
+    const tierNum = Number(tierKey);
     if (tierNum <= this.state.unlockedMineTier && tierNum >= 1 && tierNum <= 5) {
       this.state.activeMineTier = tierNum;
       this.save();
@@ -310,8 +511,10 @@ class GameStateManager {
     return 5.6 * (1 + this.state.stats.moveSpeed * 0.08);
   }
 
-  rollOreDrops(tierNum, addToBag = false) {
-    const tier = MINE_TIERS[tierNum - 1] || MINE_TIERS[0];
+  rollOreDrops(tierKey, addToBag = false) {
+    const tier = getTierConfig(tierKey);
+    const isSpecial = Boolean(tier.isSpecial);
+    const tierNum = isSpecial ? 4 : Number(tier.tier) || 1;
     const luckLv = this.state.stats.luck || 0;
     const strLv = this.state.stats.strength || 0;
 
@@ -329,32 +532,45 @@ class GameStateManager {
     const wMythic = tier.rarityWeights.mythic + luckLv * 0.25;
     const totalW = wCommon + wUncommon + wRare + wMythic;
 
+    const specialPool = isSpecial ? ORES.filter((o) => o.specialTier === tier.tier) : [];
+    const specialShare = isSpecial ? Math.min(0.24, 0.11 + luckLv * 0.005) : 0;
+
     const results = [];
     for (let i = 0; i < totalCount; i++) {
-      const r = Math.random() * totalW;
-      let rarity = 'common';
-      if (r < wCommon) rarity = 'common';
-      else if (r < wCommon + wUncommon) rarity = 'uncommon';
-      else if (r < wCommon + wUncommon + wRare) rarity = 'rare';
-      else rarity = 'mythic';
+      let chosen = null;
 
-      // Filter ores available at or below this tier, falling back if needed
-      let pool = ORES.filter((o) => o.rarity === rarity && o.minTier <= tierNum);
-      if (pool.length === 0) {
-        pool = ORES.filter((o) => o.rarity === rarity);
+      if (isSpecial && specialPool.length > 0 && Math.random() < specialShare) {
+        // Weighted pick among this Special Tier's 2 exclusive ores
+        const w0 = specialPool[0].rarity === 'mythic' ? 1 : 3;
+        const w1 = specialPool[1] ? (specialPool[1].rarity === 'mythic' ? 1 : 3) : 0;
+        const pick = Math.random() * (w0 + w1);
+        chosen = pick < w0 ? specialPool[0] : specialPool[1] || specialPool[0];
+      } else {
+        const r = Math.random() * totalW;
+        let rarity = 'common';
+        if (r < wCommon) rarity = 'common';
+        else if (r < wCommon + wUncommon) rarity = 'uncommon';
+        else if (r < wCommon + wUncommon + wRare) rarity = 'rare';
+        else rarity = 'mythic';
+
+        // Filter normal (non-special) ores available at or below this tier
+        let pool = ORES.filter((o) => !o.specialTier && o.rarity === rarity && o.minTier <= tierNum);
+        if (pool.length === 0) {
+          pool = ORES.filter((o) => !o.specialTier && o.rarity === rarity);
+        }
+        const weightedPool = [];
+        for (const ore of pool) {
+          const w = ore.minTier === tierNum ? 3 : 2;
+          for (let k = 0; k < w; k++) weightedPool.push(ore);
+        }
+        chosen = weightedPool[Math.floor(Math.random() * weightedPool.length)];
       }
-      // Prefer ores closer to current tier slightly
-      const weightedPool = [];
-      for (const ore of pool) {
-        const w = ore.minTier === tierNum ? 3 : 2;
-        for (let k = 0; k < w; k++) weightedPool.push(ore);
-      }
-      const chosen = weightedPool[Math.floor(Math.random() * weightedPool.length)];
-      if (addToBag) {
+
+      if (addToBag && chosen) {
         this.state.ores[chosen.id] = (this.state.ores[chosen.id] || 0) + 1;
         this.sessionMinedOres[chosen.id] = (this.sessionMinedOres[chosen.id] || 0) + 1;
       }
-      results.push(chosen);
+      if (chosen) results.push(chosen);
     }
 
     this.state.lifetimeStats.rocksBroken += 1;
@@ -924,7 +1140,11 @@ class GameStateManager {
       if (remainingPay >= this.state.debtRemaining) {
         remainingPay -= this.state.debtRemaining;
         this.state.debtMilestoneIndex += 1;
-        this.state.debtRemaining = this.getCurrentDebtMilestone().amount;
+        const nextMs = this.getCurrentDebtMilestone();
+        this.state.debtRemaining = nextMs.amount;
+        this.state.debtMilestoneTotal = nextMs.amount;
+        this.state.debtDeadlineDay = (this.state.dayNumber || 1) + (nextMs.daysLimit || 10);
+        this.state.debtExtendedOnce = false;
         cleared = true;
       } else {
         this.state.debtRemaining -= remainingPay;

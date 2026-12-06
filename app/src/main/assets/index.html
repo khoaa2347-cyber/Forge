@@ -17,6 +17,14 @@
     <div class="hud-group">
       <div class="hud-pill gold"><span class="svg-slot" data-ico="gold"></span><span id="hud-gold">150 G</span></div>
       <div class="hud-pill debt"><span class="svg-slot" data-ico="debt"></span><span id="hud-debt">Nợ: 10,000 G</span></div>
+      <div class="hud-pill time-pill" id="hud-time-pill">
+        <span id="hud-time-icon" class="svg-slot" data-ico="sun"></span>
+        <span id="hud-day-text">Ngày 1</span>
+        <span class="hud-time-sep">•</span>
+        <span id="hud-clock-text">06:00 (10:00)</span>
+        <span class="hud-time-sep">•</span>
+        <span id="hud-deadline-text">Hạn: Ngày 3</span>
+      </div>
       <div class="hud-pill zone"><span id="hud-zone"><span class="svg-slot" data-ico="flame"></span> Xưởng Rèn</span></div>
       <div class="hud-pill seed"><span class="svg-slot" data-ico="seed"></span><span id="hud-seed">#000000</span></div>
       <button class="hud-pill mp-pill hidden" id="hud-mp-badge" aria-label="Trạng thái chơi mạng">
@@ -406,6 +414,47 @@
         <button type="button" class="death-btn exit" id="btn-death-exit">
           <span class="svg-slot" data-ico="home"></span>
           <span>Thoát Game &amp; Lưu</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Sulfur Dizzy Vignette Overlay -->
+  <div id="dizzy-overlay" class="dizzy-overlay hidden" aria-hidden="true">
+    <div class="dizzy-badge">
+      <span class="svg-slot" data-ico="dizzy"></span>
+      <span id="dizzy-timer-text">CHÓNG MẶT 5.0s</span>
+    </div>
+  </div>
+
+  <!-- Bed Rest Black Fade Transition Overlay -->
+  <div id="sleep-fade-overlay" class="sleep-fade-overlay hidden" aria-hidden="true">
+    <div class="sleep-fade-inner">
+      <span class="svg-slot" data-ico="bed"></span>
+      <div class="sleep-fade-msg" id="sleep-fade-msg">Đang nghỉ ngơi qua đêm...</div>
+    </div>
+  </div>
+
+  <!-- Debt Default Bankrupt Game Over Modal -->
+  <div id="bankrupt-gameover-overlay" class="bankrupt-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="bankrupt-title">
+    <div class="bankrupt-card">
+      <div class="contract-wax-seal" aria-hidden="true">
+        <span class="svg-slot" data-ico="skull"></span>
+      </div>
+      <div class="bankrupt-kicker">THÔNG BÁO TỊCH THU TÀI SẢN</div>
+      <h1 id="bankrupt-title" class="bankrupt-title">KHẾ ƯỚC BỊ TỊCH THU — GAME OVER</h1>
+      <p id="bankrupt-detail" class="bankrupt-detail">
+        Bạn đã quá hạn trả nợ mà không hoàn thành đủ khoản khế ước với Ông Chủ Nợ. Xưởng Rèn và toàn bộ trang bị đã bị niêm phong.
+      </p>
+      <div class="bankrupt-stats" id="bankrupt-stats"></div>
+      <div class="bankrupt-actions">
+        <button type="button" class="death-btn respawn" id="btn-bankrupt-newgame">
+          <span class="svg-slot" data-ico="reset"></span>
+          <span>Chơi Lại Từ Đầu</span>
+        </button>
+        <button type="button" class="death-btn exit" id="btn-bankrupt-menu">
+          <span class="svg-slot" data-ico="home"></span>
+          <span>Về Menu Chính</span>
         </button>
       </div>
     </div>

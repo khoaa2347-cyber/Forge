@@ -62,6 +62,16 @@ export const ORES = [
   { id: 'adamantite', name: 'Adamantite', rarity: 'mythic', color: '#EF4444', emissive: '#7F1D1D', power: 5.8, baseValue: 760, minTier: 4 },
   { id: 'orichalcum', name: 'Orichalcum', rarity: 'mythic', color: '#FB923C', emissive: '#9A3412', power: 6.5, baseValue: 980, minTier: 4 },
   { id: 'tinh_the_loi', name: 'Tinh Thể Lõi Trái Đất', rarity: 'mythic', color: '#E879F9', emissive: '#A21CAF', power: 8.0, baseValue: 1500, minTier: 5 },
+
+  // Khoáng Sản Độc Quyền — 4 Tầng Đặc Biệt (chu kỳ 5 ngày)
+  { id: 'tinh_the_vang_vong', name: 'Tinh Thể Vang Vọng', rarity: 'rare', color: '#06B6D4', emissive: '#0E7490', power: 3.35, baseValue: 210, minTier: 1, specialTier: 'deep_dark' },
+  { id: 'quang_hac_am', name: 'Quặng Hắc Ám', rarity: 'mythic', color: '#1E293B', emissive: '#0891B2', power: 5.4, baseValue: 640, minTier: 1, specialTier: 'deep_dark' },
+  { id: 'thach_nhu_dong_co', name: 'Thạch Nhũ Đồng Cổ', rarity: 'uncommon', color: '#B45309', emissive: '#451A03', power: 2.05, baseValue: 68, minTier: 1, specialTier: 'dripstone' },
+  { id: 'ngoc_thach_nhu', name: 'Ngọc Thạch Nhũ', rarity: 'rare', color: '#34D399', emissive: '#065F46', power: 3.15, baseValue: 175, minTier: 1, specialTier: 'dripstone' },
+  { id: 'bang_tinh_vinh_cuu', name: 'Băng Tinh Vĩnh Cửu', rarity: 'mythic', color: '#7DD3FC', emissive: '#0284C7', power: 5.25, baseValue: 600, minTier: 1, specialTier: 'frozen' },
+  { id: 'bac_han_bang', name: 'Bạc Hàn Băng', rarity: 'rare', color: '#E0F2FE', emissive: '#38BDF8', power: 3.1, baseValue: 165, minTier: 1, specialTier: 'frozen' },
+  { id: 'tinh_the_luu_huynh', name: 'Tinh Thể Lưu Huỳnh Ròng', rarity: 'rare', color: '#FACC15', emissive: '#854D0E', power: 3.2, baseValue: 185, minTier: 1, specialTier: 'sulfur' },
+  { id: 'quang_nhiet_hach', name: 'Quặng Nhiệt Hạch', rarity: 'mythic', color: '#A3E635', emissive: '#4D7C0F', power: 5.6, baseValue: 690, minTier: 1, specialTier: 'sulfur' },
 ];
 
 export const ORE_MAP = Object.fromEntries(ORES.map((o) => [o.id, o]));
@@ -88,36 +98,36 @@ export const MINE_TIERS = [
   {
     tier: 2,
     name: 'Tầng 2: Tầng Đá Khoáng Vật',
-    subtitle: 'Granite, Diorite, Andesite & Nhũ Đá • Cần Oxy (2p mặc định)',
+    subtitle: 'Granite, Diorite, Andesite & Nhũ Đá • U ám (Nên mang Đèn Dầu) & Cần Oxy',
     unlockCost: 500,
     rockHp: 75,
     dropRange: [1, 3],
-    rockColor: '#7A6862',
+    rockColor: '#6E5E58',
     crystalColor: '#10B981',
-    ambientColor: '#162120',
-    lightColor: '#A7F3D0',
-    ambientIntensity: 0.24,
-    hemiIntensity: 0.28,
-    caveLightIntensity: 7.5,
-    fogDensity: 0.026,
+    ambientColor: '#0A0E0E',
+    lightColor: '#6EE7B7',
+    ambientIntensity: 0.048,
+    hemiIntensity: 0.058,
+    caveLightIntensity: 1.5,
+    fogDensity: 0.048,
     needsOxygen: true,
     rarityWeights: { common: 56, uncommon: 29, rare: 12.5, mythic: 2.5 },
   },
   {
     tier: 3,
     name: 'Tầng 3: Tầng Chuyển Giao',
-    subtitle: 'Đá Khoáng Vật xen lẫn Deepslate đen sẫm • Bóng tối sâu',
+    subtitle: 'Deepslate đen sẫm • Bóng tối dày đặc (Cần Đèn Dầu / Gậy Sáng)',
     unlockCost: 2500,
     rockHp: 145,
     dropRange: [2, 3],
-    rockColor: '#4B5B75',
+    rockColor: '#435066',
     crystalColor: '#60A5FA',
-    ambientColor: '#0E1520',
-    lightColor: '#93C5FD',
-    ambientIntensity: 0.1,
-    hemiIntensity: 0.12,
-    caveLightIntensity: 3.5,
-    fogDensity: 0.042,
+    ambientColor: '#05080D',
+    lightColor: '#60A5FA',
+    ambientIntensity: 0.022,
+    hemiIntensity: 0.028,
+    caveLightIntensity: 0.65,
+    fogDensity: 0.06,
     needsOxygen: true,
     rarityWeights: { common: 53, uncommon: 29, rare: 14.5, mythic: 3.5 },
   },
@@ -132,9 +142,9 @@ export const MINE_TIERS = [
     crystalColor: '#F97316',
     ambientColor: '#040407',
     lightColor: '#FDBA74',
-    ambientIntensity: 0.025,
-    hemiIntensity: 0.03,
-    caveLightIntensity: 0.6,
+    ambientIntensity: 0.022,
+    hemiIntensity: 0.028,
+    caveLightIntensity: 0.55,
     fogDensity: 0.068,
     needsOxygen: true,
     rarityWeights: { common: 51, uncommon: 29.5, rare: 15, mythic: 4.5 },
@@ -150,14 +160,119 @@ export const MINE_TIERS = [
     crystalColor: '#E879F9',
     ambientColor: '#060204',
     lightColor: '#FB923C',
-    ambientIntensity: 0.025,
-    hemiIntensity: 0.03,
-    caveLightIntensity: 0.8,
+    ambientIntensity: 0.022,
+    hemiIntensity: 0.028,
+    caveLightIntensity: 0.7,
     fogDensity: 0.064,
     needsOxygen: true,
     rarityWeights: { common: 50, uncommon: 30, rare: 15, mythic: 5 },
   },
 ];
+
+export const SPECIAL_TIERS = [
+  {
+    tier: 'deep_dark',
+    isSpecial: true,
+    name: 'Tầng Đặc Biệt: Kẻ Lang Thang',
+    shortName: 'Kẻ Lang Thang',
+    subtitle: 'Tối đen tuyệt đối • Bước chân phát sóng xanh ngọc soi skulk',
+    unlockCost: 0,
+    rockHp: 185,
+    dropRange: [2, 4],
+    rockColor: '#171C28',
+    crystalColor: '#06B6D4',
+    ambientColor: '#020306',
+    lightColor: '#22D3EE',
+    ambientIntensity: 0.008,
+    hemiIntensity: 0.01,
+    caveLightIntensity: 0.14,
+    fogDensity: 0.076,
+    needsOxygen: true,
+    exclusiveOres: ['tinh_the_vang_vong', 'quang_hac_am'],
+    rarityWeights: { common: 44, uncommon: 30, rare: 18, mythic: 8 },
+  },
+  {
+    tier: 'dripstone',
+    isSpecial: true,
+    name: 'Tầng Đặc Biệt: Thạch Nhũ',
+    shortName: 'Thạch Nhũ',
+    subtitle: 'Vàng nâu mù sương • Dày đặc nhũ đá & măng đá cản đường',
+    unlockCost: 0,
+    rockHp: 175,
+    dropRange: [2, 4],
+    rockColor: '#785639',
+    crystalColor: '#34D399',
+    ambientColor: '#160F08',
+    lightColor: '#F59E0B',
+    ambientIntensity: 0.03,
+    hemiIntensity: 0.038,
+    caveLightIntensity: 1.0,
+    fogDensity: 0.056,
+    needsOxygen: true,
+    exclusiveOres: ['thach_nhu_dong_co', 'ngoc_thach_nhu'],
+    rarityWeights: { common: 46, uncommon: 30, rare: 17, mythic: 7 },
+  },
+  {
+    tier: 'frozen',
+    isSpecial: true,
+    name: 'Tầng Đặc Biệt: Băng Giá',
+    shortName: 'Băng Giá',
+    subtitle: 'Mặt băng trơn trượt • Hơi nóng Đèn Dầu làm rơi cọc băng (-20 HP)',
+    unlockCost: 0,
+    rockHp: 190,
+    dropRange: [2, 4],
+    rockColor: '#74A9CD',
+    crystalColor: '#7DD3FC',
+    ambientColor: '#071420',
+    lightColor: '#BAE6FD',
+    ambientIntensity: 0.055,
+    hemiIntensity: 0.068,
+    caveLightIntensity: 1.6,
+    fogDensity: 0.048,
+    needsOxygen: true,
+    exclusiveOres: ['bang_tinh_vinh_cuu', 'bac_han_bang'],
+    rarityWeights: { common: 45, uncommon: 30, rare: 17.5, mythic: 7.5 },
+  },
+  {
+    tier: 'sulfur',
+    isSpecial: true,
+    name: 'Tầng Đặc Biệt: Sulfur',
+    shortName: 'Sulfur',
+    subtitle: 'Khói lưu huỳnh vàng mờ • Đứng hồ axit 3s gây Chóng Mặt 5s',
+    unlockCost: 0,
+    rockHp: 210,
+    dropRange: [2, 4],
+    rockColor: '#6D6427',
+    crystalColor: '#FACC15',
+    ambientColor: '#171606',
+    lightColor: '#FACC15',
+    ambientIntensity: 0.042,
+    hemiIntensity: 0.05,
+    caveLightIntensity: 1.3,
+    fogDensity: 0.058,
+    needsOxygen: true,
+    exclusiveOres: ['tinh_the_luu_huynh', 'quang_nhiet_hach'],
+    rarityWeights: { common: 44, uncommon: 30, rare: 18, mythic: 8 },
+  },
+];
+
+export const SPECIAL_TIER_MAP = Object.fromEntries(SPECIAL_TIERS.map((t) => [t.tier, t]));
+
+export function getTierConfig(tierKey) {
+  if (typeof tierKey === 'string' && SPECIAL_TIER_MAP[tierKey]) {
+    return SPECIAL_TIER_MAP[tierKey];
+  }
+  const num = Math.max(1, Math.min(MINE_TIERS.length, Number(tierKey) || 1));
+  return MINE_TIERS[num - 1];
+}
+
+export const DAY_NIGHT_CONFIG = {
+  DAY_SEC: 600,   // 10 phút Ban Ngày
+  NIGHT_SEC: 300, // 5 phút Ban Đêm
+  TOTAL_SEC: 900, // 15 phút / Ngày
+  BED_HEAL_HP: 15,
+  SPECIAL_INTERVAL_DAYS: 5,
+};
 
 export const EXPLORATION_SHOP = {
   LANTERN_COST: 6000,
@@ -217,12 +332,12 @@ export const ENHANCE_TABLE = [
 ];
 
 export const DEBT_MILESTONES = [
-  { amount: 10000, title: 'Khế Ước Tân Thủ' },
-  { amount: 25000, title: 'Nợ Nâng Cấp Lò Rèn' },
-  { amount: 60000, title: 'Giấy Nợ Thợ Cả' },
-  { amount: 150000, title: 'Khế Ước Hầm Sâu' },
-  { amount: 400000, title: 'Món Nợ Huyền Thoại' },
-  { amount: 1000000, title: 'Đế Chế Rèn Đúc' },
+  { amount: 10000, title: 'Khế Ước Tân Thủ', daysLimit: 3 },
+  { amount: 25000, title: 'Nợ Nâng Cấp Lò Rèn', daysLimit: 4 },
+  { amount: 60000, title: 'Giấy Nợ Thợ Cả', daysLimit: 5 },
+  { amount: 150000, title: 'Khế Ước Hầm Sâu', daysLimit: 7 },
+  { amount: 400000, title: 'Món Nợ Huyền Thoại', daysLimit: 8 },
+  { amount: 1000000, title: 'Đế Chế Rèn Đúc', daysLimit: 10 },
 ];
 
 export const UPGRADE_DEFS = [
@@ -324,6 +439,11 @@ const ORE_METAL_PROPS = {
   kim_cuong: { metalness: 0.78, roughness: 0.12 },
   obsidian: { metalness: 0.66, roughness: 0.18 },
   tinh_the_loi: { metalness: 0.84, roughness: 0.14 },
+  tinh_the_vang_vong: { metalness: 0.76, roughness: 0.14 },
+  quang_hac_am: { metalness: 0.68, roughness: 0.22 },
+  ngoc_thach_nhu: { metalness: 0.72, roughness: 0.18 },
+  bang_tinh_vinh_cuu: { metalness: 0.8, roughness: 0.12 },
+  tinh_the_luu_huynh: { metalness: 0.7, roughness: 0.2 },
 };
 
 export function computeAlloyProfile(oreBatches) {

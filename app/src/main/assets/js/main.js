@@ -1,6 +1,7 @@
 import * as THREE from '../vendor/three.module.min.js';
 import { sound } from './audio.js';
 import { FPSController } from './controls.js';
+import { getTierConfig } from './data.js';
 import { ForgeStage3D } from './forge_stage.js';
 import { ForgeAndEnhanceUI } from './forge_ui.js';
 import { svgIcon } from './icons.js';
@@ -146,6 +147,8 @@ function bootGame() {
     onSprintChanged: (running) => gameUI?.syncSprintButton(running),
     onCrouchChanged: (crouching) => gameUI?.syncCrouchButton(crouching),
     onBurnChanged: (remSec) => gameUI?.updateBurnHUD(remSec),
+    onDizzyChanged: (remSec) => gameUI?.updateDizzyHUD(remSec),
+    onDangerAlert: (msg, severity, dur) => gameUI?.triggerDangerAlert(msg, severity, dur),
     onEnterElevator: () => gameUI?.showToast(`${svgIcon('elevator')} Đã vào thang máy! Ngắm nút tầng trên bảng 3D & bấm [E]`, '#7DD3FC'),
     onLavaBurn: (remHp) => {
       gameUI?.triggerDangerAlert(`CƠ THỂ BỐC CHÁY! (-5 HP/s trong 8s • Còn ${Math.ceil(remHp || 0)} HP)`, 'stinger', 2500);
@@ -186,7 +189,11 @@ function bootGame() {
       camera.updateProjectionMatrix();
     },
     onMineTierChanged: (tier) => {
-      gameUI.showToast(`${svgIcon('pickaxe')} Đã tới Hầm Mỏ Tầng ${tier}!`, '#34D399');
+      const cfg = getTierConfig(tier);
+      gameUI.showToast(
+        `${svgIcon(cfg.isSpecial ? cfg.tier : 'pickaxe')} Đã tới ${cfg.name}!`,
+        cfg.isSpecial ? '#22D3EE' : '#34D399'
+      );
     },
   });
 
@@ -209,16 +216,26 @@ function bootGame() {
         controller.playerRig.setBodycamMode(true);
       }
       gameUI?.hideDeathOverlay();
+      gameUI?.hideBankruptGameOver();
+      gameUI?.updateDizzyHUD(0);
       gameUI?.syncCrouchButton(false);
       if (world.inMine) {
         world.exitToWorkshop();
       }
+      world.applyTimeOfDayLighting(gameState.isNight());
+      world.refreshElevatorConsole();
       world.refreshDebtSign();
       world.refreshAllWallRacks();
+      gameUI?.updateTimeHUD();
+      if (gameState.state.isBankruptGameOver) {
+        gameUI?.showBankruptGameOver();
+      }
     },
     onReturnMainMenu: () => {
       if (world.inMine) world.exitToWorkshop();
       gameUI?.hideDeathOverlay();
+      gameUI?.hideBankruptGameOver();
+      gameUI?.updateDizzyHUD(0);
       gameUI?.closeAllModals(true);
     },
     onFovChange: (fov) => {
@@ -326,8 +343,27 @@ function bootGame() {
       controller.update(dt);
     }
     forgeStage.update(dt, elapsed);
+
+    if (!forgeStage.isActive() && !gameUI.isAnyModalOpen() && !gameState.state.isBankruptGameOver) {
+      const timeEv = gameState.advanceTimeOfDay(dt);
+      if (timeEv?.turnedNight) {
+        world.applyTimeOfDayLighting(true);
+        if (gameUI.activeModalName === 'debt') {
+          gameUI.closeAllModals(true);
+        }
+        gameUI.showToast(`${svgIcon('moon')} Màn đêm buông xuống (5 phút)! Ông Chủ Nợ đã đóng cửa nghỉ ngơi.`, '#818CF8');
+      }
+      if (timeEv?.newDay) {
+        gameUI.handleDayRolloverEffects(timeEv);
+      }
+      gameUI.updateTimeHUD();
+    }
+
     const lightCtx = controller.getLightContext ? controller.getLightContext() : null;
-    world.update(dt, elapsed, controller.position, lightCtx);
+    const worldRes = world.update(dt, elapsed, controller.position, lightCtx);
+    if (worldRes?.icicleDamage > 0 && !gameUI.isAnyModalOpen()) {
+      controller.applyIcicleDamage(worldRes.icicleDamage);
+    }
     gameUI.updateSurvivalHUD();
 
     mpSyncTimer += dt;

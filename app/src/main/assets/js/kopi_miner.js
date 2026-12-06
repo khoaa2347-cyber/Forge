@@ -909,17 +909,31 @@ export function createKopiMinerRig({ localPlayer = false, anisotropy = 4 } = {})
     if (firstPersonMode) {
       // Compact recessed torso in bodycam view so looking straight down frames legs & hands cleanly
       torsoMesh.scale.set(0.76, 0.9, 0.45);
-      torsoMesh.position.z = -0.075;
+      torsoMesh.position.set(0, 0.22, -0.075);
+      mantleMesh.visible = true;
       mantleMesh.scale.set(0.76, 0.9, 0.45);
       mantleMesh.position.z = -0.075;
     } else {
       torsoMesh.scale.set(1.16, 1, 0.88);
-      torsoMesh.position.z = 0;
+      torsoMesh.position.set(0, 0.22, 0);
+      mantleMesh.visible = true;
       mantleMesh.scale.set(1.16, 1, 0.88);
       mantleMesh.position.z = 0;
     }
 
     holsteredPickaxe.visible = !firstPersonMode && currentRightKind !== 'pickaxe';
+  };
+
+  const setBodycamCrouch = (mix = 0) => {
+    if (!firstPersonMode) return;
+    const c = clamp(mix, 0, 1);
+    torsoMesh.scale.set(lerp(0.76, 0.62, c), lerp(0.9, 0.78, c), lerp(0.45, 0.2, c));
+    torsoMesh.position.set(0, lerp(0.22, 0.16, c), lerp(-0.075, -0.18, c));
+    mantleMesh.visible = c < 0.15;
+    if (mantleMesh.visible) {
+      mantleMesh.scale.set(lerp(0.76, 0.6, c), lerp(0.9, 0.76, c), lerp(0.45, 0.22, c));
+      mantleMesh.position.z = lerp(-0.075, -0.16, c);
+    }
   };
 
   setBodycamMode(Boolean(localPlayer));
@@ -1017,6 +1031,7 @@ export function createKopiMinerRig({ localPlayer = false, anisotropy = 4 } = {})
     forearmWrapMesh,
     bandageRollMesh,
     setBodycamMode,
+    setBodycamCrouch,
     getRightItemMesh: () => currentRightMesh,
     getLeftItemMesh: () => currentLeftMesh,
     setRightItemMesh,
@@ -1483,10 +1498,10 @@ export function evaluateKopiPose(
   }
 
   if (crouching && anim !== 'medkit') {
-    n.rootY -= 0.34;
-    n.pelvisPitch += 0.16;
-    n.spinePitch += 0.18;
-    n.headPitch -= 0.22;
+    n.rootY -= firstPerson ? 0.3 : 0.34;
+    n.pelvisPitch += firstPerson ? 0.05 : 0.16;
+    n.spinePitch += firstPerson ? 0.04 : 0.18;
+    n.headPitch -= firstPerson ? 0.08 : 0.22;
     n.thighLPitch = n.thighLPitch * 0.55 - 0.72;
     n.kneeLPitch = n.kneeLPitch * 0.45 + 1.24;
     n.ankleLPitch = -0.46;

@@ -220,12 +220,21 @@ export function isVoxelSolidAtWorld(caveData, wx, wz, _refFloorIY = null) {
 }
 
 export function isLavaAtWorld(caveData, wx, wz, playerFeetY = null) {
-  if (!caveData || caveData.lavaCells.size === 0) return false;
+  if (!caveData || !caveData.lavaCells || caveData.lavaCells.size === 0) return false;
   const { ix, iz } = worldToGrid(wx, wz);
   if (!caveData.lavaCells.has(`${ix},${iz}`)) return false;
   if (playerFeetY === null) return true;
   const lavaTopY = getCaveFloorYAtWorld(caveData, wx, wz);
   return Math.abs(playerFeetY - lavaTopY) < 1.15;
+}
+
+export function isSulfurAcidAtWorld(caveData, wx, wz, playerFeetY = null) {
+  if (!caveData || !caveData.sulfurCells || caveData.sulfurCells.size === 0) return false;
+  const { ix, iz } = worldToGrid(wx, wz);
+  if (!caveData.sulfurCells.has(`${ix},${iz}`)) return false;
+  if (playerFeetY === null) return true;
+  const acidTopY = getCaveFloorYAtWorld(caveData, wx, wz);
+  return Math.abs(playerFeetY - acidTopY) < 1.15;
 }
 
 // ============================================================================
@@ -343,8 +352,10 @@ function computeCaveSdfAndExtendedHeights(nx, nz, floorMask, floorHeight, ceilHe
 // ============================================================================
 // CAVE LAYOUT & CARVER (5 TIERS, 120x120 LABYRINTH, UP/DOWN SLOPES, 70 ORES)
 // ============================================================================
-export function generateVoxelCave(worldSeed, tierNum) {
-  const seedKey = `${worldSeed}_tier_${tierNum}`;
+export function generateVoxelCave(worldSeed, tierKey) {
+  const isSpecial = typeof tierKey === 'string';
+  const tierNum = isSpecial ? 4 : Math.max(1, Number(tierKey) || 1);
+  const seedKey = `${worldSeed}_tier_${tierKey}`;
   const seedNum = hashSeedString(seedKey);
   const rng = createRng(seedNum);
 
@@ -550,10 +561,11 @@ export function generateVoxelCave(worldSeed, tierNum) {
     ceilHeight
   );
 
-  // 5. Tier 5: Lava Lakes in sunken low basins + Obsidian perimeter
+  // 5. Tier 5: Lava Lakes OR Special Tier Sulfur: Acid Pools
   const lavaCells = new Set();
   const obsidianCells = new Set();
-  if (tierNum === 5) {
+  const sulfurCells = new Set();
+  if (tierKey === 5) {
     for (let z = 8; z < NZ - 3; z++) {
       for (let x = 3; x < NX - 3; x++) {
         const cIdx = z * NX + x;
@@ -580,96 +592,129 @@ export function generateVoxelCave(worldSeed, tierNum) {
         }
       }
     }
-  }
-
-  // 6. Amethyst Geodes
-  const geodes = [];
-  const usedStructureZones = [];
-  for (const ch of chamberCenters.slice(1)) {
-    if (geodes.length >= (tierNum >= 3 ? 3 : 2)) break;
-    if (Math.hypot(ch.x - 59.5, ch.z - 6) < 14) continue;
-    const gx = Math.max(4, Math.min(NX - 5, Math.round(ch.x)));
-    const gz = Math.max(8, Math.min(NZ - 5, Math.round(ch.z)));
-    if (!floorMask[gz * NX + gx] || lavaCells.has(`${gx},${gz}`)) continue;
-    const gfy = floorHeight[gz * NX + gx];
-    geodes.push({ ix: gx, iz: gz, floorIY: gfy, world: gridToWorld(gx, gz, gfy) });
-    usedStructureZones.push({ x: gx, z: gz });
-  }
-
-  // 7. Abandoned Mineshaft Ruins (Timber Arch + Treasure Chest)
-  const beamPillars = [];
-  const beamStructures = [];
-  const chests = [];
-  for (let z = 10; z < NZ - 6; z += 3) {
-    if (chests.length >= 5) break;
-    for (let x = 6; x < NX - 6; x += 3) {
-      const cIdx = z * NX + x;
-      if (!floorMask[cIdx] || lavaCells.has(`${x},${z}`)) continue;
-      if (usedStructureZones.some((u) => Math.hypot(u.x - x, u.z - z) < 16)) continue;
-
-      const leftOpen = floorMask[z * NX + (x - 1)];
-      const rightOpen = floorMask[z * NX + (x + 1)];
-      const fy = floorHeight[cIdx];
-      const cy = ceilHeight[cIdx];
-      if (leftOpen && rightOpen && cy - fy >= 4 && !lavaCells.has(`${x - 1},${z}`) && !lavaCells.has(`${x + 1},${z}`)) {
-        const wCenter = gridToWorld(x, z, fy);
-        const wL = gridToWorld(x - 1, z, floorHeight[z * NX + (x - 1)]);
-        const wR = gridToWorld(x + 1, z, floorHeight[z * NX + (x + 1)]);
-        const topY = ORIGIN_Y + Math.min(NY - 1, fy + 3.2) * VOXEL_Y;
-        beamStructures.push({
-          x: wCenter.x,
-          z: wCenter.z,
-          leftX: wL.x,
-          leftY: wL.y,
-          rightX: wR.x,
-          rightY: wR.y,
-          topY,
-        });
-        beamPillars.push({ ix: x - 1, iz: z }, { ix: x + 1, iz: z });
-
-        const chestZ = z + 1;
-        const chIdx = chestZ * NX + x;
-        if (floorMask[chIdx] && !lavaCells.has(`${x},${chestZ}`)) {
-          const chFY = floorHeight[chIdx];
-          const cw = gridToWorld(x, chestZ, chFY);
-          cw.y += getFloorMicroRelief(seedNum, cw.x, cw.z);
-          chests.push({ ix: x, iz: chestZ, floorIY: chFY, world: cw });
+  } else if (tierKey === 'sulfur') {
+    for (let z = 8; z < NZ - 3; z++) {
+      for (let x = 3; x < NX - 3; x++) {
+        const cIdx = z * NX + x;
+        if (!floorMask[cIdx]) continue;
+        if (Math.hypot(x - 59.5, z - 6) < 11) continue;
+        const fy = floorHeight[cIdx];
+        const nAcid = noise3D(x * 0.15, 6.2, z * 0.15, seedNum + 409);
+        if ((fy <= 10 && nAcid > 0.5) || nAcid > 0.67) {
+          sulfurCells.add(`${x},${z}`);
         }
-        usedStructureZones.push({ x, z });
-        break;
       }
     }
   }
 
-  // 8. Ceiling Stalactites (Nhũ đá trần hang) for Tiers 2..5
+  // 6. Ceiling Stalactites & Special Tier Terrain Hazards (Dripstone / Frozen Icicles / Deep Dark Sculk)
   const stalactites = [];
-  if (tierNum >= 2) {
-    for (let z = 4; z < NZ - 3; z += 2) {
-      for (let x = 3; x < NX - 3; x += 2) {
+  const stalagmites = [];
+  const icicles = [];
+  const sculkSpots = [];
+  const blockedHazardKeys = new Set();
+
+  if (tierNum >= 2 || isSpecial) {
+    const isDrip = tierKey === 'dripstone';
+    const step = isDrip ? 1 : 2;
+    const prob = isDrip ? 0.42 : 0.3;
+    for (let z = 4; z < NZ - 3; z += step) {
+      for (let x = 3; x < NX - 3; x += step) {
         const cIdx = z * NX + x;
-        if (!floorMask[cIdx] || rng() > 0.34) continue;
+        if (!floorMask[cIdx] || rng() > prob) continue;
         const fy = floorHeight[cIdx];
         const cy = ceilHeight[cIdx];
-        if (cy - fy >= 5) {
+        if (cy - fy >= (isDrip ? 4 : 5)) {
           const w = gridToWorld(x, z, cy);
           stalactites.push({
             x: w.x + (rng() - 0.5) * 0.65,
             y: w.y + 0.15,
             z: w.z + (rng() - 0.5) * 0.65,
-            len: 0.6 + rng() * 0.95,
-            rad: 0.14 + rng() * 0.16,
+            len: (isDrip ? 0.95 : 0.6) + rng() * (isDrip ? 1.35 : 0.95),
+            rad: (isDrip ? 0.18 : 0.14) + rng() * (isDrip ? 0.22 : 0.16),
           });
         }
       }
     }
   }
 
-  // 9. Strict Non-Overlapping 70 Ore Node Spawns
-  const blockedOreKeys = new Set();
-  for (const ch of chests) blockedOreKeys.add(`${ch.ix},${ch.iz}`);
-  for (const g of geodes) blockedOreKeys.add(`${g.ix},${g.iz}`);
-  for (const p of beamPillars) blockedOreKeys.add(`${p.ix},${p.iz}`);
+  if (tierKey === 'dripstone') {
+    for (let z = 7; z < NZ - 4; z += 2) {
+      for (let x = 4; x < NX - 4; x += 2) {
+        if (stalagmites.length >= 62) break;
+        const cIdx = z * NX + x;
+        if (!floorMask[cIdx] || sdf2D[cIdx] < 0.3) continue;
+        if (Math.hypot(x - 59.5, z - 6) < 8) continue;
+        if (rng() > 0.26) continue;
+        if (stalagmites.some((s) => Math.hypot(s.ix - x, s.iz - z) < 2.5)) continue;
+
+        const fy = floorHeight[cIdx];
+        const cy = ceilHeight[cIdx];
+        if (cy - fy < 4) continue;
+        const w = gridToWorld(x, z, fy);
+        const h = 1.15 + rng() * 1.4;
+        const rad = 0.34 + rng() * 0.2;
+        stalagmites.push({
+          ix: x,
+          iz: z,
+          x: w.x + (rng() - 0.5) * 0.45,
+          y: w.y + getFloorMicroRelief(seedNum, w.x, w.z) - 0.08,
+          z: w.z + (rng() - 0.5) * 0.45,
+          h,
+          rad,
+        });
+        blockedHazardKeys.add(`${x},${z}`);
+      }
+    }
+  }
+
+  if (tierKey === 'frozen') {
+    for (let z = 6; z < NZ - 4; z += 2) {
+      for (let x = 4; x < NX - 4; x += 2) {
+        if (icicles.length >= 88) break;
+        const cIdx = z * NX + x;
+        if (!floorMask[cIdx] || sdf2D[cIdx] < 0.15) continue;
+        if (Math.hypot(x - 59.5, z - 4) < 6) continue;
+        if (rng() > 0.38) continue;
+        const fy = floorHeight[cIdx];
+        const cy = ceilHeight[cIdx];
+        if (cy - fy < 4) continue;
+        const wx = ORIGIN_X + (x + 0.5) * VOXEL_SIZE + (rng() - 0.5) * 0.65;
+        const wz = ORIGIN_Z + (z + 0.5) * VOXEL_SIZE + (rng() - 0.5) * 0.65;
+        const ceilY = ORIGIN_Y + cy * VOXEL_Y + 0.08;
+        const floorY = ORIGIN_Y + fy * VOXEL_Y + getFloorMicroRelief(seedNum, wx, wz);
+        icicles.push({
+          x: wx,
+          y: ceilY,
+          z: wz,
+          floorY,
+          len: 0.9 + rng() * 0.85,
+          rad: 0.15 + rng() * 0.1,
+        });
+      }
+    }
+  }
+
+  if (tierKey === 'deep_dark') {
+    for (let z = 6; z < NZ - 4; z += 2) {
+      for (let x = 4; x < NX - 4; x += 2) {
+        if (sculkSpots.length >= 110) break;
+        const cIdx = z * NX + x;
+        if (!floorMask[cIdx]) continue;
+        if (rng() > 0.36) continue;
+        const fy = floorHeight[cIdx];
+        const wx = ORIGIN_X + (x + 0.5) * VOXEL_SIZE + (rng() - 0.5) * 0.7;
+        const wz = ORIGIN_Z + (z + 0.5) * VOXEL_SIZE + (rng() - 0.5) * 0.7;
+        const wy = ORIGIN_Y + fy * VOXEL_Y + getFloorMicroRelief(seedNum, wx, wz) + 0.03;
+        sculkSpots.push({ x: wx, y: wy, z: wz, size: 0.16 + rng() * 0.18 });
+      }
+    }
+  }
+
+  // 7. Strict Non-Overlapping 70 Ore Node Spawns (no old mineshafts or geodes)
+  const blockedOreKeys = new Set(blockedHazardKeys);
   for (const l of lavaCells) blockedOreKeys.add(l);
+  for (const s of sulfurCells) blockedOreKeys.add(s);
 
   const candidates = [];
   for (let z = 5; z < NZ - 3; z++) {
@@ -694,7 +739,9 @@ export function generateVoxelCave(worldSeed, tierNum) {
   const caveDataDraft = {
     seed: worldSeed,
     seedNum,
-    tier: tierNum,
+    tier: tierKey,
+    tierKey,
+    isSpecial,
     nx: NX,
     ny: NY,
     nz: NZ,
@@ -706,10 +753,14 @@ export function generateVoxelCave(worldSeed, tierNum) {
     sdf2D,
     lavaCells,
     obsidianCells,
-    geodes,
-    beamStructures,
-    chests,
+    sulfurCells,
+    geodes: [],
+    beamStructures: [],
+    chests: [],
     stalactites,
+    stalagmites,
+    icicles,
+    sculkSpots,
     oreSpots: [],
   };
 
@@ -772,7 +823,7 @@ const TETS_ODD = [
   [1, 3, 4, 6],
 ];
 
-function computeGeologicalVertexColor(tierNum, wx, wy, wz, groundY, seedNum, lavaNear, obsidianNear, geodeNear) {
+function computeGeologicalVertexColor(tierKey, wx, wy, wz, groundY, seedNum, lavaNear, obsidianNear, sulfurNear) {
   const nMacro = noise3D(wx * 0.14, wy * 0.17, wz * 0.14, seedNum + 811);
   const nPatch = noise3D(wx * 0.34 + 19, wy * 0.31, wz * 0.34 + 7, seedNum + 853);
   const nGrain = noise3D(wx * 0.85, wy * 0.85, wz * 0.85, seedNum + 907);
@@ -781,71 +832,101 @@ function computeGeologicalVertexColor(tierNum, wx, wy, wz, groundY, seedNum, lav
   let g = 0.46;
   let b = 0.49;
 
-  if (geodeNear) {
-    // Rich purple amethyst rock cavity tint
-    const pulse = 0.72 + nPatch * 0.35;
-    r = 0.34 * pulse;
-    g = 0.16 * pulse;
-    b = 0.48 * pulse;
-  } else if (tierNum === 1) {
+  if (tierKey === 'deep_dark') {
+    const v = 0.8 + (nGrain - 0.5) * 0.2;
+    const vein = nPatch > 0.72 ? 1.25 : 1.0;
+    r = 0.055 * v;
+    g = 0.075 * v * vein;
+    b = 0.115 * v * vein;
+  } else if (tierKey === 'dripstone') {
+    const strata = Math.sin(wy * 2.4 + nMacro * 2.6) * 0.06;
+    const v = 0.86 + (nGrain - 0.5) * 0.18 + strata;
+    if (nMacro < 0.4) {
+      r = 0.52 * v;
+      g = 0.34 * v;
+      b = 0.21 * v;
+    } else {
+      r = 0.44 * v;
+      g = 0.29 * v;
+      b = 0.17 * v;
+    }
+  } else if (tierKey === 'frozen') {
+    const drift = nPatch * 0.4 + (wy <= groundY + 0.45 ? 0.35 : 0);
+    if (drift > 0.52) {
+      const v = 0.88 + (nGrain - 0.5) * 0.14;
+      r = 0.72 * v;
+      g = 0.88 * v;
+      b = 0.96 * v;
+    } else {
+      const v = 0.85 + (nGrain - 0.5) * 0.18;
+      r = 0.32 * v;
+      g = 0.56 * v;
+      b = 0.76 * v;
+    }
+  } else if (tierKey === 'sulfur') {
+    if (sulfurNear) {
+      r = 0.55 + nPatch * 0.18;
+      g = 0.62 + nPatch * 0.16;
+      b = 0.12 + nPatch * 0.06;
+    } else {
+      const v = 0.84 + (nGrain - 0.5) * 0.2;
+      r = (nMacro < 0.45 ? 0.46 : 0.35) * v;
+      g = (nMacro < 0.45 ? 0.42 : 0.33) * v;
+      b = 0.15 * v;
+    }
+  } else if (tierKey === 1) {
     // Darker damp cavern stone with subtle slate/cobble grain
-    const base = 0.21 + nMacro * 0.09 + (nGrain - 0.5) * 0.05;
+    const base = 0.2 + nMacro * 0.08 + (nGrain - 0.5) * 0.05;
     r = base * (nPatch > 0.56 ? 1.03 : 0.96);
     g = base * 0.97;
     b = base * (nPatch > 0.56 ? 0.93 : 1.02);
-  } else if (tierNum === 2) {
-    // Mineral Strata: Granite (rose-rust), Diorite (light cream-grey), Andesite (cool dark grey)
+  } else if (tierKey === 2) {
     if (nMacro < 0.36) {
-      // Granite
       const v = 0.85 + (nGrain - 0.5) * 0.18;
-      r = 0.64 * v;
-      g = 0.39 * v;
-      b = 0.34 * v;
+      r = 0.56 * v;
+      g = 0.35 * v;
+      b = 0.31 * v;
     } else if (nMacro > 0.64) {
-      // Diorite
-      const speck = nPatch > 0.62 ? 0.82 : 1.05;
-      r = 0.72 * speck;
-      g = 0.71 * speck;
-      b = 0.68 * speck;
+      const speck = nPatch > 0.62 ? 0.8 : 1.0;
+      r = 0.64 * speck;
+      g = 0.63 * speck;
+      b = 0.6 * speck;
     } else {
-      // Andesite
       const v = 0.88 + (nGrain - 0.5) * 0.16;
-      r = 0.36 * v;
-      g = 0.38 * v;
-      b = 0.41 * v;
+      r = 0.33 * v;
+      g = 0.35 * v;
+      b = 0.38 * v;
     }
-  } else if (tierNum === 3) {
-    // Transition Tier: Mineral veins merging into deep dark Deepslate
+  } else if (tierKey === 3) {
     const deepBlend = nPatch * 0.6 + (wy < groundY + 1.2 ? 0.35 : 0.0);
     if (deepBlend > 0.52) {
       const v = 0.85 + (nGrain - 0.5) * 0.2;
-      r = 0.17 * v;
-      g = 0.19 * v;
-      b = 0.24 * v;
+      r = 0.15 * v;
+      g = 0.17 * v;
+      b = 0.22 * v;
     } else if (nMacro < 0.42) {
-      r = 0.52;
-      g = 0.33;
-      b = 0.31;
+      r = 0.44;
+      g = 0.28;
+      b = 0.27;
     } else {
-      r = 0.34;
-      g = 0.37;
-      b = 0.42;
+      r = 0.29;
+      g = 0.32;
+      b = 0.37;
     }
-  } else if (tierNum === 4) {
-    // Deep Deepslate: stratified obsidian-charcoal rock layers
+  } else if (tierKey === 4) {
     const strata = Math.sin(wy * 2.8 + nMacro * 3.0) * 0.04;
     const v = 0.86 + (nGrain - 0.5) * 0.18 + strata;
     r = 0.12 * v;
     g = 0.13 * v;
     b = 0.17 * v;
   } else {
-    // Tier 5: Cracked Lava Core (black volcanic basalt + bright red/orange magma fissure cracks + Obsidian near lava)
+    // Tier 5: Cracked Lava Core
     const crackNoise = Math.abs(noise3D(wx * 0.46, wy * 0.42, wz * 0.46, seedNum + 991) - 0.5) * 2.0;
-    const fissure = Math.max(0, 1.0 - crackNoise * 4.4); // sharp narrow red magma veins!
+    const fissure = Math.max(0, 1.0 - crackNoise * 4.4);
     if (obsidianNear && fissure < 0.35) {
       r = 0.11 + nPatch * 0.06;
       g = 0.06 + nPatch * 0.03;
-      b = 0.20 + nPatch * 0.1;
+      b = 0.2 + nPatch * 0.1;
     } else if (fissure > 0.18 || lavaNear) {
       const heat = lavaNear ? Math.max(fissure, 0.55) : fissure;
       r = 0.18 + heat * 0.82;
@@ -859,18 +940,17 @@ function computeGeologicalVertexColor(tierNum, wx, wy, wz, groundY, seedNum, lav
     }
   }
 
-  // Darken damp cave floor slightly so terrain depth & shadows read naturally
   if (wy <= groundY + 0.35) {
-    r *= 0.8;
-    g *= 0.8;
-    b *= 0.8;
+    r *= 0.82;
+    g *= 0.82;
+    b *= 0.82;
   }
 
   return [Math.min(1, Math.max(0, r)), Math.min(1, Math.max(0, g)), Math.min(1, Math.max(0, b))];
 }
 
-function getCaveRockMaterial(tierNum) {
-  if (tierNum === 5) {
+function getCaveRockMaterial(tierKey) {
+  if (tierKey === 5) {
     return new THREE.MeshStandardMaterial({
       vertexColors: true,
       flatShading: true,
@@ -880,63 +960,20 @@ function getCaveRockMaterial(tierNum) {
       emissiveIntensity: 0.28,
     });
   }
+  if (tierKey === 'frozen') {
+    return new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      flatShading: true,
+      roughness: 0.34,
+      metalness: 0.18,
+    });
+  }
   return new THREE.MeshStandardMaterial({
     vertexColors: true,
     flatShading: true,
-    roughness: tierNum === 4 ? 0.82 : 0.91,
-    metalness: tierNum >= 4 ? 0.14 : 0.06,
+    roughness: tierKey === 4 || tierKey === 'deep_dark' ? 0.84 : 0.91,
+    metalness: tierKey >= 4 || tierKey === 'deep_dark' ? 0.14 : 0.06,
   });
-}
-
-function buildMineshaftTimbersGroup(beamStructures) {
-  const timberGroup = new THREE.Group();
-  if (!beamStructures || beamStructures.length === 0) return timberGroup;
-
-  const woodMat = new THREE.MeshStandardMaterial({
-    color: '#6F4827',
-    roughness: 0.88,
-    metalness: 0.04,
-    flatShading: true,
-  });
-  const ironMat = new THREE.MeshStandardMaterial({
-    color: '#334155',
-    roughness: 0.48,
-    metalness: 0.72,
-    flatShading: true,
-  });
-
-  for (const b of beamStructures) {
-    const hL = Math.max(1.4, b.topY - b.leftY + 0.65);
-    const postL = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.17, hL, 6), woodMat);
-    postL.position.set(b.leftX, b.topY - hL * 0.5 + 0.05, b.z);
-    postL.rotation.z = -0.04;
-
-    const hR = Math.max(1.4, b.topY - b.rightY + 0.65);
-    const postR = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.17, hR, 6), woodMat);
-    postR.position.set(b.rightX, b.topY - hR * 0.5 + 0.05, b.z);
-    postR.rotation.z = 0.04;
-
-    const span = Math.abs(b.rightX - b.leftX) + 0.45;
-    const crossBeam = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, span, 6), woodMat);
-    crossBeam.rotation.z = Math.PI / 2;
-    crossBeam.position.set((b.leftX + b.rightX) * 0.5, b.topY, b.z);
-
-    const braceL = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.85, 0.12), woodMat);
-    braceL.position.set(b.leftX + 0.34, b.topY - 0.32, b.z);
-    braceL.rotation.z = -Math.PI * 0.25;
-
-    const braceR = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.85, 0.12), woodMat);
-    braceR.position.set(b.rightX - 0.34, b.topY - 0.32, b.z);
-    braceR.rotation.z = Math.PI * 0.25;
-
-    const bandL = new THREE.Mesh(new THREE.CylinderGeometry(0.165, 0.165, 0.14, 6), ironMat);
-    bandL.position.set(b.leftX, b.topY - 0.18, b.z);
-    const bandR = bandL.clone();
-    bandR.position.x = b.rightX;
-
-    timberGroup.add(postL, postR, crossBeam, braceL, braceR, bandL, bandR);
-  }
-  return timberGroup;
 }
 
 function buildTier5LavaMesh(caveData) {
@@ -986,13 +1023,62 @@ function buildTier5LavaMesh(caveData) {
   return new THREE.Mesh(geo, mat);
 }
 
-// Primary Polygonal Cave Builder (replaces old boxy voxel face builder cleanly)
+function buildSulfurPoolMesh(caveData) {
+  if (caveData.tierKey !== 'sulfur' || !caveData.sulfurCells || caveData.sulfurCells.size === 0) return null;
+  const pos = [];
+  const col = [];
+  const idx = [];
+  const { seedNum } = caveData;
+
+  for (const key of caveData.sulfurCells) {
+    const [ix, iz] = key.split(',').map(Number);
+    const wx0 = ORIGIN_X + ix * VOXEL_SIZE;
+    const wz0 = ORIGIN_Z + iz * VOXEL_SIZE;
+    const wx1 = wx0 + VOXEL_SIZE;
+    const wz1 = wz0 + VOXEL_SIZE;
+
+    const corners = [
+      [wx0, wz0],
+      [wx1, wz0],
+      [wx1, wz1],
+      [wx0, wz1],
+    ];
+    const baseV = pos.length / 3;
+    for (const [cx, cz] of corners) {
+      const gy = getCaveFloorYAtWorld(caveData, cx, cz) - 0.07;
+      const n = noise3D(cx * 0.48, 2.5, cz * 0.48, seedNum + 643);
+      pos.push(cx, gy + (n - 0.5) * 0.04, cz);
+      col.push(0.68 + n * 0.25, 0.85 + n * 0.15, 0.08 + n * 0.08);
+    }
+    idx.push(baseV, baseV + 2, baseV + 1, baseV, baseV + 3, baseV + 2);
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+
+  const mat = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    flatShading: true,
+    emissive: '#84CC16',
+    emissiveIntensity: 0.52,
+    roughness: 0.2,
+    metalness: 0.08,
+    transparent: true,
+    opacity: 0.9,
+  });
+  return new THREE.Mesh(geo, mat);
+}
+
+// Primary Polygonal Cave Builder
 export function buildCulledCaveMeshes(caveData) {
   const {
     nx: NX,
     ny: NY,
     nz: NZ,
-    tier: tierNum,
+    tier: tierKey,
     seedNum,
     floorMask,
     extFloorHeight,
@@ -1000,17 +1086,13 @@ export function buildCulledCaveMeshes(caveData) {
     sdf2D,
     lavaCells,
     obsidianCells,
-    geodes,
-    beamStructures,
+    sulfurCells,
   } = caveData;
 
   const VX = NX + 1;
   const VY = NY + 1;
   const VZ = NZ + 1;
   const vIndex = (x, y, z) => (y * VZ + z) * VX + x;
-
-  // Geode lookup zone for amethyst-tinted wall pockets
-  const geodeLookup = geodes.map((g) => ({ wx: g.world.x, wz: g.world.z }));
 
   // 1. Pre-mark active columns touching open cave space (major speed win: skips ~75% solid mountain volume)
   const activeCol = new Uint8Array(NX * NZ);
@@ -1150,7 +1232,7 @@ export function buildCulledCaveMeshes(caveData) {
   const CHUNKS_Z = Math.ceil(NZ / CHUNK_SIZE);
 
   const group = new THREE.Group();
-  const sharedMat = getCaveRockMaterial(tierNum);
+  const sharedMat = getCaveRockMaterial(tierKey);
   let totalTriangles = 0;
 
   const cornerPos = Array.from({ length: 8 }, () => [0, 0, 0]);
@@ -1203,16 +1285,10 @@ export function buildCulledCaveMeshes(caveData) {
         const cKey = `${gCell.ix},${gCell.iz}`;
         const lavaNear = lavaCells.has(cKey);
         const obsidianNear = obsidianCells.has(cKey);
-        let geodeNear = false;
-        for (const g of geodeLookup) {
-          if (Math.abs(wx - g.wx) < 3.6 && Math.abs(wz - g.wz) < 3.6) {
-            geodeNear = true;
-            break;
-          }
-        }
+        const sulfurNear = Boolean(sulfurCells && sulfurCells.has(cKey));
         const groundY = ORIGIN_Y + extFloorHeight[Math.max(0, Math.min(NZ - 1, gCell.iz)) * NX + Math.max(0, Math.min(NX - 1, gCell.ix))] * VOXEL_Y;
         const [r, g, b] = computeGeologicalVertexColor(
-          tierNum,
+          tierKey,
           wx,
           wy,
           wz,
@@ -1220,7 +1296,7 @@ export function buildCulledCaveMeshes(caveData) {
           seedNum,
           lavaNear,
           obsidianNear,
-          geodeNear
+          sulfurNear
         );
 
         const newIdx = pos.length / 3;
@@ -1405,20 +1481,21 @@ export function buildCulledCaveMeshes(caveData) {
     }
   }
 
-  // Timber mineshaft supports & Tier 5 molten lava pools
-  const timbers = buildMineshaftTimbersGroup(beamStructures);
-  if (timbers.children.length > 0) {
-    group.add(timbers);
-  }
-
+  // Tier 5 molten lava pools & Special Tier Sulfur acid pools (no old mineshafts)
   const lavaMesh = buildTier5LavaMesh(caveData);
   if (lavaMesh) {
     group.add(lavaMesh);
   }
 
+  const sulfurMesh = buildSulfurPoolMesh(caveData);
+  if (sulfurMesh) {
+    group.add(sulfurMesh);
+  }
+
   return {
     group,
     lavaMesh,
+    sulfurMesh,
     emittedFaces: totalTriangles,
     drawCalls: group.children.length,
   };
@@ -1458,27 +1535,23 @@ export function renderCaveMinimap(canvas, caveData, exploredKeys, playerWorldPos
         ctx.fillStyle = '#1E293B';
       } else if (caveData.lavaCells.has(`${x},${z}`)) {
         ctx.fillStyle = '#F97316';
+      } else if (caveData.sulfurCells && caveData.sulfurCells.has(`${x},${z}`)) {
+        ctx.fillStyle = '#A3E635';
       } else {
         const fy = caveData.floorHeight[cIdx];
         const shade = Math.max(70, Math.min(165, Math.round(78 + (fy - 4) * 6.5)));
-        ctx.fillStyle = `rgb(${shade}, ${shade + 12}, ${shade + 26})`;
+        ctx.fillStyle = caveData.tierKey === 'frozen'
+          ? `rgb(${Math.round(shade * 0.72)}, ${Math.min(220, shade + 24)}, ${Math.min(245, shade + 46)})`
+          : `rgb(${shade}, ${shade + 12}, ${shade + 26})`;
       }
       ctx.fillRect(x * cellW, z * cellH, Math.ceil(cellW), Math.ceil(cellH));
     }
   }
 
-  for (const g of caveData.geodes || []) {
-    if (!explored.has(`${g.ix},${g.iz}`)) continue;
-    ctx.fillStyle = '#E879F9';
-    ctx.beginPath();
-    ctx.arc((g.ix + 0.5) * cellW, (g.iz + 0.5) * cellH, Math.max(3, cellW * 1.1), 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  for (const ch of caveData.chests || []) {
-    if (!explored.has(`${ch.ix},${ch.iz}`)) continue;
-    ctx.fillStyle = '#FBBF24';
-    ctx.fillRect(ch.ix * cellW - 1, ch.iz * cellH - 1, Math.max(3.5, cellW * 1.4), Math.max(3.5, cellH * 1.4));
+  for (const s of caveData.stalagmites || []) {
+    if (!explored.has(`${s.ix},${s.iz}`)) continue;
+    ctx.fillStyle = '#D97706';
+    ctx.fillRect(s.ix * cellW, s.iz * cellH, Math.max(2, cellW), Math.max(2, cellH));
   }
 
   for (const r of rocks || []) {

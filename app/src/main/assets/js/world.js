@@ -1,15 +1,17 @@
 import * as THREE from '../vendor/three.module.min.js';
 import { sound } from './audio.js';
-import { MINE_TIERS, ORE_MAP } from './data.js';
+import { getTierConfig, MINE_TIERS, ORE_MAP, SPECIAL_TIER_MAP } from './data.js';
 import { dampPose, evaluateKopiPose } from './kopi_miner.js';
 import { loadGLB } from './glb_loader.js';
 import {
   applyRockDamageVisual,
-  createAmethystClusterMesh,
+  createBlacksmithBedMesh,
   createConsumableMesh,
+  createDripstoneSpireMesh,
   createForgedItemMesh,
   createGlowstickMesh,
   createHammerMesh,
+  createIcicleMesh,
   createNameplateTexture,
   createPickaxeMesh,
   createRemoteMinerAvatar,
@@ -17,7 +19,6 @@ import {
   createRoughOreNuggetMesh,
   createSignTexture,
   createStalactiteMesh,
-  createTreasureChestMesh,
   flatMat,
   resetRockDamageVisual,
 } from './meshes.js';
@@ -39,6 +40,7 @@ import {
   getCaveSdfGradAtWorld,
   getFloorIYAtGrid,
   isLavaAtWorld,
+  isSulfurAcidAtWorld,
   isVoxelSolidAtWorld,
   renderCaveMinimap,
   worldToGrid,
@@ -173,6 +175,7 @@ export class GameWorld {
 
     // Voxel / Polygonal Cave & Physical Drop state
     this.inMine = false;
+    this.isNightTime = gameState.isNight();
     this.activeTier = gameState.state.activeMineTier || 1;
     this.mineContainer = new THREE.Group();
     this.scene.add(this.mineContainer);
@@ -180,6 +183,9 @@ export class GameWorld {
     this.rocks = [];
     this.workshopDrops = [];
     this.remotePlayers = new Map();
+    this.sculkPulses = [];
+    this.bedMesh = null;
+    this.sulfurBubbleTimer = 0;
 
     // Mobile-friendly pooled PointLights for cave features & placed glowsticks (max 6 lights -> 60 FPS)
     this.glowLightPool = [];
@@ -283,6 +289,26 @@ export class GameWorld {
     this._addCollider(4.65, 6.90, -1.90, 1.80);   // DwarfMerchantCorner + Counter
     this._addCollider(4.70, 6.20, -5.80, -4.80);  // NE Barrels
     this._addCollider(-6.30, -4.75, 4.50, 5.75);  // SW Barrels
+
+    // Handcrafted Blacksmith Bed in SE Corner (X: 4.50..6.50, Z: 4.50..5.80)
+    const bed = createBlacksmithBedMesh();
+    bed.position.set(5.48, 0, 5.15);
+    bed.rotation.y = Math.PI / 2;
+    this.workshopRoot.add(bed);
+    this.bedMesh = bed;
+    this._addCollider(4.50, 6.50, 4.50, 5.80);
+    this._registerInteractable(bed, 'bed', 'Giường Nghỉ Thợ Rèn', 'Nghỉ ngơi qua đêm (+15 HP) [E]');
+
+    const bedSign = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.42, 0.64),
+      new THREE.MeshBasicMaterial({
+        map: createSignTexture('GIƯỜNG NGHỈ', 'HỒI +15 HP & QUA ĐÊM', '[E] Ngủ đến 06:00 sáng', '#60A5FA'),
+      })
+    );
+    bedSign.position.set(5.48, 1.85, 5.15);
+    bedSign.rotation.y = -Math.PI * 0.72;
+    this.workshopRoot.add(bedSign);
+    this._registerInteractable(bedSign, 'bed', 'Giường Nghỉ Thợ Rèn', 'Nghỉ ngơi qua đêm (+15 HP) [E]');
 
     // Overhead Workshop Station Signs (clear, compact floating boards above key stations)
     const forgeSign = new THREE.Mesh(
@@ -951,10 +977,10 @@ export class GameWorld {
     consoleGrp.position.set(1.48, 1.44, 0);
     consoleGrp.rotation.y = -Math.PI / 2; // Front faces -X into cabin interior
 
-    const housing = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.96, 0.12), steelMat);
+    const housing = new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.96, 0.12), steelMat);
     consoleGrp.add(housing);
 
-    const frameTop = new THREE.Mesh(new THREE.BoxGeometry(1.22, 0.04, 0.14), trimGold);
+    const frameTop = new THREE.Mesh(new THREE.BoxGeometry(1.40, 0.04, 0.14), trimGold);
     frameTop.position.y = 0.48;
     const frameBot = frameTop.clone();
     frameBot.position.y = -0.48;
@@ -970,7 +996,7 @@ export class GameWorld {
     this.elevator.minimapTex = mapTex;
 
     const screenMesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(1.04, 0.46),
+      new THREE.PlaneGeometry(1.18, 0.46),
       new THREE.MeshBasicMaterial({ map: mapTex })
     );
     screenMesh.position.set(0, 0.21, 0.068);
@@ -978,14 +1004,15 @@ export class GameWorld {
     this.elevator.minimapScreen = screenMesh;
     this._registerInteractable(screenMesh, 'elev_minimap', 'Màn Hình Bản Đồ Tầng', 'Xem sơ đồ hang động hiện tại');
 
-    // 6 Physical Pushable 3D Buttons: [Tầng 1..5] + [Về Xưởng]
+    // 7 Physical Pushable 3D Buttons: [Tầng 1..5] + [Tầng Đặc Biệt ĐB] + [Về Xưởng]
     const btnConfigs = [
-      { floor: 1, short: 'T1', label: 'Nút Tầng 1 - Đá Thường', x: -0.45, y: -0.22 },
-      { floor: 2, short: 'T2', label: 'Nút Tầng 2 - Đá Khoáng Vật', x: -0.27, y: -0.22 },
-      { floor: 3, short: 'T3', label: 'Nút Tầng 3 - Chuyển Giao', x: -0.09, y: -0.22 },
-      { floor: 4, short: 'T4', label: 'Nút Tầng 4 - Đá Tảng Sâu', x: 0.09, y: -0.22 },
-      { floor: 5, short: 'T5', label: 'Nút Tầng 5 - Lõi Dung Nham', x: 0.27, y: -0.22 },
-      { floor: 0, short: 'XƯỞNG', label: 'Nút Về Xưởng Rèn', x: 0.45, y: -0.22 },
+      { floor: 1, short: 'T1', label: 'Nút Tầng 1 - Đá Thường', x: -0.525, y: -0.22 },
+      { floor: 2, short: 'T2', label: 'Nút Tầng 2 - Đá Khoáng Vật', x: -0.35, y: -0.22 },
+      { floor: 3, short: 'T3', label: 'Nút Tầng 3 - Chuyển Giao', x: -0.175, y: -0.22 },
+      { floor: 4, short: 'T4', label: 'Nút Tầng 4 - Đá Tảng Sâu', x: 0.0, y: -0.22 },
+      { floor: 5, short: 'T5', label: 'Nút Tầng 5 - Lõi Dung Nham', x: 0.175, y: -0.22 },
+      { floor: 'special', short: 'ĐB', label: 'Nút Tầng Đặc Biệt (Ngày 5, 10, 15...)', x: 0.35, y: -0.22 },
+      { floor: 0, short: 'XƯỞNG', label: 'Nút Về Xưởng Rèn', x: 0.525, y: -0.22 },
     ];
 
     this.elevator.floorButtons = [];
@@ -993,7 +1020,7 @@ export class GameWorld {
       const btnHolder = new THREE.Group();
       btnHolder.position.set(cfg.x, cfg.y, 0.065);
 
-      const bezel = new THREE.Mesh(new THREE.BoxGeometry(0.155, 0.23, 0.02), flatMat('#0F172A', { roughness: 0.5 }));
+      const bezel = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.23, 0.02), flatMat('#0F172A', { roughness: 0.5 }));
       btnHolder.add(bezel);
 
       const faceCanvas = document.createElement('canvas');
@@ -1010,12 +1037,12 @@ export class GameWorld {
         emissiveIntensity: 0.18,
       });
 
-      const capMesh = new THREE.Mesh(new THREE.BoxGeometry(0.135, 0.19, 0.052), capMat);
+      const capMesh = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.19, 0.052), capMat);
       capMesh.position.z = 0.022;
       btnHolder.add(capMesh);
 
       const ledMat = flatMat('#38BDF8', { emissive: '#38BDF8', emissiveIntensity: 1.2 });
-      const ledBar = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.024, 0.025), ledMat);
+      const ledBar = new THREE.Mesh(new THREE.BoxGeometry(0.105, 0.024, 0.025), ledMat);
       ledBar.position.set(0, 0.125, 0.015);
       btnHolder.add(ledBar);
 
@@ -1055,13 +1082,16 @@ export class GameWorld {
   refreshElevatorConsole(playerPos = null) {
     const unlocked = gameState.state.unlockedMineTier || 1;
     const currentFloor = this.inMine ? this.activeTier : 0;
+    const specialOpen = gameState.isSpecialTierOpenToday();
+    const specialCfg = gameState.getSpecialTierConfig();
 
     for (const btn of this.elevator.floorButtons) {
       const isHome = btn.floor === 0;
-      const isCurrent = btn.floor === currentFloor;
-      const isUnlocked = isHome || btn.floor <= unlocked;
-      const isNextUnlock = !isHome && btn.floor === unlocked + 1;
-      const tierCfg = !isHome ? MINE_TIERS[btn.floor - 1] : null;
+      const isSpecialBtn = btn.floor === 'special';
+      const isCurrent = isSpecialBtn ? (this.inMine && typeof currentFloor === 'string') : btn.floor === currentFloor;
+      const isUnlocked = isHome || (isSpecialBtn ? specialOpen : btn.floor <= unlocked);
+      const isNextUnlock = !isHome && !isSpecialBtn && btn.floor === unlocked + 1;
+      const tierCfg = !isHome && !isSpecialBtn ? MINE_TIERS[btn.floor - 1] : isSpecialBtn ? specialCfg : null;
 
       let bgColor = '#1E293B';
       let borderColor = '#475569';
@@ -1081,6 +1111,20 @@ export class GameWorld {
         textColor = '#FDE68A';
         subText = 'TRỞ VỀ';
         ledColor = '#F59E0B';
+      } else if (isSpecialBtn) {
+        if (specialOpen && specialCfg) {
+          bgColor = '#2E1065';
+          borderColor = '#C084FC';
+          textColor = '#F3E8FF';
+          subText = 'MIỄN PHÍ';
+          ledColor = '#C084FC';
+        } else {
+          bgColor = '#18181B';
+          borderColor = '#3F3F46';
+          textColor = '#71717A';
+          subText = 'NGÀY 5,10';
+          ledColor = '#3F3F46';
+        }
       } else if (isUnlocked) {
         bgColor = '#0F2942';
         borderColor = '#38BDF8';
@@ -1111,18 +1155,27 @@ export class GameWorld {
       ctx.textAlign = 'center';
       ctx.font = btn.short.length > 3 ? 'bold 26px sans-serif' : 'bold 46px sans-serif';
       ctx.fillText(btn.short, 64, 82);
-      ctx.font = 'bold 21px sans-serif';
+      ctx.font = 'bold 20px sans-serif';
       ctx.fillText(subText, 64, 130);
       btn.faceTex.needsUpdate = true;
 
       btn.ledMat.color.set(ledColor);
       btn.ledMat.emissive.set(ledColor);
       btn.capMat.emissive.set(borderColor);
-      btn.capMat.emissiveIntensity = isCurrent ? 0.42 : isUnlocked ? 0.16 : 0.04;
+      btn.capMat.emissiveIntensity = isCurrent ? 0.42 : isSpecialBtn && specialOpen ? 0.36 : isUnlocked ? 0.16 : 0.04;
 
       if (btn.capMesh.userData.interactable) {
         if (isHome) {
           btn.capMesh.userData.interactable.actionText = isCurrent ? 'Đang ở Xưởng Rèn' : 'Lên Thang Máy về Xưởng [E]';
+        } else if (isSpecialBtn) {
+          btn.capMesh.userData.interactable.label = specialOpen && specialCfg
+            ? specialCfg.name
+            : 'Tầng Đặc Biệt (Mở Ngày 5, 10, 15...)';
+          btn.capMesh.userData.interactable.actionText = !specialOpen
+            ? 'Tầng Đặc Biệt chỉ mở vào Ngày 5, 10, 15...'
+            : isCurrent
+              ? `Đang ở ${specialCfg.name}`
+              : `Vào ${specialCfg.name} (Miễn phí) [E]`;
         } else if (isUnlocked) {
           btn.capMesh.userData.interactable.actionText = isCurrent ? `Đang ở Tầng ${btn.floor}` : `Đi tới Tầng ${btn.floor} [E]`;
         } else if (isNextUnlock && tierCfg) {
@@ -1140,9 +1193,10 @@ export class GameWorld {
       ctx.fillStyle = '#090D16';
       ctx.fillRect(0, 0, 512, 240);
 
-      const previewTier = this.inMine ? this.activeTier : Math.max(1, gameState.state.activeMineTier || 1);
+      const previewTier = this.inMine ? this.activeTier : (gameState.state.activeMineTier || 1);
       const prev = this.getTierCavePreview(previewTier);
-      const tierCfg = MINE_TIERS[previewTier - 1] || MINE_TIERS[0];
+      const tierCfg = getTierConfig(previewTier);
+      const isSpecialActive = typeof previewTier === 'string';
 
       // Draw minimap into right half (256..498, 12..228)
       const mapCanvas = document.createElement('canvas');
@@ -1158,19 +1212,27 @@ export class GameWorld {
         prev.rocks
       );
       ctx.drawImage(mapCanvas, 264, 12);
-      ctx.strokeStyle = '#38BDF8';
+      ctx.strokeStyle = isSpecialActive ? '#C084FC' : '#38BDF8';
       ctx.lineWidth = 3;
       ctx.strokeRect(264, 12, 236, 216);
 
       // Left info column
       ctx.textAlign = 'left';
-      ctx.fillStyle = '#38BDF8';
+      ctx.fillStyle = isSpecialActive ? '#C084FC' : '#38BDF8';
       ctx.font = 'bold 20px sans-serif';
-      ctx.fillText(this.inMine ? `ĐANG Ở: TẦNG ${this.activeTier}` : 'TẠI XƯỞNG RÈN', 16, 40);
+      ctx.fillText(
+        this.inMine
+          ? isSpecialActive
+            ? 'TẦNG ĐẶC BIỆT'
+            : `ĐANG Ở: TẦNG ${this.activeTier}`
+          : 'TẠI XƯỞNG RÈN',
+        16,
+        40
+      );
 
       ctx.fillStyle = '#F8FAFC';
-      ctx.font = 'bold 22px sans-serif';
-      ctx.fillText(tierCfg.name.replace(/^Tầng \d+:\s*/, '').slice(0, 19), 16, 76);
+      ctx.font = 'bold 21px sans-serif';
+      ctx.fillText(tierCfg.name.replace(/^Tầng (Đặc Biệt|\d+):\s*/, '').slice(0, 20), 16, 76);
 
       const aliveRocks = prev.rocks.filter((r) => r.alive).length;
       ctx.fillStyle = '#34D399';
@@ -1179,8 +1241,12 @@ export class GameWorld {
 
       ctx.fillStyle = '#E2E8F0';
       ctx.font = '17px sans-serif';
-      ctx.fillText(`Seed: #${gameState.state.worldSeed}`, 16, 148);
-      ctx.fillText(`Mở khóa: Tầng 1-${unlocked}`, 16, 178);
+      ctx.fillText(`Ngày ${gameState.state.dayNumber} • #${gameState.state.worldSeed}`, 16, 148);
+      ctx.fillText(
+        specialOpen && specialCfg ? `Mở ĐB: ${specialCfg.shortName}` : `Mở khóa: Tầng 1-${unlocked}`,
+        16,
+        178
+      );
 
       ctx.fillStyle = '#FBBF24';
       ctx.font = 'bold 16px sans-serif';
@@ -1243,14 +1309,16 @@ export class GameWorld {
     }
   }
 
-  _getOrBuildTierState(tierNum) {
-    if (this.tierStates.has(tierNum)) {
-      return this.tierStates.get(tierNum);
+  _getOrBuildTierState(tierKey) {
+    if (this.tierStates.has(tierKey)) {
+      return this.tierStates.get(tierKey);
     }
 
     const seed = gameState.state.worldSeed || '123456';
-    const caveData = generateVoxelCave(seed, tierNum);
-    const tierCfg = MINE_TIERS[tierNum - 1] || MINE_TIERS[0];
+    const caveData = generateVoxelCave(seed, tierKey);
+    const tierCfg = getTierConfig(tierKey);
+    const isSpecial = typeof tierKey === 'string';
+    const tierNum = isSpecial ? (tierCfg.hazardTier || 4) : Number(tierKey) || 1;
 
     const rootGroup = new THREE.Group();
     const { group: voxelGroup, lavaMesh } = buildCulledCaveMeshes(caveData);
@@ -1298,51 +1366,96 @@ export class GameWorld {
       return approxY - sink;
     };
 
-    for (const st of caveData.stalactites) {
-      const colHex = tierNum >= 4 ? '#333640' : tierNum === 2 ? '#8B7973' : '#636873';
-      const cone = createStalactiteMesh(st.len, st.rad, colHex);
-      cone.position.set(st.x, st.y, st.z);
-      rootGroup.add(cone);
+    // Ceiling Stalactites (specialized jagged spires in Dripstone cavern)
+    if (tierKey !== 'frozen') {
+      for (const st of caveData.stalactites) {
+        let cone;
+        if (tierKey === 'dripstone') {
+          cone = createDripstoneSpireMesh(st.rad, st.len, true);
+        } else {
+          const colHex =
+            tierKey === 'deep_dark'
+              ? '#111827'
+              : tierKey === 'sulfur'
+                ? '#6A5B36'
+                : tierNum >= 4
+                  ? '#333640'
+                  : tierNum === 2
+                    ? '#8B7973'
+                    : '#636873';
+          cone = createStalactiteMesh(st.len, st.rad, colHex);
+        }
+        cone.position.set(st.x, st.y, st.z);
+        rootGroup.add(cone);
+      }
     }
 
-    for (const g of caveData.geodes) {
-      const approxY = getCaveFloorYAtWorld(caveData, g.world.x, g.world.z);
-      g.world.y = sampleMeshFloorY(g.world.x, g.world.z, approxY, 0.36, 0.05);
-      const cluster = createAmethystClusterMesh();
-      cluster.position.set(g.world.x, g.world.y, g.world.z);
-      rootGroup.add(cluster);
+    // Dripstone floor Stalagmites (physical obstacles)
+    const stalagmites = [];
+    if (tierKey === 'dripstone' && caveData.stalagmites?.length) {
+      for (const sg of caveData.stalagmites) {
+        const approxY = getCaveFloorYAtWorld(caveData, sg.x, sg.z);
+        const sy = sampleMeshFloorY(sg.x, sg.z, approxY, sg.rad * 0.65, 0.06);
+        const spire = createDripstoneSpireMesh(sg.rad, sg.h, false);
+        spire.position.set(sg.x, sy, sg.z);
+        rootGroup.add(spire);
+        stalagmites.push({ ...sg, y: sy, mesh: spire });
+      }
     }
 
-    const chests = [];
-    for (const ch of caveData.chests) {
-      const alreadyOpened = gameState.isChestOpened(tierNum, ch.ix, ch.iz);
-      const approxY = getCaveFloorYAtWorld(caveData, ch.world.x, ch.world.z);
-      ch.world.y = sampleMeshFloorY(ch.world.x, ch.world.z, approxY, 0.35, 0.02);
-      const mesh = createTreasureChestMesh(alreadyOpened);
-      mesh.position.set(ch.world.x, ch.world.y, ch.world.z);
-      rootGroup.add(mesh);
-      const chestObj = {
-        tier: tierNum,
-        ix: ch.ix,
-        iz: ch.iz,
-        pos: new THREE.Vector3(ch.world.x, ch.world.y + 0.3, ch.world.z),
-        mesh,
-        opened: alreadyOpened,
-      };
-      this._registerInteractable(
-        mesh,
-        'chest',
-        alreadyOpened ? 'Rương Kho Báu (Đã Mở)' : 'Rương Kho Báu Di Tích',
-        alreadyOpened ? 'Đã nhận kho báu' : 'Mở Rương Kho Báu',
-        { chestObj }
-      );
-      chests.push(chestObj);
+    // Frozen falling Icicles (heat from lit Oil Lantern -> melts & drops on player for 20 HP)
+    const icicles = [];
+    if (tierKey === 'frozen' && caveData.icicles?.length) {
+      for (const ic of caveData.icicles) {
+        const mesh = createIcicleMesh(ic.rad, ic.len);
+        mesh.position.set(ic.x, ic.y, ic.z);
+        rootGroup.add(mesh);
+        icicles.push({
+          mesh,
+          basePos: new THREE.Vector3(ic.x, ic.y, ic.z),
+          pos: mesh.position,
+          floorY: ic.floorY,
+          len: ic.len,
+          rad: ic.rad,
+          heat: 0,
+          state: 'hanging',
+          fallVel: 0,
+          shatterTimer: 0,
+          hitPlayer: false,
+        });
+      }
     }
+
+    // Deep Dark acoustic Sculk crystal spots (dark by default, glow cyan when step pulse sweeps over)
+    const sculkMeshes = [];
+    if (tierKey === 'deep_dark' && caveData.sculkSpots?.length) {
+      const sculkGeo = new THREE.OctahedronGeometry(0.18, 0);
+      for (const sp of caveData.sculkSpots) {
+        const mat = flatMat('#083344', {
+          roughness: 0.28,
+          metalness: 0.45,
+          emissive: '#06B6D4',
+          emissiveIntensity: 0.02,
+        });
+        const m = new THREE.Mesh(sculkGeo, mat);
+        const approxY = getCaveFloorYAtWorld(caveData, sp.x, sp.z);
+        const wy = sampleMeshFloorY(sp.x, sp.z, approxY, 0.1, 0.02);
+        m.position.set(sp.x, wy + sp.size * 0.25, sp.z);
+        m.scale.set(sp.size * 5.2, sp.size * 3.8, sp.size * 5.2);
+        m.rotation.y = Math.random() * Math.PI * 2;
+        rootGroup.add(m);
+        sculkMeshes.push({ mesh: m, mat, pos: m.position, glow: 0.02 });
+      }
+    }
+
+    const tierHash = typeof tierKey === 'string'
+      ? tierKey.split('').reduce((a, ch) => a + ch.charCodeAt(0), 17)
+      : tierNum * 13;
 
     const rocks = [];
     caveData.oreSpots.forEach((spot, idx) => {
       spot.y = sampleMeshFloorY(spot.x, spot.z, spot.y, 0.72, 0.08);
-      const group = createRockMesh(tierCfg, idx + tierNum * 13);
+      const group = createRockMesh(tierCfg, idx + tierHash);
       group.position.set(spot.x, spot.y, spot.z);
       rootGroup.add(group);
       const rockObj = {
@@ -1350,7 +1463,7 @@ export class GameWorld {
         ix: spot.ix,
         iz: spot.iz,
         group,
-        tier: tierNum,
+        tier: tierKey,
         hp: tierCfg.rockHp,
         maxHp: tierCfg.rockHp,
         alive: true,
@@ -1367,17 +1480,19 @@ export class GameWorld {
     });
 
     const tierState = {
-      tier: tierNum,
+      tier: tierKey,
       caveData,
       rootGroup,
       voxelGroup,
       lavaMesh,
       rocks,
-      chests,
+      stalagmites,
+      icicles,
+      sculkMeshes,
       glowsticks: [],
       droppedPickups: [],
     };
-    this.tierStates.set(tierNum, tierState);
+    this.tierStates.set(tierKey, tierState);
     return tierState;
   }
 
@@ -1428,6 +1543,7 @@ export class GameWorld {
       this.mineContainer.remove(this.mineContainer.children[0]);
     }
     this.rocks = [];
+    this._clearSculkPulses();
 
     for (const pl of this.glowLightPool) {
       pl.visible = false;
@@ -1438,36 +1554,86 @@ export class GameWorld {
       fl.intensity = 0;
     }
 
-    this.scene.background = new THREE.Color('#130F0C');
-    this.scene.fog = new THREE.FogExp2('#130F0C', 0.008);
-    this.scene.environmentIntensity = 0.72;
-    this.ambientLight.intensity = 0.44;
-    this.hemiLight.intensity = 0.48;
-    this.dirLight.intensity = 0.72;
-    this.fillDir.intensity = 0.28;
-    for (const wl of this.workshopLights) {
-      wl.light.intensity = wl.base;
-    }
+    this.applyTimeOfDayLighting(gameState.isNight());
     this.setElevatorDoors(1, 0);
     this.refreshElevatorConsole(null);
   }
 
-  _applyCaveLighting(tierNum) {
-    const cfg = MINE_TIERS[tierNum - 1] || MINE_TIERS[0];
+  applyTimeOfDayLighting(isNight) {
+    this.isNightTime = Boolean(isNight);
+    if (this.inMine) {
+      this._applyCaveLighting(this.activeTier);
+      return;
+    }
+
+    if (this.isNightTime) {
+      this.scene.background = new THREE.Color('#070504');
+      this.scene.fog = new THREE.FogExp2('#070504', 0.016);
+      this.scene.environmentIntensity = 0.28;
+      this.ambientLight.intensity = 0.14;
+      this.hemiLight.intensity = 0.16;
+      this.dirLight.intensity = 0.22;
+      this.fillDir.intensity = 0.09;
+      for (const wl of this.workshopLights) {
+        if (wl.light === this.forgeLight) {
+          wl.light.intensity = wl.base * 1.08;
+        } else {
+          wl.light.intensity = wl.base * 0.44;
+        }
+      }
+    } else {
+      this.scene.background = new THREE.Color('#130F0C');
+      this.scene.fog = new THREE.FogExp2('#130F0C', 0.008);
+      this.scene.environmentIntensity = 0.72;
+      this.ambientLight.intensity = 0.44;
+      this.hemiLight.intensity = 0.48;
+      this.dirLight.intensity = 0.72;
+      this.fillDir.intensity = 0.28;
+      for (const wl of this.workshopLights) {
+        wl.light.intensity = wl.base;
+      }
+    }
+  }
+
+  _applyCaveLighting(tierKey) {
+    const cfg = getTierConfig(tierKey);
+    const isNight = this.isNightTime;
+    const isPitchDark = tierKey === 'deep_dark';
+    const nightMul = isNight && !isPitchDark ? 0.56 : 1.0;
+
     this.scene.background = new THREE.Color(cfg.ambientColor);
-    this.scene.fog = new THREE.FogExp2(cfg.ambientColor, cfg.fogDensity ?? 0.025);
-    this.scene.environmentIntensity = tierNum === 1 ? 0.32 : tierNum === 2 ? 0.24 : 0.14;
+    this.scene.fog = new THREE.FogExp2(
+      cfg.ambientColor,
+      (cfg.fogDensity ?? 0.025) * (isNight && !isPitchDark ? 1.18 : 1.0)
+    );
+    const envBase = cfg.envIntensity ?? (tierKey === 1 ? 0.24 : tierKey === 2 ? 0.08 : 0.03);
+    this.scene.environmentIntensity = envBase * nightMul;
 
-    this.ambientLight.intensity = cfg.ambientIntensity ?? 0.22;
-    this.hemiLight.intensity = cfg.hemiIntensity ?? 0.24;
-    this.hemiLight.color.set(cfg.lightColor);
+    this.ambientLight.intensity = (cfg.ambientIntensity ?? 0.16) * nightMul;
+    this.hemiLight.intensity = (cfg.hemiIntensity ?? 0.18) * nightMul;
+    this.hemiLight.color.set(cfg.lightColor || '#CBD5E1');
 
-    const deepScale = tierNum === 1 ? 0.24 : tierNum === 2 ? 0.14 : tierNum === 3 ? 0.06 : 0.015;
-    this.dirLight.intensity = 0.82 * deepScale;
-    this.fillDir.intensity = 0.32 * deepScale;
+    const deepScale =
+      tierKey === 'deep_dark'
+        ? 0
+        : tierKey === 'dripstone'
+          ? 0.08
+          : tierKey === 'frozen'
+            ? 0.14
+            : tierKey === 'sulfur'
+              ? 0.1
+              : tierKey === 1
+                ? 0.2
+                : tierKey === 2
+                  ? 0.04
+                  : tierKey === 3
+                    ? 0.015
+                    : 0.008;
+    this.dirLight.intensity = 0.82 * deepScale * nightMul;
+    this.fillDir.intensity = 0.32 * deepScale * nightMul;
 
     for (const wl of this.workshopLights) {
-      wl.light.intensity = tierNum >= 4 ? 0.2 : wl.base * 0.25;
+      wl.light.intensity = tierKey === 1 ? wl.base * 0.22 : 0.16;
     }
   }
 
@@ -1597,6 +1763,24 @@ export class GameWorld {
             z += (dz / d) * push;
           }
         }
+
+        // Physical collision cylinders for Dripstone floor Stalagmites
+        const activeTs = this.getActiveTierState();
+        if (activeTs?.stalagmites?.length) {
+          for (const sg of activeTs.stalagmites) {
+            if (currentFeetY >= sg.y + sg.h + 0.1) continue;
+            const dx = x - sg.x;
+            const dz = z - sg.z;
+            const minDist = sg.rad + r;
+            const dSq = dx * dx + dz * dz;
+            if (dSq > 0.0001 && dSq < minDist * minDist) {
+              const d = Math.sqrt(dSq);
+              const push = minDist - d;
+              x += (dx / d) * push;
+              z += (dz / d) * push;
+            }
+          }
+        }
       }
     }
 
@@ -1611,6 +1795,54 @@ export class GameWorld {
     if (!this.inMine) return false;
     const cave = this.getActiveCaveData();
     return isLavaAtWorld(cave, wx, wz, playerFeetY);
+  }
+
+  isPlayerTouchingSulfur(wx, wz, playerFeetY = null) {
+    if (!this.inMine) return false;
+    const cave = this.getActiveCaveData();
+    return isSulfurAcidAtWorld(cave, wx, wz, playerFeetY);
+  }
+
+  _clearSculkPulses() {
+    for (const p of this.sculkPulses) {
+      if (p.mesh?.parent) p.mesh.parent.remove(p.mesh);
+      p.mesh?.geometry?.dispose();
+      p.mesh?.material?.dispose();
+    }
+    this.sculkPulses = [];
+  }
+
+  spawnSculkPulse(wx, wy, wz, strength = 1.0) {
+    if (!this.inMine || this.activeTier !== 'deep_dark') return;
+    if (this.sculkPulses.length >= 6) {
+      const oldest = this.sculkPulses.shift();
+      if (oldest.mesh?.parent) oldest.mesh.parent.remove(oldest.mesh);
+      oldest.mesh?.geometry?.dispose();
+      oldest.mesh?.material?.dispose();
+    }
+    const geo = new THREE.RingGeometry(0.18, 0.36, 28);
+    const mat = new THREE.MeshBasicMaterial({
+      color: '#22D3EE',
+      transparent: true,
+      opacity: 0.92,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.rotation.x = -Math.PI / 2;
+    const ringY = (Number.isFinite(wy) ? wy : this.getGroundY(wx, wz)) + 0.08;
+    mesh.position.set(wx, ringY, wz);
+    this.scene.add(mesh);
+
+    this.sculkPulses.push({
+      mesh,
+      pos: new THREE.Vector3(wx, ringY + 0.35, wz),
+      age: 0,
+      maxAge: 1.35,
+      maxRadius: 7.5 * strength,
+      strength,
+    });
   }
 
   spawnGlowstickInWorld(origin, velocity, planted = false) {
@@ -1631,25 +1863,6 @@ export class GameWorld {
       vel: velocity ? velocity.clone() : new THREE.Vector3(),
       settled: planted,
     });
-  }
-
-  openChest(chestObj) {
-    if (!chestObj || chestObj.opened) return null;
-    const reward = gameState.claimTreasureChest(chestObj.tier, chestObj.ix, chestObj.iz);
-    if (!reward) return null;
-    chestObj.opened = true;
-    const pivot = chestObj.mesh.userData.lidPivot;
-    if (pivot) {
-      pivot.rotation.x = -Math.PI * 0.42;
-    }
-    chestObj.mesh.traverse((o) => {
-      if (o.isMesh && o.userData.interactable) {
-        o.userData.interactable.label = 'Rương Kho Báu (Đã Mở)';
-        o.userData.interactable.actionText = 'Đã nhận kho báu';
-      }
-    });
-    this.spawnHitParticles(chestObj.pos.clone().add(new THREE.Vector3(0, 0.4, 0)), '#FBBF24', 18);
-    return reward;
   }
 
   refreshDebtSign() {
@@ -1847,7 +2060,7 @@ export class GameWorld {
     if (!rock || !rock.alive) return { broken: false, drops: [] };
     rock.hp = Math.max(0, rock.hp - amount);
     rock.shakeTime = 0.22;
-    const tierCfg = MINE_TIERS[rock.tier - 1] || MINE_TIERS[0];
+    const tierCfg = getTierConfig(rock.tier);
     this.spawnHitParticles(hitPoint || rock.basePos.clone().add(new THREE.Vector3(0, 0.8, 0)), tierCfg.crystalColor, 6);
 
     // Progressive asymmetric rock deformation + detaching broken rock/crystal shards
@@ -2467,7 +2680,7 @@ export class GameWorld {
         } else {
           r.respawnTimer -= dt;
           if (r.respawnTimer <= 0) {
-            const tierCfg = MINE_TIERS[r.tier - 1] || MINE_TIERS[0];
+            const tierCfg = getTierConfig(r.tier);
             r.hp = tierCfg.rockHp;
             r.maxHp = tierCfg.rockHp;
             r.alive = true;
@@ -2508,9 +2721,12 @@ export class GameWorld {
       }
     }
 
+    let icicleDamage = 0;
+
     if (this.inMine && playerPos) {
       const ts = this.getActiveTierState();
       if (ts) {
+        // 1. Pooled Glowsticks & Dropped Lanterns
         const lightEmitters = ts.glowsticks.map((g) => ({
           pos: g.pos,
           color: '#22D3EE',
@@ -2542,13 +2758,160 @@ export class GameWorld {
         }
 
         const featureSpots = [];
-        for (const geo of ts.caveData.geodes) {
+
+        // 2. Deep Dark: Acoustic Cyan Pulse Rings & Sculk Luminescence
+        for (let i = this.sculkPulses.length - 1; i >= 0; i--) {
+          const sp = this.sculkPulses[i];
+          sp.age += dt;
+          if (sp.age >= sp.maxAge) {
+            if (sp.mesh.parent) sp.mesh.parent.remove(sp.mesh);
+            sp.mesh.geometry.dispose();
+            sp.mesh.material.dispose();
+            this.sculkPulses.splice(i, 1);
+            continue;
+          }
+          const tNorm = sp.age / sp.maxAge;
+          const rCur = 0.6 + tNorm * sp.maxRadius;
+          sp.mesh.scale.setScalar(rCur / 0.34);
+          sp.mesh.material.opacity = (1 - tNorm) * 0.85 * sp.strength;
           featureSpots.push({
-            pos: new THREE.Vector3(geo.world.x, geo.world.y + 1.4, geo.world.z),
-            color: '#C084FC',
-            baseInt: 9.0,
+            pos: sp.pos,
+            color: '#22D3EE',
+            baseInt: (1 - tNorm) * 14.5 * sp.strength,
           });
         }
+        if (ts.sculkMeshes?.length) {
+          for (let i = 0; i < ts.sculkMeshes.length; i++) {
+            const sc = ts.sculkMeshes[i];
+            let targetGlow = 0.02;
+            for (let j = 0; j < this.sculkPulses.length; j++) {
+              const p = this.sculkPulses[j];
+              const ringR = 0.6 + (p.age / p.maxAge) * p.maxRadius;
+              const d = Math.hypot(sc.pos.x - p.pos.x, sc.pos.z - p.pos.z);
+              if (Math.abs(d - ringR) < 2.2) {
+                const wave = 1 - Math.abs(d - ringR) / 2.2;
+                targetGlow = Math.max(targetGlow, 0.95 * wave * (1 - p.age / p.maxAge));
+              }
+            }
+            sc.glow = THREE.MathUtils.lerp(sc.glow, targetGlow, Math.min(1, dt * 12));
+            sc.mat.emissiveIntensity = sc.glow;
+          }
+        }
+
+        // 3. Frozen Tier: Heating & Falling Icicles (heat: 0 -> 20 triggers fall; 20 HP impact)
+        if (this.activeTier === 'frozen' && ts.icicles?.length) {
+          const playerFeetY = this.getGroundY(playerPos.x, playerPos.z);
+          for (let i = 0; i < ts.icicles.length; i++) {
+            const ic = ts.icicles[i];
+            if (ic.state === 'hanging') {
+              let heatRate = 0;
+              const dPlayer = ic.basePos.distanceTo(playerPos);
+              if (lightContext?.hasLanternLight && dPlayer <= 9.5) {
+                heatRate = 5.0 + Math.max(0, 1 - dPlayer / 9.5) * 9.0;
+              }
+              for (let j = 0; j < ts.droppedPickups.length; j++) {
+                const dp = ts.droppedPickups[j];
+                if (dp.kind === 'consumable' && dp.consumableId === 'lantern') {
+                  const dl = ic.basePos.distanceTo(dp.pos);
+                  if (dl <= 7.0) {
+                    heatRate = Math.max(heatRate, 6.5 * (1 - dl / 7.0) + 2.5);
+                  }
+                }
+              }
+              if (heatRate > 0) {
+                ic.heat = Math.min(20, ic.heat + heatRate * dt);
+              } else {
+                ic.heat = Math.max(0, ic.heat - 1.4 * dt);
+              }
+
+              const iceMat = ic.mesh.userData.iceMat;
+              if (iceMat) {
+                iceMat.emissiveIntensity = 0.06 + (ic.heat / 20) * 0.45;
+              }
+              if (ic.heat > 5) {
+                const wob = ((ic.heat - 5) / 15) * 0.028;
+                ic.pos.x = ic.basePos.x + Math.sin(elapsed * 32 + i) * wob;
+                ic.pos.z = ic.basePos.z + Math.cos(elapsed * 29 + i) * wob;
+              } else {
+                ic.pos.copy(ic.basePos);
+              }
+
+              if (ic.heat >= 20) {
+                ic.state = 'falling';
+                ic.fallVel = -1.2;
+                ic.hitPlayer = false;
+                if (dPlayer < 16) sound.playIceCrack();
+              }
+            } else if (ic.state === 'falling') {
+              ic.fallVel -= 19.5 * dt;
+              ic.pos.y += ic.fallVel * dt;
+              const horizD = Math.hypot(ic.pos.x - playerPos.x, ic.pos.z - playerPos.z);
+              const tipY = ic.pos.y - ic.len;
+              const topY = ic.pos.y;
+              if (!ic.hitPlayer && horizD <= 0.8 && tipY <= playerPos.y + 0.15 && topY >= playerFeetY) {
+                ic.hitPlayer = true;
+                icicleDamage += 20;
+                sound.playIceCrack();
+                this.spawnHitParticles(ic.pos.clone(), '#BAE6FD', 14);
+              }
+              if (tipY <= ic.floorY + 0.1) {
+                ic.state = 'shattered';
+                ic.mesh.visible = false;
+                ic.shatterTimer = 35.0;
+                this.spawnHitParticles(new THREE.Vector3(ic.pos.x, ic.floorY + 0.16, ic.pos.z), '#E0F2FE', 10);
+              }
+            } else if (ic.state === 'shattered') {
+              ic.shatterTimer -= dt;
+              if (ic.shatterTimer <= 0) {
+                ic.state = 'hanging';
+                ic.heat = 0;
+                ic.hitPlayer = false;
+                ic.pos.copy(ic.basePos);
+                ic.mesh.visible = true;
+              }
+            }
+          }
+        }
+
+        // 4. Sulfur Tier: Bubbling Acid Vents & Fume Glow
+        if (this.activeTier === 'sulfur' && ts.caveData.sulfurCells?.size > 0) {
+          this.sulfurBubbleTimer -= dt;
+          let bestAcid = null;
+          let bestDist = Infinity;
+          for (const key of ts.caveData.sulfurCells) {
+            const [lx, lz] = key.split(',').map(Number);
+            const wx = ORIGIN_X + (lx + 0.5) * VOXEL_SIZE;
+            const wz = ORIGIN_Z + (lz + 0.5) * VOXEL_SIZE;
+            const d = (wx - playerPos.x) ** 2 + (wz - playerPos.z) ** 2;
+            if (d < bestDist) {
+              bestDist = d;
+              bestAcid = { wx, wz };
+            }
+          }
+          if (bestAcid && bestDist < 420) {
+            const ay = getCaveFloorYAtWorld(ts.caveData, bestAcid.wx, bestAcid.wz);
+            featureSpots.push({
+              pos: new THREE.Vector3(bestAcid.wx, ay + 1.0, bestAcid.wz),
+              color: '#BEF264',
+              baseInt: 5.5 + Math.sin(elapsed * 4.5) * 1.4,
+            });
+            if (this.sulfurBubbleTimer <= 0) {
+              this.sulfurBubbleTimer = 0.24;
+              this.spawnHitParticles(
+                new THREE.Vector3(
+                  bestAcid.wx + (Math.random() - 0.5) * 1.8,
+                  ay + 0.12,
+                  bestAcid.wz + (Math.random() - 0.5) * 1.8
+                ),
+                '#D9F99D',
+                2
+              );
+              if (bestDist < 49) sound.playSulfurBubble();
+            }
+          }
+        }
+
+        // 5. Tier 5 Lava Halo Lights
         if (ts.caveData.tier === 5 && ts.caveData.lavaCells.size > 0) {
           let bestKey = null;
           let bestD = Infinity;
@@ -2571,6 +2934,7 @@ export class GameWorld {
             });
           }
         }
+
         featureSpots.sort((a, b) => a.pos.distanceToSquared(playerPos) - b.pos.distanceToSquared(playerPos));
         for (let i = 0; i < this.featureLightPool.length; i++) {
           const fl = this.featureLightPool[i];
@@ -2602,5 +2966,7 @@ export class GameWorld {
       const fade = 1 - p.life / p.maxLife;
       p.mesh.scale.setScalar(fade);
     }
+
+    return { icicleDamage };
   }
 }

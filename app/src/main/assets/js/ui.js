@@ -1,5 +1,15 @@
 import { sound } from './audio.js';
-import { EXPLORATION_SHOP, MINE_TIERS, ORES, ORE_MAP, RARITIES, UPGRADE_DEFS } from './data.js';
+import {
+  EXPLORATION_SHOP,
+  MINE_TIERS,
+  ORES,
+  ORE_MAP,
+  RARITIES,
+  SPECIAL_TIERS,
+  SPECIAL_TIER_MAP,
+  UPGRADE_DEFS,
+  getTierConfig,
+} from './data.js';
 import { hydrateSvgSlots, svgIcon } from './icons.js';
 import { gameState } from './state.js';
 import { renderCaveMinimap } from './voxel_cave.js';
@@ -103,8 +113,26 @@ export class GameUI {
     this.genericBody = document.getElementById('generic-modal-body');
 
     this.settingsModal = document.getElementById('settings-modal');
+    this.timePill = document.getElementById('hud-time-pill');
+    this.timeIcon = document.getElementById('hud-time-icon');
+    this.dayText = document.getElementById('hud-day-text');
+    this.clockText = document.getElementById('hud-clock-text');
+    this.deadlineText = document.getElementById('hud-deadline-text');
+    this.dizzyOverlay = document.getElementById('dizzy-overlay');
+    this.dizzyTimerText = document.getElementById('dizzy-timer-text');
+    this.sleepOverlay = document.getElementById('sleep-fade-overlay');
+    this.sleepMsg = document.getElementById('sleep-fade-msg');
+    this.bankruptOverlay = document.getElementById('bankrupt-gameover-overlay');
+    this.bankruptDetail = document.getElementById('bankrupt-detail');
+    this.bankruptStats = document.getElementById('bankrupt-stats');
+    this.bankruptNewBtn = document.getElementById('btn-bankrupt-newgame');
+    this.bankruptMenuBtn = document.getElementById('btn-bankrupt-menu');
+
     this.menuController = null;
     this.activeModalName = null;
+    this.isSleeping = false;
+    this._lastTimeHudKey = '';
+    this._lastTimeIsNight = null;
     this.toastTimer = null;
     this.dangerTimer = null;
     this.lastDangerSoundMs = 0;
@@ -112,6 +140,7 @@ export class GameUI {
     hydrateSvgSlots(document);
     this._bindButtons();
     this.refreshHUD();
+    this.updateTimeHUD();
     gameState.subscribe(() => this.refreshHUD());
   }
 
@@ -160,10 +189,13 @@ export class GameUI {
     this.closeAllModals(true);
     if (!this.deathOverlay) return;
     if (this.deathCauseSub) {
-      this.deathCauseSub.textContent =
-        cause === 'oxygen'
-          ? 'Bóng tối hầm sâu và cơn ngạt thở đã cướp đi sinh mạng của bạn.'
-          : 'Ngọn lửa dung nham thiêu rụi sinh mạng thợ rèn của bạn.';
+      if (cause === 'oxygen') {
+        this.deathCauseSub.textContent = 'Bóng tối hầm sâu và cơn ngạt thở đã cướp đi sinh mạng của bạn.';
+      } else if (cause === 'icicle') {
+        this.deathCauseSub.textContent = 'Nhũ băng tan rơi từ trần hang đã giáng trúng đầu bạn.';
+      } else {
+        this.deathCauseSub.textContent = 'Ngọn lửa dung nham thiêu rụi sinh mạng thợ rèn của bạn.';
+      }
     }
     this.deathOverlay.classList.remove('hidden');
     requestAnimationFrame(() => {
@@ -177,6 +209,160 @@ export class GameUI {
     this.deathOverlay.classList.add('hidden');
   }
 
+  showBankruptGameOver() {
+    this.closeAllModals(true);
+    this.hideDeathOverlay();
+    this.updateDizzyHUD(0);
+    if (!this.bankruptOverlay) return;
+    const st = gameState.state;
+    const ms = gameState.getCurrentDebtMilestone();
+    if (this.bankruptDetail) {
+      this.bankruptDetail.textContent = `Bạn đã bước sang Ngày ${st.dayNumber} (vượt quá Hạn Ngày ${st.debtDeadlineDay}) khi vẫn còn nợ ${st.debtRemaining.toLocaleString()} G cho ${ms.title}. Ông Chủ Nợ đã niêm phong Xưởng Rèn!`;
+    }
+    if (this.bankruptStats) {
+      this.bankruptStats.textContent = `Ngày trụ được: ${st.dayNumber} • Đã trả tổng: ${st.totalDebtPaid.toLocaleString()} G • Đồ đã rèn: ${st.lifetimeStats?.itemsForged || 0}`;
+    }
+    this.bankruptOverlay.classList.remove('hidden');
+    this.controller.setModalOpen(true);
+    sound.playHorrorStinger?.();
+  }
+
+  hideBankruptGameOver() {
+    if (!this.bankruptOverlay) return;
+    this.bankruptOverlay.classList.add('hidden');
+    this.controller.setModalOpen(false);
+  }
+
+  updateTimeHUD() {
+    if (!this.timePill) return;
+    const info = gameState.getTimePhaseInfo();
+    const debtRem = gameState.state.debtRemaining || 0;
+    const isUrgent = debtRem > 0 && info.dayNumber >= info.debtDeadlineDay;
+    const key = `${info.dayNumber}|${info.isNight ? 1 : 0}|${info.clockText}|${info.countdownText}|${info.debtDeadlineDay}|${isUrgent ? 1 : 0}|${info.specialOpen ? 1 : 0}|${debtRem > 0 ? 1 : 0}`;
+    if (key === this._lastTimeHudKey) return;
+    this._lastTimeHudKey = key;
+
+    if (this._lastTimeIsNight !== info.isNight) {
+      this._lastTimeIsNight = info.isNight;
+      if (this.timeIcon) {
+        this.timeIcon.innerHTML = svgIcon(info.isNight ? 'moon' : 'sun');
+      }
+      this.timePill.classList.toggle('is-night', info.isNight);
+    }
+    this.timePill.classList.toggle('urgent', isUrgent);
+    this.timePill.classList.toggle('special-open', Boolean(info.specialOpen));
+
+    if (this.dayText) {
+      this.dayText.textContent = info.specialOpen ? `Ngày ${info.dayNumber} (ĐB)` : `Ngày ${info.dayNumber}`;
+    }
+    if (this.clockText) {
+      this.clockText.textContent = `${info.clockText} (${info.countdownText})`;
+    }
+    if (this.deadlineText) {
+      this.deadlineText.textContent = debtRem > 0 ? `Hạn: N${info.debtDeadlineDay}` : 'Đủ nợ';
+    }
+  }
+
+  updateDizzyHUD(remSec) {
+    if (!this.dizzyOverlay) return;
+    const rem = Math.max(0, Number(remSec) || 0);
+    if (rem <= 0.05) {
+      this.dizzyOverlay.classList.add('hidden');
+      return;
+    }
+    this.dizzyOverlay.classList.remove('hidden');
+    if (this.dizzyTimerText) {
+      this.dizzyTimerText.textContent = `CHÓNG MẶT ${rem.toFixed(1)}s`;
+    }
+  }
+
+  handleDayRolloverEffects(ev) {
+    if (!ev) return;
+    this.world.applyTimeOfDayLighting(gameState.isNight());
+    this.world.refreshElevatorConsole(this.controller.position);
+    this.world.refreshDebtSign();
+
+    if (this.world.inMine && typeof this.world.activeTier === 'string' && !gameState.isSpecialTierOpenToday()) {
+      this.world.exitToWorkshop();
+      this.controller.refillOxygen();
+      this.controller.position.set(0, 1.65, 3.6);
+      this.controller.yaw = 0;
+      this.controller.refreshLeftHandViewmodel();
+      this.world.refreshElevatorConsole(this.controller.position);
+      this.showToast(`${svgIcon('elevator')} Hết ngày đặc biệt! Thang máy đã tự động đưa bạn về Xưởng Rèn.`, '#F59E0B');
+    }
+
+    this.refreshHUD();
+    this.updateTimeHUD();
+
+    if (ev.gameOver) {
+      this.showBankruptGameOver();
+      return;
+    }
+    if (ev.debtExtended) {
+      this.triggerDangerAlert(
+        `QUÁ HẠN NỢ! Đã trả >= 50% — Ông Chủ Nợ gia hạn THÊM 1 NGÀY (Hạn mới: Ngày ${ev.newDeadlineDay})!`,
+        'warn',
+        3400
+      );
+      this.showToast(`${svgIcon('debt')} Cơ hội cuối! Hãy trả hết nợ trước hết Ngày ${ev.newDeadlineDay}!`, '#FBBF24');
+    }
+    if (ev.specialOpened) {
+      this.showToast(
+        `${svgIcon(ev.specialOpened.tier)} MỞ CỬA MIỄN PHÍ HÔM NAY: ${ev.specialOpened.name}!`,
+        '#22D3EE'
+      );
+    } else if (ev.specialClosed) {
+      this.showToast('Tầng Đặc Biệt đã khép lại khi sang ngày mới.', '#F59E0B');
+    }
+  }
+
+  performBedSleep() {
+    if (this.isSleeping || this.isElevatorTraveling || this.controller?.deadState?.active) return;
+    this.closeAllModals(true);
+    this.isSleeping = true;
+    this.controller.setModalOpen(true);
+    sound.playBedSleep?.();
+
+    if (this.sleepMsg) {
+      this.sleepMsg.textContent = 'Đang nghỉ ngơi trên Giường Thợ Rèn...';
+    }
+    if (this.sleepOverlay) {
+      this.sleepOverlay.classList.remove('hidden');
+      requestAnimationFrame(() => this.sleepOverlay?.classList.add('visible'));
+    }
+
+    setTimeout(() => {
+      const res = gameState.sleepInBed();
+      if (res.ok) {
+        this.controller.resetVitals(res.newHp);
+        if (this.sleepMsg) {
+          this.sleepMsg.textContent = `Bình minh Ngày ${gameState.state.dayNumber} • 06:00 sáng${res.healed > 0 ? ` (+${res.healed} HP)` : ''}`;
+        }
+      }
+
+      setTimeout(() => {
+        if (this.sleepOverlay) {
+          this.sleepOverlay.classList.remove('visible');
+        }
+        setTimeout(() => {
+          this.sleepOverlay?.classList.add('hidden');
+          this.isSleeping = false;
+          this.controller.setModalOpen(false);
+          if (res.ok) {
+            this.handleDayRolloverEffects(res);
+            if (!res.gameOver && !res.debtExtended && !res.specialOpened) {
+              this.showToast(
+                `${svgIcon('sun')} Chào buổi sáng Ngày ${gameState.state.dayNumber}! ${res.healed > 0 ? `Hồi +${res.healed} HP!` : 'Tràn đầy sinh lực!'}`,
+                '#34D399'
+              );
+            }
+          }
+        }, 420);
+      }, 520);
+    }, 480);
+  }
+
   resetWorldAfterDataChange(isFullReset = false) {
     if (this.world.inMine) {
       this.world.exitToWorkshop();
@@ -186,29 +372,55 @@ export class GameUI {
     if (isFullReset) {
       gameState.resetAll();
     }
+    this.hideBankruptGameOver();
+    this.hideDeathOverlay();
+    this.updateDizzyHUD(0);
     this.world.resetForNewSeed();
     this.world.refreshDebtSign();
     this.world.refreshAllWallRacks();
     this.world.applyMineTierVisuals(1);
+    this.world.applyTimeOfDayLighting(gameState.isNight());
     this.controller.resetVitals(isFullReset ? 100 : null);
     this.controller.refreshViewmodel();
     this.controller.refreshLeftHandViewmodel();
     this.onFovChange?.(gameState.state.settings.fov);
     this.refreshHUD();
+    this.updateTimeHUD();
+  }
+
+  _bindActionTap(el, handler) {
+    if (!el) return;
+    el.addEventListener(
+      'touchstart',
+      (e) => {
+        if (this.menuController?.isEditingHud) return;
+        e.preventDefault();
+        e.stopPropagation();
+        el.dataset.lastTouchMs = String(performance.now());
+        el.classList.add('pressed');
+        handler(e);
+      },
+      { passive: false }
+    );
+    const release = () => el.classList.remove('pressed');
+    el.addEventListener('touchend', release, { passive: true });
+    el.addEventListener('touchcancel', release, { passive: true });
+    el.addEventListener('mousedown', () => el.classList.add('pressed'));
+    el.addEventListener('mouseup', release);
+    el.addEventListener('mouseleave', release);
+    el.addEventListener('click', (e) => {
+      if (this.menuController?.isEditingHud) return;
+      const last = Number(el.dataset.lastTouchMs || 0);
+      if (performance.now() - last < 450) {
+        e.preventDefault();
+        return;
+      }
+      handler(e);
+    });
   }
 
   _bindButtons() {
-    document.querySelectorAll('.act-btn, .hud-btn').forEach((btn) => {
-      const down = () => btn.classList.add('pressed');
-      const up = () => btn.classList.remove('pressed');
-      btn.addEventListener('pointerdown', down);
-      btn.addEventListener('pointerup', up);
-      btn.addEventListener('pointercancel', up);
-      btn.addEventListener('pointerleave', up);
-    });
-
-    this.bagBtn?.addEventListener('click', () => {
-      if (this.menuController?.isEditingHud) return;
+    this._bindActionTap(this.bagBtn, () => {
       if (gameState.isHoldingStowableItem()) {
         const res = gameState.storeHeldToBag();
         if (res.ok) {
@@ -222,8 +434,7 @@ export class GameUI {
       }
       this.openInventory();
     });
-    document.getElementById('btn-open-settings')?.addEventListener('click', () => {
-      if (this.menuController?.isEditingHud) return;
+    this._bindActionTap(document.getElementById('btn-open-settings'), () => {
       this.openSettings();
     });
     document.getElementById('hud-mp-badge')?.addEventListener('click', () => {
@@ -234,28 +445,21 @@ export class GameUI {
     document.getElementById('btn-close-enhance')?.addEventListener('click', () => this.forgeUI.closeEnhance());
     document.getElementById('btn-close-settings')?.addEventListener('click', () => this.closeAllModals());
 
-    const mineBtn = document.getElementById('btn-mine');
-    mineBtn?.addEventListener('pointerdown', (e) => {
-      if (this.menuController?.isEditingHud) return;
-      e.preventDefault();
+    this._bindActionTap(document.getElementById('btn-mine'), () => {
       this.controller.triggerPrimaryAction();
     });
 
-    this.sprintBtn?.addEventListener('click', () => {
-      if (this.menuController?.isEditingHud) return;
+    this._bindActionTap(this.sprintBtn, () => {
       this.controller.setSprinting(!this.controller.sprinting);
       sound.playUiSelect();
     });
 
-    this.crouchBtn?.addEventListener('click', () => {
-      if (this.menuController?.isEditingHud) return;
+    this._bindActionTap(this.crouchBtn, () => {
       this.controller.toggleCrouch();
       sound.playUiSelect();
     });
 
-    this.jumpBtn?.addEventListener('pointerdown', (e) => {
-      if (this.menuController?.isEditingHud) return;
-      e.preventDefault();
+    this._bindActionTap(this.jumpBtn, () => {
       this.controller.triggerJump();
     });
 
@@ -283,19 +487,29 @@ export class GameUI {
       this.controller.setMainMenuActive(true);
     });
 
-    this.interactBtn?.addEventListener('click', () => {
-      if (this.menuController?.isEditingHud) return;
+    this.bankruptNewBtn?.addEventListener('click', () => {
+      sound.playUiSelect();
+      this.resetWorldAfterDataChange(true);
+      this.showToast(`${svgIcon('flame')} Bắt đầu lại hành trình Thợ Rèn mới!`, '#FBBF24');
+    });
+
+    this.bankruptMenuBtn?.addEventListener('click', () => {
+      sound.playUiSelect();
+      this.resetWorldAfterDataChange(true);
+      this.menuController?.openMainMenu();
+      this.controller.setMainMenuActive(true);
+    });
+
+    this._bindActionTap(this.interactBtn, () => {
       this.controller.triggerInteract();
     });
 
-    this.throwBtn?.addEventListener('click', () => {
-      if (this.menuController?.isEditingHud) return;
+    this._bindActionTap(this.throwBtn, () => {
       this.controller.throwHeldItem();
     });
 
     this.hotbarSlots.forEach((slotBtn) => {
-      slotBtn.addEventListener('click', () => {
-        if (this.menuController?.isEditingHud) return;
+      this._bindActionTap(slotBtn, () => {
         const idx = Number(slotBtn.dataset.slot);
         gameState.selectHotbarSlot(idx);
         this.controller.refreshViewmodel();
@@ -305,13 +519,11 @@ export class GameUI {
       });
     });
 
-    this.swapLeftBtn?.addEventListener('click', () => {
-      if (this.menuController?.isEditingHud) return;
+    this._bindActionTap(this.swapLeftBtn, () => {
       this.controller.swapLeftHand();
     });
 
-    this.useItemBtn?.addEventListener('click', () => {
-      if (this.menuController?.isEditingHud) return;
+    this._bindActionTap(this.useItemBtn, () => {
       this.controller.useActiveItem();
     });
 
@@ -506,7 +718,7 @@ export class GameUI {
 
     const maxO2 = gameState.getMaxOxygenSec();
     const curO2 = this.controller ? this.controller.oxygenRemaining : maxO2;
-    const needsO2 = inMine && this.world.activeTier >= 2;
+    const needsO2 = inMine && (typeof this.world.activeTier === 'string' || Number(this.world.activeTier) >= 2);
     const o2Pct = needsO2 ? Math.max(0, Math.min(100, (curO2 / maxO2) * 100)) : 100;
     if (this.oxyBarFill) this.oxyBarFill.style.width = `${o2Pct.toFixed(1)}%`;
     if (this.oxyText) {
@@ -547,7 +759,7 @@ export class GameUI {
   }
 
   updateTargetHUD(target, inMine) {
-    const tierCfg = MINE_TIERS[(this.world.activeTier || gameState.state.activeMineTier) - 1] || MINE_TIERS[0];
+    const tierCfg = getTierConfig(this.world.activeTier || gameState.state.activeMineTier);
     if (this.zoneEl) {
       this.zoneEl.innerHTML = inMine
         ? `${svgIcon('pickaxe')} ${tierCfg.name}`
@@ -566,7 +778,8 @@ export class GameUI {
 
     if (target.type === 'rock') {
       const r = target.rock;
-      this.targetTitle.innerHTML = `${svgIcon('ore')} Ổ Quặng Tầng ${r.tier}`;
+      const rCfg = getTierConfig(r.tier);
+      this.targetTitle.innerHTML = `${svgIcon('ore')} Ổ Quặng ${rCfg.isSpecial ? rCfg.shortName : `Tầng ${r.tier}`}`;
       this.targetHpWrap.classList.remove('hidden');
       const pct = Math.max(0, Math.min(100, (r.hp / r.maxHp) * 100));
       this.targetHpFill.style.width = `${pct}%`;
@@ -701,9 +914,11 @@ export class GameUI {
 
   isAnyModalOpen() {
     return (
+      this.isSleeping ||
       !this.genericModal.classList.contains('hidden') ||
       !this.settingsModal.classList.contains('hidden') ||
       !this.confirmModal?.classList.contains('hidden') ||
+      !this.bankruptOverlay?.classList.contains('hidden') ||
       !document.getElementById('forge-modal').classList.contains('hidden') ||
       !document.getElementById('enhance-modal').classList.contains('hidden') ||
       Boolean(this.controller?.deadState?.active) ||
@@ -801,10 +1016,32 @@ export class GameUI {
       return;
     }
 
+    if (inter.type === 'bed') {
+      this.performBedSleep();
+      return;
+    }
+
     if (inter.type === 'elev_floor') {
-      const targetFloor = Number(inter.floor);
       sound.playElevatorButtonPress();
-      this.world.pressElevatorButtonVisual(targetFloor);
+      this.world.pressElevatorButtonVisual(inter.floor);
+
+      if (inter.floor === 'special') {
+        if (!gameState.isSpecialTierOpenToday()) {
+          this.showToast(`${svgIcon('sparkles')} Tầng Đặc Biệt chỉ mở miễn phí vào Ngày 5, 10, 15...`, '#F59E0B');
+          return;
+        }
+        const spCfg = gameState.getSpecialTierConfig();
+        if (this.world.inMine && this.world.activeTier === spCfg.tier) {
+          this.showToast(`${svgIcon(spCfg.tier)} Bạn đang ở ${spCfg.name}!`, '#22D3EE');
+          return;
+        }
+        if (gameState.setActiveMineTier(spCfg.tier)) {
+          this.startElevatorTravel(spCfg.tier);
+        }
+        return;
+      }
+
+      const targetFloor = Number(inter.floor);
       const curFloor = this.world.inMine ? this.world.activeTier : 0;
       if (targetFloor === curFloor) {
         this.showToast(
@@ -844,25 +1081,8 @@ export class GameUI {
       return;
     }
 
-    if (inter.type === 'chest') {
-      const chest = inter.chestObj;
-      if (!chest || chest.opened) {
-        this.showToast('Rương kho báu này đã được mở rồi!', '#94A3B8');
-        return;
-      }
-      const reward = this.world.openChest(chest);
-      if (reward) {
-        sound.playChestOpen();
-        window.AndroidBridge?.vibrate?.(45, 210);
-        if (reward.ores?.length) {
-          this.spawnOrePopups(reward.ores);
-        }
-        this.showToast(
-          `${svgIcon('chest')} MỞ RƯƠNG DI TÍCH! Nhận +${reward.goldBonus.toLocaleString()} G & ${reward.ores.length} quặng quý!`,
-          '#FBBF24'
-        );
-        this.refreshHUD();
-      }
+    if (inter.type === 'debt' && gameState.isNight()) {
+      this.showToast(`${svgIcon('moon')} Ông Chủ Nợ đã đóng cửa nghỉ ngơi Ban Đêm! Mở lại lúc 06:00 sáng.`, '#F59E0B');
       return;
     }
 
@@ -906,6 +1126,11 @@ export class GameUI {
 
   // ============ ÔNG CHỦ NỢ & CỬA HÀNG ĐỒ THÁM HIỂM ============
   openDebtCollector(highlightId = null, tab = 'debt') {
+    if (gameState.isNight()) {
+      this.controller.setModalOpen(false);
+      this.showToast(`${svgIcon('moon')} Quầy Ông Chủ Nợ & Tiệm Thám Hiểm đã đóng cửa Ban Đêm!`, '#F59E0B');
+      return;
+    }
     this.controller.setModalOpen(true);
     this.activeModalName = 'debt';
     this.genericTitle.innerHTML = `${svgIcon('gold')} Quầy Ông Chủ Nợ &amp; Đồ Thám Hiểm Mỏ`;
@@ -1360,12 +1585,17 @@ export class GameUI {
     if (this.isElevatorTraveling) return;
     this.controller.setModalOpen(true);
     this.activeModalName = 'mine_gate';
-    this.genericTitle.innerHTML = `${svgIcon('elevator')} Thang Máy Hầm Mỏ &amp; Bản Đồ 5 Tầng`;
+    this.genericTitle.innerHTML = `${svgIcon('elevator')} Thang Máy Hầm Mỏ &amp; Bản Đồ Khai Thác`;
     this.genericModal.classList.remove('hidden');
 
     const st = gameState.state;
     const currentFloor = this.world.inMine ? this.world.activeTier : 0;
-    const viewTier = previewTier || (this.world.inMine ? this.world.activeTier : st.activeMineTier || 1);
+    const rawView = previewTier || (this.world.inMine ? this.world.activeTier : st.activeMineTier || 1);
+    const viewTier =
+      typeof rawView === 'string' && SPECIAL_TIER_MAP[rawView] && gameState.isSpecialTierOpenToday()
+        ? rawView
+        : Number(rawView) || 1;
+    const viewCfg = getTierConfig(viewTier);
     const preview = this.world.getTierCavePreview(viewTier);
 
     const openCellCount = preview.caveData.floorMask.reduce((acc, v) => acc + (v === 1 ? 1 : 0), 0);
@@ -1377,6 +1607,38 @@ export class GameUI {
     const exploredPct = openCellCount > 0 ? Math.min(100, Math.round((exploredOpenCount / openCellCount) * 100)) : 0;
     const aliveRocks = preview.rocks.filter((r) => r.alive).length;
 
+    const specialCfg = gameState.getSpecialTierConfig();
+    const daysToNextSpecial = 5 - ((st.dayNumber || 1) % 5 || 5);
+    const specialCardHtml = specialCfg
+      ? (() => {
+          const isHereSpecial = this.world.inMine && currentFloor === specialCfg.tier;
+          return `
+            <div class="item-row special-tier-card ${viewTier === specialCfg.tier ? 'active-row' : ''}">
+              <div>
+                <strong style="color:${specialCfg.crystalColor}">${svgIcon(specialCfg.tier)} ${specialCfg.name} (MIỄN PHÍ HÔM NAY)</strong>
+                <div class="muted-text">${specialCfg.subtitle}</div>
+                <div class="muted-text">Quặng đặc biệt: ${specialCfg.exclusiveOres.map((id) => ORE_MAP[id]?.name || id).join(' &amp; ')} • Tự đẩy về khi hết Ngày ${st.dayNumber}</div>
+              </div>
+              <div class="row-actions">
+                <button class="small-btn" data-preview-tier="${specialCfg.tier}">${svgIcon('map')} Bản Đồ</button>
+                ${
+                  isHereSpecial
+                    ? '<span class="lv-badge">ĐANG Ở ĐÂY</span>'
+                    : `<button class="small-btn cyan" data-select-tier="${specialCfg.tier}">${this.world.inMine ? 'Chuyển Sang ĐB' : 'Xuống Tầng ĐB'} (5s)</button>`
+                }
+              </div>
+            </div>
+          `;
+        })()
+      : `<div class="item-row" style="border-color:rgba(6,182,212,0.4);opacity:0.85">
+          <div>
+            <strong style="color:#67e8f9">${svgIcon('sparkles')} Tầng Đặc Biệt Bí Ẩn (Mở Ngày 5, 10, 15...)</strong>
+            <div class="muted-text">Xoay vòng miễn phí mỗi 5 ngày: Kẻ Lang Thang, Thạch Nhũ, Băng Giá, Sulfur.</div>
+            <div class="muted-text">Hiện tại đang đóng • Còn <strong>${daysToNextSpecial === 5 ? 0 : daysToNextSpecial} ngày</strong> nữa mở lại.</div>
+          </div>
+          <span class="lv-badge">ĐANG ĐÓNG</span>
+        </div>`;
+
     this.genericBody.innerHTML = `
       <div class="elevator-grid">
         <div class="cards-list">
@@ -1385,12 +1647,13 @@ export class GameUI {
               ? `<div class="item-row active-row" style="border-color:#F59E0B">
                   <div>
                     <strong style="color:#FBBF24">${svgIcon('flame')} Xưởng Rèn Mặt Đất</strong>
-                    <div class="muted-text">Quay về Lò Rèn để nấu quặng, bán đồ trả nợ &amp; nạp đầy Oxy.</div>
+                    <div class="muted-text">Quay về Lò Rèn để nấu quặng, nghỉ ngơi &amp; nạp đầy Oxy.</div>
                   </div>
                   <button class="small-btn amber" id="btn-elev-workshop">${svgIcon('arrow_up')} Về Lò Rèn (5s)</button>
                 </div>`
               : ''
           }
+          ${specialCardHtml}
           ${MINE_TIERS.map((t) => {
             const unlocked = t.tier <= st.unlockedMineTier;
             const isHere = this.world.inMine && t.tier === currentFloor;
@@ -1422,22 +1685,18 @@ export class GameUI {
         </div>
 
         <div class="minimap-panel">
-          <strong style="color:#f6dfab;display:inline-flex;align-items:center;gap:5px">${svgIcon('map')} Bản Đồ Tầng ${viewTier} • 120×120 (Seed #${st.worldSeed})</strong>
+          <strong style="color:#f6dfab;display:inline-flex;align-items:center;gap:5px">${svgIcon('map')} ${viewCfg.isSpecial ? viewCfg.shortName : `Bản Đồ Tầng ${viewTier}`} • 120×120 (#${st.worldSeed})</strong>
           <canvas id="elevator-minimap" width="240" height="240" class="minimap-canvas"></canvas>
           <div class="muted-text" style="text-align:center">
             Khám phá: <strong>${exploredPct}%</strong> • Ổ quặng: <strong>${aliveRocks}/${preview.rocks.length}</strong> (hồi 120s)
-          </div>
-          <div class="muted-text" style="text-align:center">
-            Hốc Tím: <strong>${preview.caveData.geodes.length}</strong> • Rương Di Tích: <strong>${preview.caveData.chests.length}</strong>
           </div>
           <div class="minimap-legend">
             <span><i class="leg-dot elev"></i> Thang máy</span>
             <span><i class="leg-dot player"></i> Bạn</span>
             <span><i class="leg-dot ore"></i> Quặng</span>
-            <span><i class="leg-dot geode"></i> Hốc Tím</span>
-            <span><i class="leg-dot chest"></i> Rương</span>
             <span><i class="leg-dot glow"></i> Gậy sáng</span>
             ${viewTier === 5 ? '<span><i class="leg-dot lava"></i> Lava</span>' : ''}
+            ${viewTier === 'sulfur' ? '<span style="color:#fde047"><i class="leg-dot" style="background:#eab308"></i> Axit Sulfur</span>' : ''}
           </div>
         </div>
       </div>
@@ -1459,13 +1718,15 @@ export class GameUI {
 
     this.genericBody.querySelectorAll('[data-preview-tier]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        this.openMineGate(Number(btn.dataset.previewTier));
+        const val = btn.dataset.previewTier;
+        this.openMineGate(SPECIAL_TIER_MAP[val] ? val : Number(val));
       });
     });
 
     this.genericBody.querySelectorAll('[data-select-tier]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const tier = Number(btn.dataset.selectTier);
+        const val = btn.dataset.selectTier;
+        const tier = SPECIAL_TIER_MAP[val] ? val : Number(val);
         if (gameState.setActiveMineTier(tier)) {
           this.startElevatorTravel(tier);
         }
@@ -1493,9 +1754,16 @@ export class GameUI {
     clearInterval(this.elevatorTransitInterval);
 
     const isToWorkshop = destination === 'workshop';
-    const targetTier = isToWorkshop ? 0 : Number(destination);
+    const targetTier = isToWorkshop
+      ? 0
+      : typeof destination === 'string' && SPECIAL_TIER_MAP[destination]
+      ? destination
+      : Number(destination);
+    const tierCfg = !isToWorkshop ? getTierConfig(targetTier) : null;
     const currentFloor = this.world.inMine ? this.world.activeTier : 0;
-    const travelDir = isToWorkshop || targetTier < currentFloor ? 1 : -1;
+    const curOrder = !this.world.inMine ? 0 : typeof currentFloor === 'string' ? 6 : Number(currentFloor) || 0;
+    const targetOrder = isToWorkshop ? 0 : typeof targetTier === 'string' ? 6 : Number(targetTier) || 1;
+    const travelDir = isToWorkshop || targetOrder < curOrder ? 1 : -1;
 
     this.closeAllModals(true);
     this.controller.setElevatorRiding(true);
@@ -1510,7 +1778,7 @@ export class GameUI {
     if (this.elevTitle) {
       this.elevTitle.innerHTML = isToWorkshop
         ? `${svgIcon('elevator')} THANG MÁY ĐANG ĐI LÊN XƯỞNG RÈN...`
-        : `${svgIcon('elevator')} THANG MÁY ĐANG XUỐNG TẦNG ${targetTier}...`;
+        : `${svgIcon('elevator')} ĐANG XUỐNG ${tierCfg.name.toUpperCase()}...`;
     }
     if (this.elevBar) this.elevBar.style.width = '0%';
 
@@ -1524,8 +1792,8 @@ export class GameUI {
       if (this.elevBar) this.elevBar.style.width = `${pct.toFixed(1)}%`;
       if (this.elevSub) {
         const depthM = isToWorkshop
-          ? Math.round(currentFloor * 60 * (1 - pct / 100))
-          : Math.round((currentFloor + (targetTier - currentFloor) * (pct / 100)) * 60);
+          ? Math.round(curOrder * 60 * (1 - pct / 100))
+          : Math.round((curOrder + (targetOrder - curOrder) * (pct / 100)) * 60);
         this.elevSub.textContent = `Độ sâu: -${depthM}m • Còn ${remSec.toFixed(1)}s (Tự do đi lại & nhìn quanh)`;
       }
 
@@ -1584,7 +1852,7 @@ export class GameUI {
     const ex = st.exploration || {};
     this.genericBody.innerHTML = `
       <div class="rack-tabs">
-        <button class="tab-pill ${tab === 'ores' ? 'active' : ''}" id="tab-ores">${svgIcon('ore')} Quặng (21 loại)</button>
+        <button class="tab-pill ${tab === 'ores' ? 'active' : ''}" id="tab-ores">${svgIcon('ore')} Quặng (${ORES.length} loại)</button>
         <button class="tab-pill ${tab === 'gear' ? 'active' : ''}" id="tab-gear">${svgIcon('sword')} Vũ Khí &amp; Giáp (${st.inventory.length})</button>
         <button class="tab-pill ${tab === 'explore' ? 'active' : ''}" id="tab-explore">${svgIcon('lantern')} Đồ Thám Hiểm</button>
       </div>

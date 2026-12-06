@@ -66,6 +66,14 @@ export const ICONS = {
   battery_bolt: `<rect x="2.5" y="6.5" width="16.5" height="11" rx="2" fill="currentColor" fill-opacity="0.18"/><path d="M19 10h2.5v4H19"/><path d="M11.5 8.5L8.2 12.5h3L9.8 16l3.5-4h-3l1.2-3.5z" fill="currentColor"/>`,
   jump: `<path d="M12 4.5l-4.5 4.5h3v5h3V9h3L12 4.5z" fill="currentColor" fill-opacity="0.25"/><path d="M6.5 18.5c2-1.8 4-2.5 5.5-2.5s3.5.7 5.5 2.5"/><path d="M5 20.5h14"/>`,
   crouch: `<circle cx="13.5" cy="7" r="2" fill="currentColor" fill-opacity="0.25"/><path d="M9.5 12l3.8-1.5 3.2 2.2M11 13l-2.8 4.2 3.8 1.3M14.2 13.5l2 3.8-2.4 2.2"/><path d="M5 20.5h14"/>`,
+  sun: `<circle cx="12" cy="12" r="4.5" fill="currentColor" fill-opacity="0.28"/><path d="M12 2.5v2.5M12 19v2.5M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M2.5 12H5M19 12h2.5M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8"/>`,
+  moon: `<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z" fill="currentColor" fill-opacity="0.24"/>`,
+  bed: `<path d="M3 18v-8.5M21 18v-6M3 14.5h18M4.5 11h5a1.5 1.5 0 0 1 1.5 1.5V14.5H3V12.5A1.5 1.5 0 0 1 4.5 11z" fill="currentColor" fill-opacity="0.2"/><path d="M11 11.5h7.5A2.5 2.5 0 0 1 21 14v.5H11v-3z"/>`,
+  snowflake: `<path d="M12 2.5v19M3.8 7.2l16.4 9.6M20.2 7.2L3.8 16.8"/><path d="M9.5 4.8L12 7l2.5-2.2M9.5 19.2L12 17l2.5 2.2M5.5 10.5l2.8-1-.8-2.9M18.5 13.5l-2.8 1 .8 2.9"/>`,
+  dizzy: `<path d="M12 12c0-1.4 1.3-2.3 2.5-1.8 1.8.8 2.1 3.4.7 4.9-1.9 2-5.4 1.7-6.9-.6-1.9-3-.7-7.1 2.5-8.7 4-2 8.7.2 9.7 4.6"/>`,
+  sculk: `<circle cx="12" cy="12" r="2.2" fill="currentColor"/><circle cx="12" cy="12" r="5.5" stroke-dasharray="3 2"/><circle cx="12" cy="12" r="9" stroke-opacity="0.7"/>`,
+  dripstone: `<path d="M4 4h16l-2.5 7-2-3.5L12 19 8.5 7.5 6.5 11 4 4z" fill="currentColor" fill-opacity="0.24"/>`,
+  sulfur: `<path d="M12 3.5c3.2 4.3 5.5 7.4 5.5 10.5a5.5 5.5 0 1 1-11 0c0-3.1 2.3-6.2 5.5-10.5z" fill="currentColor" fill-opacity="0.24"/><circle cx="10.5" cy="14" r="1" fill="currentColor"/><circle cx="14" cy="15.5" r="1.2" fill="currentColor"/>`,
 };
 
 export function svgIcon(name, className = 'ui-ico') {

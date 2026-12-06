@@ -292,17 +292,39 @@ function createCrystalSpire(radius, height, material) {
   return spire;
 }
 
-// Helper for craggy deformed stone chunk with saved rest vertices for asymmetric damage chipping
-function createCraggyStone(radius, seed, mat, flattenBottom = true) {
+// Helper for craggy deformed stone or cratered meteor boulder with saved rest vertices for chipping
+function createCraggyStone(radius, seed, mat, flattenBottom = true, cratered = false) {
   const geo = new THREE.DodecahedronGeometry(radius, 1);
   const pos = geo.attributes.position;
+  const craters = cratered
+    ? [
+        new THREE.Vector3(0.55, 0.65, 0.35).normalize(),
+        new THREE.Vector3(-0.62, 0.42, 0.48).normalize(),
+        new THREE.Vector3(0.25, 0.5, -0.72).normalize(),
+        new THREE.Vector3(-0.38, -0.1, -0.78).normalize(),
+        new THREE.Vector3(0.78, -0.05, -0.35).normalize(),
+      ]
+    : [];
+  const dir = new THREE.Vector3();
+
   for (let i = 0; i < pos.count; i++) {
     const vx = pos.getX(i);
     const vy = pos.getY(i);
     const vz = pos.getZ(i);
     const hash = Math.sin(vx * 7.3 + vy * 11.7 + vz * 5.1 + seed * 3.7);
-    const j = 0.84 + (hash * 0.5 + 0.5) * 0.32;
-    const ny = flattenBottom && vy < -radius * 0.3 ? -radius * 0.36 : vy * j;
+    let j = cratered ? 0.94 + (hash * 0.5 + 0.5) * 0.16 : 0.84 + (hash * 0.5 + 0.5) * 0.32;
+    if (cratered) {
+      dir.set(vx, vy, vz).normalize();
+      for (let c = 0; c < craters.length; c++) {
+        const dot = dir.dot(craters[c]);
+        if (dot > 0.78) {
+          j -= ((dot - 0.78) / 0.22) * 0.26;
+        } else if (dot > 0.68) {
+          j += 0.06; // raised impact rim
+        }
+      }
+    }
+    const ny = flattenBottom && vy < -radius * 0.32 ? -radius * 0.36 : vy * j;
     pos.setXYZ(i, vx * j, ny, vz * j);
   }
   geo.computeVertexNormals();
@@ -313,46 +335,79 @@ function createCraggyStone(radius, seed, mat, flattenBottom = true) {
 }
 
 const NODE_VEIN_PALETTES = [
-  // 0: Copper & Coal vein
-  { rock: '#78716C', base: '#57534E', mineral: '#EA7B3C', emissive: '#9A3412', type: 'nugget' },
-  // 1: Emerald & Quartz crystal cluster
-  { rock: '#64748B', base: '#475569', mineral: '#34D399', emissive: '#059669', type: 'crystal' },
-  // 2: Gold & Amber vein
-  { rock: '#6B6259', base: '#4B443E', mineral: '#FBBF24', emissive: '#B45309', type: 'nugget' },
-  // 3: Cobalt / Mithril / Diamond crystal cluster
-  { rock: '#475569', base: '#334155', mineral: '#38BDF8', emissive: '#0284C7', type: 'crystal' },
-  // 4: Ruby / Adamantite magma cluster
-  { rock: '#57362E', base: '#3B231D', mineral: '#F43F5E', emissive: '#BE123C', type: 'crystal' },
-  // 5: Earth Core Amethyst cluster
-  { rock: '#4C3663', base: '#312042', mineral: '#E879F9', emissive: '#A21CAF', type: 'crystal' },
+  // 0: Metal Vein — Copper & Iron seam rock
+  { rock: '#69625C', base: '#4D4742', mineral: '#EA7B3C', archetype: 'metal' },
+  // 1: Crystal Cluster — Emerald & Quartz spires
+  { rock: '#586778', base: '#3F4C5B', mineral: '#34D399', archetype: 'crystal' },
+  // 2: Metal Vein — Gold & Titanium seams
+  { rock: '#625A51', base: '#443E37', mineral: '#FBBF24', archetype: 'metal' },
+  // 3: Crystal Cluster — Cobalt / Mithril / Diamond spires
+  { rock: '#404D62', base: '#2D3748', mineral: '#38BDF8', archetype: 'crystal' },
+  // 4: Meteor Nodule — Scorched Iron & Obsidian / Adamantite craters
+  { rock: '#3B2B2D', base: '#271B1D', mineral: '#F43F5E', archetype: 'meteor' },
+  // 5: Meteor Nodule — Earth Core & Void Relic rock
+  { rock: '#332844', base: '#221931', mineral: '#E879F9', archetype: 'meteor' },
 ];
+
+const SPECIAL_VEIN_PALETTES = {
+  deep_dark: [
+    { rock: '#18202D', base: '#0F151E', mineral: '#06B6D4', archetype: 'crystal' },
+    { rock: '#1B1F29', base: '#11151D', mineral: '#22D3EE', archetype: 'meteor' },
+  ],
+  dripstone: [
+    { rock: '#7A583B', base: '#573D27', mineral: '#D97706', archetype: 'metal' },
+    { rock: '#694B32', base: '#493321', mineral: '#34D399', archetype: 'crystal' },
+  ],
+  frozen: [
+    { rock: '#6EA3C7', base: '#4C7A9C', mineral: '#7DD3FC', archetype: 'crystal' },
+    { rock: '#7FAAC9', base: '#5984A4', mineral: '#E0F2FE', archetype: 'metal' },
+  ],
+  sulfur: [
+    { rock: '#635B25', base: '#454019', mineral: '#FACC15', archetype: 'crystal' },
+    { rock: '#524F24', base: '#383617', mineral: '#A3E635', archetype: 'meteor' },
+  ],
+};
 
 export function createRockMesh(tierConfig, seedIdx) {
   const g = new THREE.Group();
-  const scale = 0.95 + (seedIdx % 3) * 0.16;
+  const scale = 0.94 + (seedIdx % 3) * 0.14;
 
-  // Pick varied mineral vein palette biased by Mine Tier
-  const maxIdx = Math.min(NODE_VEIN_PALETTES.length, tierConfig.tier + 1);
-  const palIdx = (seedIdx + tierConfig.tier) % maxIdx;
-  const pal = NODE_VEIN_PALETTES[palIdx];
+  let pal;
+  let palIdx = 0;
+  if (tierConfig.isSpecial && SPECIAL_VEIN_PALETTES[tierConfig.tier]) {
+    const spList = SPECIAL_VEIN_PALETTES[tierConfig.tier];
+    pal = spList[seedIdx % spList.length];
+  } else {
+    const numericTier = Number(tierConfig.tier) || 1;
+    const maxIdx = Math.min(NODE_VEIN_PALETTES.length, numericTier + 2);
+    palIdx = (seedIdx + numericTier) % maxIdx;
+    pal = NODE_VEIN_PALETTES[palIdx];
+  }
 
-  const stoneMat = flatMat(pal.rock, { roughness: 0.88, metalness: 0.08 });
-  const baseMat = flatMat(pal.base, { roughness: 0.94, metalness: 0.04 });
+  const isMeteor = pal.archetype === 'meteor';
+  const stoneMat = flatMat(pal.rock, {
+    roughness: isMeteor ? 0.72 : 0.88,
+    metalness: isMeteor ? 0.28 : 0.08,
+  });
+  const baseMat = flatMat(pal.base, { roughness: 0.94, metalness: 0.05 });
 
-  // 1. Stepped Rocky Pedestal with deep underground skirt so veins never float on slopes
-  const plinth = new THREE.Mesh(new THREE.CylinderGeometry(0.94 * scale, 1.24 * scale, 0.82 * scale, 7), baseMat);
+  // 1. Stepped Rocky Pedestal with deep skirt so veins stay planted on slopes
+  const plinth = new THREE.Mesh(
+    new THREE.CylinderGeometry(isMeteor ? 0.88 * scale : 0.92 * scale, 1.2 * scale, 0.82 * scale, 7),
+    baseMat
+  );
   plinth.position.y = -0.13 * scale;
   g.add(plinth);
 
-  const mainBoulder = createCraggyStone(0.78 * scale, seedIdx, stoneMat, true);
-  mainBoulder.position.set(0, 0.56 * scale, 0);
+  const mainBoulder = createCraggyStone(isMeteor ? 0.82 * scale : 0.76 * scale, seedIdx, stoneMat, true, isMeteor);
+  mainBoulder.position.set(0, isMeteor ? 0.62 * scale : 0.54 * scale, 0);
   g.add(mainBoulder);
 
-  // Two asymmetric side rock shelves
-  const sideA = createCraggyStone(0.46 * scale, seedIdx + 11, stoneMat, true);
-  sideA.position.set(-0.56 * scale, 0.34 * scale, 0.28 * scale);
-  const sideB = createCraggyStone(0.42 * scale, seedIdx + 23, baseMat, true);
-  sideB.position.set(0.54 * scale, 0.3 * scale, -0.32 * scale);
+  // Two asymmetric side rock shelves (smaller & tucked for meteor nodules)
+  const sideA = createCraggyStone((isMeteor ? 0.34 : 0.45) * scale, seedIdx + 11, stoneMat, true, isMeteor);
+  sideA.position.set(-0.56 * scale, 0.32 * scale, 0.28 * scale);
+  const sideB = createCraggyStone((isMeteor ? 0.32 : 0.41) * scale, seedIdx + 23, baseMat, true, isMeteor);
+  sideB.position.set(0.54 * scale, 0.28 * scale, -0.32 * scale);
   g.add(sideA, sideB);
 
   const detachables = [
@@ -360,13 +415,13 @@ export function createRockMesh(tierConfig, seedIdx) {
     { mesh: sideB, threshold: 0.42, color: pal.base, isMineral: false, broken: false, origPos: sideB.position.clone() },
   ];
 
-  // Small scattered rubble stones around base
+  // Small scattered rubble chips around plinth
   const chipThresholds = [0.85, 0.72, 0.52, 0.28];
   for (let r = 0; r < 4; r++) {
     const ang = (r / 4) * Math.PI * 2 + seedIdx * 0.8;
     const chip = new THREE.Mesh(new THREE.DodecahedronGeometry(0.14 * scale, 0), baseMat);
     chip.scale.set(1.2, 0.65, 1.0);
-    chip.position.set(Math.cos(ang) * 0.98 * scale, 0.07 * scale, Math.sin(ang) * 0.98 * scale);
+    chip.position.set(Math.cos(ang) * 0.96 * scale, 0.07 * scale, Math.sin(ang) * 0.96 * scale);
     chip.rotation.y = ang;
     g.add(chip);
     detachables.push({
@@ -379,23 +434,25 @@ export function createRockMesh(tierConfig, seedIdx) {
     });
   }
 
-  // 2. Detailed Mineral Veins or Hexagonal Crystal Clusters protruding from fissures
-  const oreColor = tierConfig.tier >= 4 && palIdx === 0 ? tierConfig.crystalColor : pal.mineral;
-  const oreEmissive = tierConfig.tier >= 4 && palIdx === 0 ? tierConfig.crystalColor : pal.emissive;
+  // 2. Three Distinct Ore Archetypes (all non-emissive in darkness; shine when illuminated!)
+  const numericTier = Number(tierConfig.tier) || 2;
+  const oreColor = !tierConfig.isSpecial && numericTier >= 4 && palIdx === 0 ? tierConfig.crystalColor : pal.mineral;
 
-  if (pal.type === 'crystal') {
+  if (pal.archetype === 'crystal') {
+    // Archetype A: Long pointed hexagonal crystal spires bursting out at sharp starburst angles
     const crysMat = flatMat(oreColor, {
-      roughness: 0.24,
-      metalness: 0.35,
+      roughness: 0.18,
+      metalness: 0.42,
       emissive: '#000000',
       emissiveIntensity: 0,
     });
 
     const clusterAnchors = [
-      { pos: [0.05, 1.02, 0.08], rot: [0.15, 0.2, -0.18], count: 3, h: 0.55, threshold: 0.24 },
-      { pos: [-0.46, 0.62, 0.42], rot: [0.55, 0.4, 0.45], count: 2, h: 0.44, threshold: 0.78 },
-      { pos: [0.52, 0.58, -0.22], rot: [-0.4, 0.1, -0.6], count: 2, h: 0.42, threshold: 0.55 },
-      { pos: [0.15, 0.55, 0.58], rot: [0.68, -0.2, 0.12], count: 2, h: 0.38, threshold: 0.38 },
+      { pos: [0.02, 1.04, 0.04], rot: [0.12, 0.2, -0.14], count: 3, h: 0.72, threshold: 0.24 },
+      { pos: [-0.46, 0.68, 0.4], rot: [0.55, 0.4, 0.55], count: 2, h: 0.58, threshold: 0.78 },
+      { pos: [0.52, 0.62, -0.22], rot: [-0.45, 0.15, -0.68], count: 2, h: 0.56, threshold: 0.55 },
+      { pos: [0.14, 0.58, 0.58], rot: [0.76, -0.2, 0.14], count: 2, h: 0.5, threshold: 0.38 },
+      { pos: [-0.22, 0.78, -0.5], rot: [-0.62, 0.3, 0.28], count: 2, h: 0.5, threshold: 0.65 },
     ];
 
     clusterAnchors.forEach((cl) => {
@@ -403,9 +460,9 @@ export function createRockMesh(tierConfig, seedIdx) {
       grp.position.set(cl.pos[0] * scale, cl.pos[1] * scale, cl.pos[2] * scale);
       grp.rotation.set(cl.rot[0], cl.rot[1], cl.rot[2]);
       for (let k = 0; k < cl.count; k++) {
-        const sp = createCrystalSpire((0.085 - k * 0.015) * scale, (cl.h - k * 0.09) * scale, crysMat);
+        const sp = createCrystalSpire((0.088 - k * 0.015) * scale, (cl.h - k * 0.1) * scale, crysMat);
         sp.position.set((k - 0.5) * 0.11 * scale, 0, (k % 2) * 0.08 * scale);
-        sp.rotation.set((k - 1) * 0.24, k * 0.7, (k - 0.5) * 0.22);
+        sp.rotation.set((k - 1) * 0.28, k * 0.85, (k - 0.5) * 0.26);
         grp.add(sp);
       }
       g.add(grp);
@@ -418,43 +475,82 @@ export function createRockMesh(tierConfig, seedIdx) {
         origPos: grp.position.clone(),
       });
     });
+  } else if (pal.archetype === 'meteor') {
+    // Archetype B: Cratered Meteor Nodule with embedded faceted core pockets
+    const meteorCoreMat = flatMat(oreColor, {
+      roughness: 0.26,
+      metalness: 0.68,
+      emissive: '#000000',
+      emissiveIntensity: 0,
+    });
+    const crustRimMat = flatMat(pal.base, { roughness: 0.78, metalness: 0.38 });
+
+    const craterSpecs = [
+      { pos: [0.34, 0.98, 0.24], r: 0.21, thr: 0.25 },
+      { pos: [-0.42, 0.8, 0.34], r: 0.19, thr: 0.76 },
+      { pos: [0.16, 0.84, -0.48], r: 0.2, thr: 0.56 },
+      { pos: [0.54, 0.54, -0.24], r: 0.18, thr: 0.4 },
+      { pos: [-0.26, 0.52, -0.52], r: 0.17, thr: 0.66 },
+    ];
+
+    craterSpecs.forEach((cr, idx) => {
+      const pocket = new THREE.Group();
+      pocket.position.set(cr.pos[0] * scale, cr.pos[1] * scale, cr.pos[2] * scale);
+      pocket.lookAt(cr.pos[0] * 3, cr.pos[1] * 3 + 0.5, cr.pos[2] * 3);
+
+      const collar = new THREE.Mesh(new THREE.TorusGeometry(cr.r * 0.95 * scale, 0.045 * scale, 5, 7), crustRimMat);
+      const coreNode = new THREE.Mesh(new THREE.OctahedronGeometry(cr.r * 0.86 * scale, 0), meteorCoreMat);
+      coreNode.scale.set(1, 0.75, 1.15);
+      coreNode.rotation.z = idx * 0.65;
+      pocket.add(collar, coreNode);
+      g.add(pocket);
+
+      detachables.push({
+        mesh: pocket,
+        threshold: cr.thr,
+        color: oreColor,
+        isMineral: true,
+        broken: false,
+        origPos: pocket.position.clone(),
+      });
+    });
   } else {
-    // Detailed Beveled Metallic Ore Nuggets & Exposed Veins
+    // Archetype C: Craggy Metal Vein Rock with raised crossing metallic ribs + beveled ingots
     const metalMat = flatMat(oreColor, {
-      roughness: 0.32,
-      metalness: 0.82,
+      roughness: 0.24,
+      metalness: 0.88,
       emissive: '#000000',
       emissiveIntensity: 0,
     });
 
-    const nuggetSpots = [
-      [0.24, 0.96, 0.22, 0.24, 0.22],
-      [-0.36, 0.82, -0.18, 0.21, 0.48],
-      [0.54, 0.6, 0.28, 0.22, 0.78],
-      [-0.48, 0.55, 0.42, 0.19, 0.65],
-      [0.08, 0.62, -0.58, 0.22, 0.35],
-      [-0.12, 0.48, 0.62, 0.18, 0.86],
+    const veinSeams = [
+      { pos: [0.06, 0.92, 0.18], rot: [0.42, 0.35, -0.48], len: 0.76, thr: 0.3 },
+      { pos: [-0.38, 0.72, 0.22], rot: [-0.32, 0.95, 0.45], len: 0.64, thr: 0.72 },
+      { pos: [0.42, 0.68, -0.18], rot: [0.5, -0.7, 0.38], len: 0.66, thr: 0.52 },
+      { pos: [0.02, 0.6, -0.46], rot: [-0.62, 0.18, -0.3], len: 0.58, thr: 0.84 },
     ];
-    nuggetSpots.forEach(([nx, ny, nz, nr, thr], ni) => {
-      const nugget = new THREE.Mesh(new THREE.IcosahedronGeometry(nr * scale, 0), metalMat);
-      nugget.scale.set(1.25, 0.82, 1.05);
-      nugget.position.set(nx * scale, ny * scale, nz * scale);
-      nugget.rotation.set(ni * 0.8, ni * 1.1, 0.4);
-      g.add(nugget);
+    veinSeams.forEach((vs, ni) => {
+      const seamGrp = new THREE.Group();
+      seamGrp.position.set(vs.pos[0] * scale, vs.pos[1] * scale, vs.pos[2] * scale);
+      seamGrp.rotation.set(vs.rot[0], vs.rot[1], vs.rot[2]);
 
-      // Small accompanying ore seam bar
-      const vein = new THREE.Mesh(new THREE.BoxGeometry(nr * 1.3 * scale, nr * 0.45 * scale, nr * 0.7 * scale), metalMat);
-      vein.position.set((nx * 0.88) * scale, (ny - 0.08) * scale, (nz * 0.88) * scale);
-      vein.rotation.set(0.3 * ni, 0.7 * ni, 0.2);
-      g.add(vein);
+      const rib = new THREE.Mesh(
+        new THREE.BoxGeometry(vs.len * scale, 0.11 * scale, 0.16 * scale),
+        metalMat
+      );
+      const nugget = new THREE.Mesh(new THREE.IcosahedronGeometry(0.16 * scale, 0), metalMat);
+      nugget.scale.set(1.2, 0.75, 1.0);
+      nugget.position.set((ni % 2 === 0 ? 0.12 : -0.12) * scale, 0.06 * scale, 0.04 * scale);
+      seamGrp.add(rib, nugget);
+      g.add(seamGrp);
 
       detachables.push({
-        mesh: nugget,
-        threshold: thr,
+        mesh: seamGrp,
+        threshold: vs.thr,
         color: oreColor,
         isMineral: true,
         broken: false,
-        origPos: nugget.position.clone(),
+        origPos: seamGrp.position.clone(),
       });
     });
   }
@@ -1026,6 +1122,108 @@ export function createRemoteMinerAvatar(name = 'Đồng Đội') {
     drawName(nextName);
     labelTex.needsUpdate = true;
   };
+  return g;
+}
+
+export function createBlacksmithBedMesh() {
+  const g = new THREE.Group();
+  const oakMat = flatMat('#4A2E1B', { roughness: 0.86 });
+  const ironMat = flatMat('#334155', { roughness: 0.45, metalness: 0.78 });
+  const brassMat = flatMat('#B8860B', { roughness: 0.35, metalness: 0.82 });
+  const sheetMat = flatMat('#E7DCC8', { roughness: 0.92 });
+  const blanketMat = flatMat('#7C2D12', { roughness: 0.88 });
+  const pillowMat = flatMat('#F5EFE4', { roughness: 0.88 });
+
+  // Four corner oak posts & brass finials
+  for (const px of [-0.52, 0.52]) {
+    for (const pz of [-0.88, 0.88]) {
+      const h = pz > 0 ? 1.02 : 0.66;
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.11, h, 0.11), oakMat);
+      post.position.set(px, h * 0.5, pz);
+      post.castShadow = true;
+      g.add(post);
+
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.06, 0.13), brassMat);
+      cap.position.set(px, h + 0.03, pz);
+      g.add(cap);
+    }
+  }
+
+  // Headboard (+Z back against SE wall) & footboard
+  const headBoard = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.56, 0.08), oakMat);
+  headBoard.position.set(0, 0.68, 0.88);
+  const footBoard = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.28, 0.08), oakMat);
+  footBoard.position.set(0, 0.42, -0.88);
+
+  // Iron frame rails & bed platform
+  const frame = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.14, 1.78), oakMat);
+  frame.position.set(0, 0.32, 0);
+  const ironRailL = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.1, 1.76), ironMat);
+  ironRailL.position.set(-0.54, 0.32, 0);
+  const ironRailR = ironRailL.clone();
+  ironRailR.position.x = 0.54;
+
+  // Mattress, pillow & folded wool blanket
+  const mattress = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.16, 1.66), sheetMat);
+  mattress.position.set(0, 0.45, 0);
+  const blanket = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.17, 1.12), blanketMat);
+  blanket.position.set(0, 0.465, -0.26);
+  const blanketFold = new THREE.Mesh(new THREE.BoxGeometry(1.01, 0.06, 0.18), flatMat('#B45309', { roughness: 0.86 }));
+  blanketFold.position.set(0, 0.54, 0.25);
+
+  const pillow = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.12, 0.34), pillowMat);
+  pillow.position.set(0, 0.57, 0.58);
+  pillow.rotation.x = -0.14;
+
+  g.add(headBoard, footBoard, frame, ironRailL, ironRailR, mattress, blanket, blanketFold, pillow);
+  return g;
+}
+
+export function createDripstoneSpireMesh(rad, height, isStalactite = false) {
+  const g = new THREE.Group();
+  const baseMat = flatMat('#6F4E32', { roughness: 0.9, metalness: 0.05 });
+  const tipMat = flatMat('#8B6644', { roughness: 0.85, metalness: 0.06 });
+
+  const hLower = height * 0.54;
+  const hUpper = height * 0.46;
+  const lower = new THREE.Mesh(new THREE.CylinderGeometry(rad * 0.56, rad, hLower, 6), baseMat);
+  const upper = new THREE.Mesh(new THREE.ConeGeometry(rad * 0.56, hUpper, 6), tipMat);
+
+  if (isStalactite) {
+    lower.rotation.x = Math.PI;
+    lower.position.y = -hLower * 0.5;
+    upper.rotation.x = Math.PI;
+    upper.position.y = -hLower - hUpper * 0.5;
+  } else {
+    lower.position.y = hLower * 0.5;
+    upper.position.y = hLower + hUpper * 0.5;
+  }
+
+  g.add(lower, upper);
+  return g;
+}
+
+export function createIcicleMesh(rad, len) {
+  const g = new THREE.Group();
+  const iceMat = new THREE.MeshStandardMaterial({
+    color: '#BAE6FD',
+    roughness: 0.16,
+    metalness: 0.25,
+    emissive: '#0284C7',
+    emissiveIntensity: 0.06,
+    flatShading: true,
+    transparent: true,
+    opacity: 0.88,
+  });
+
+  const collar = new THREE.Mesh(new THREE.CylinderGeometry(rad * 1.1, rad * 0.72, len * 0.28, 6), iceMat);
+  collar.position.y = -len * 0.14;
+  const spire = new THREE.Mesh(new THREE.ConeGeometry(rad * 0.72, len * 0.74, 6), iceMat);
+  spire.rotation.x = Math.PI;
+  spire.position.y = -len * 0.28 - len * 0.37;
+
+  g.add(collar, spire);
+  g.userData.iceMat = iceMat;
   return g;
 }
 
