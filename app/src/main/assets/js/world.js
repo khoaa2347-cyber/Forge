@@ -85,6 +85,7 @@ export class GameWorld {
     this.forgeLight = null;
     this.workshopLights = [];
     this.tunnelLight = null;
+    this.brightnessMul = 1.0;
 
     // Detailed Workshop GLB root + animated references
     this.workshopRoot = new THREE.Group();
@@ -1559,47 +1560,59 @@ export class GameWorld {
     this.refreshElevatorConsole(null);
   }
 
+  setBrightnessMultiplier(brightness) {
+    this.brightnessMul = Math.max(0.5, Math.min(2.0, Number(brightness) || 1.0));
+    this.applyTimeOfDayLighting(this.isNightTime);
+  }
+
   applyTimeOfDayLighting(isNight) {
     this.isNightTime = Boolean(isNight);
+    if (!this.ambientLight || !this.hemiLight || !this.dirLight || !this.fillDir) return;
     if (this.inMine) {
       this._applyCaveLighting(this.activeTier);
       return;
     }
 
+    const b = Math.max(0.5, Math.min(2.0, this.brightnessMul ?? 1.0));
+    const extraLift = b > 1.0 ? (b - 1.0) * 0.14 : 0;
+
     if (this.isNightTime) {
       this.scene.background = new THREE.Color('#070504');
       this.scene.fog = new THREE.FogExp2('#070504', 0.016);
-      this.scene.environmentIntensity = 0.28;
-      this.ambientLight.intensity = 0.14;
-      this.hemiLight.intensity = 0.16;
-      this.dirLight.intensity = 0.22;
-      this.fillDir.intensity = 0.09;
+      this.scene.environmentIntensity = 0.28 * b;
+      this.ambientLight.intensity = 0.14 * b + extraLift;
+      this.hemiLight.intensity = 0.16 * b + extraLift * 0.75;
+      this.dirLight.intensity = 0.22 * b;
+      this.fillDir.intensity = 0.09 * b;
       for (const wl of this.workshopLights) {
         if (wl.light === this.forgeLight) {
-          wl.light.intensity = wl.base * 1.08;
+          wl.light.intensity = wl.base * 1.08 * Math.max(0.55, Math.min(1.85, b));
         } else {
-          wl.light.intensity = wl.base * 0.44;
+          wl.light.intensity = wl.base * 0.44 * Math.max(0.55, Math.min(1.85, b));
         }
       }
     } else {
       this.scene.background = new THREE.Color('#130F0C');
       this.scene.fog = new THREE.FogExp2('#130F0C', 0.008);
-      this.scene.environmentIntensity = 0.72;
-      this.ambientLight.intensity = 0.44;
-      this.hemiLight.intensity = 0.48;
-      this.dirLight.intensity = 0.72;
-      this.fillDir.intensity = 0.28;
+      this.scene.environmentIntensity = 0.72 * b;
+      this.ambientLight.intensity = 0.44 * b + extraLift;
+      this.hemiLight.intensity = 0.48 * b + extraLift * 0.75;
+      this.dirLight.intensity = 0.72 * b;
+      this.fillDir.intensity = 0.28 * b;
       for (const wl of this.workshopLights) {
-        wl.light.intensity = wl.base;
+        wl.light.intensity = wl.base * Math.max(0.55, Math.min(1.85, b));
       }
     }
   }
 
   _applyCaveLighting(tierKey) {
+    if (!this.ambientLight || !this.hemiLight || !this.dirLight || !this.fillDir) return;
     const cfg = getTierConfig(tierKey);
     const isNight = this.isNightTime;
     const isPitchDark = tierKey === 'deep_dark';
     const nightMul = isNight && !isPitchDark ? 0.56 : 1.0;
+    const b = Math.max(0.5, Math.min(2.0, this.brightnessMul ?? 1.0));
+    const extraLift = b > 1.0 ? (b - 1.0) * (isPitchDark ? 0.035 : 0.11) : 0;
 
     this.scene.background = new THREE.Color(cfg.ambientColor);
     this.scene.fog = new THREE.FogExp2(
@@ -1607,10 +1620,10 @@ export class GameWorld {
       (cfg.fogDensity ?? 0.025) * (isNight && !isPitchDark ? 1.18 : 1.0)
     );
     const envBase = cfg.envIntensity ?? (tierKey === 1 ? 0.24 : tierKey === 2 ? 0.08 : 0.03);
-    this.scene.environmentIntensity = envBase * nightMul;
+    this.scene.environmentIntensity = envBase * nightMul * b;
 
-    this.ambientLight.intensity = (cfg.ambientIntensity ?? 0.16) * nightMul;
-    this.hemiLight.intensity = (cfg.hemiIntensity ?? 0.18) * nightMul;
+    this.ambientLight.intensity = (cfg.ambientIntensity ?? 0.16) * nightMul * b + extraLift;
+    this.hemiLight.intensity = (cfg.hemiIntensity ?? 0.18) * nightMul * b + extraLift * 0.6;
     this.hemiLight.color.set(cfg.lightColor || '#CBD5E1');
 
     const deepScale =
@@ -1629,11 +1642,11 @@ export class GameWorld {
                   : tierKey === 3
                     ? 0.015
                     : 0.008;
-    this.dirLight.intensity = 0.82 * deepScale * nightMul;
-    this.fillDir.intensity = 0.32 * deepScale * nightMul;
+    this.dirLight.intensity = 0.82 * deepScale * nightMul * b;
+    this.fillDir.intensity = 0.32 * deepScale * nightMul * b;
 
     for (const wl of this.workshopLights) {
-      wl.light.intensity = tierKey === 1 ? wl.base * 0.22 : 0.16;
+      wl.light.intensity = (tierKey === 1 ? wl.base * 0.22 : 0.16) * b;
     }
   }
 

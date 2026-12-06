@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.forgemine3d.kxrvtq"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = ((System.currentTimeMillis() / 60000L).toInt()).coerceAtLeast(2)
+    versionName = "1.2"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

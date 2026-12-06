@@ -119,6 +119,21 @@ class MainActivity : ComponentActivity() {
     fun isAndroidApp(): Boolean = true
 
     @JavascriptInterface
+    fun saveSettingsJson(json: String?) {
+      if (json.isNullOrBlank()) return
+      getSharedPreferences("tho_ren_settings_prefs", Context.MODE_PRIVATE)
+        .edit()
+        .putString("settings_json", json)
+        .apply()
+    }
+
+    @JavascriptInterface
+    fun loadSettingsJson(): String {
+      return getSharedPreferences("tho_ren_settings_prefs", Context.MODE_PRIVATE)
+        .getString("settings_json", "") ?: ""
+    }
+
+    @JavascriptInterface
     fun vibrate(durationMs: Long, amplitude: Int) {
       val clampedDuration = durationMs.coerceIn(8L, 250L)
       val clampedAmp = amplitude.coerceIn(1, 255)
@@ -172,7 +187,7 @@ fun GameWebViewScreen(
             setSupportZoom(false)
             builtInZoomControls = false
             displayZoomControls = false
-            cacheMode = WebSettings.LOAD_DEFAULT
+            cacheMode = WebSettings.LOAD_NO_CACHE
           }
 
           addJavascriptInterface(bridge, "AndroidBridge")
@@ -192,7 +207,11 @@ fun GameWebViewScreen(
                     return try {
                       val inputStream = context.assets.open(assetPath)
                       val mime = guessMimeType(assetPath)
-                      val headers = mapOf("Access-Control-Allow-Origin" to "*")
+                      val headers = mapOf(
+                        "Access-Control-Allow-Origin" to "*",
+                        "Cache-Control" to "no-store, no-cache, must-revalidate",
+                        "Pragma" to "no-cache",
+                      )
                       WebResourceResponse(mime, "UTF-8", 200, "OK", headers, inputStream)
                     } catch (_: IOException) {
                       WebResourceResponse("text/plain", "UTF-8", 404, "Not Found", emptyMap(), null)

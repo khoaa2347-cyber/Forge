@@ -1227,4 +1227,106 @@ export function createIcicleMesh(rad, len) {
   return g;
 }
 
+export function createBlacksmithBedMesh() {
+  const g = new THREE.Group();
+  const oakMat = flatMat('#4A2E1B', { roughness: 0.86 });
+  const ironMat = flatMat('#334155', { roughness: 0.45, metalness: 0.78 });
+  const brassMat = flatMat('#B8860B', { roughness: 0.35, metalness: 0.82 });
+  const sheetMat = flatMat('#E7DCC8', { roughness: 0.92 });
+  const blanketMat = flatMat('#7C2D12', { roughness: 0.88 });
+  const pillowMat = flatMat('#F5EFE4', { roughness: 0.88 });
+
+  // Four corner oak posts & brass finials
+  for (const px of [-0.52, 0.52]) {
+    for (const pz of [-0.88, 0.88]) {
+      const h = pz > 0 ? 1.02 : 0.66;
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.11, h, 0.11), oakMat);
+      post.position.set(px, h * 0.5, pz);
+      post.castShadow = true;
+      g.add(post);
+
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.06, 0.13), brassMat);
+      cap.position.set(px, h + 0.03, pz);
+      g.add(cap);
+    }
+  }
+
+  // Headboard (+Z back against SE wall) & footboard
+  const headBoard = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.56, 0.08), oakMat);
+  headBoard.position.set(0, 0.68, 0.88);
+  const footBoard = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.28, 0.08), oakMat);
+  footBoard.position.set(0, 0.42, -0.88);
+
+  // Iron frame rails & bed platform
+  const frame = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.14, 1.78), oakMat);
+  frame.position.set(0, 0.32, 0);
+  const ironRailL = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.1, 1.76), ironMat);
+  ironRailL.position.set(-0.54, 0.32, 0);
+  const ironRailR = ironRailL.clone();
+  ironRailR.position.x = 0.54;
+
+  // Mattress, pillow & folded wool blanket
+  const mattress = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.16, 1.66), sheetMat);
+  mattress.position.set(0, 0.45, 0);
+  const blanket = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.17, 1.12), blanketMat);
+  blanket.position.set(0, 0.465, -0.26);
+  const blanketFold = new THREE.Mesh(new THREE.BoxGeometry(1.01, 0.06, 0.18), flatMat('#B45309', { roughness: 0.86 }));
+  blanketFold.position.set(0, 0.54, 0.25);
+
+  const pillow = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.12, 0.34), pillowMat);
+  pillow.position.set(0, 0.57, 0.58);
+  pillow.rotation.x = -0.14;
+
+  g.add(headBoard, footBoard, frame, ironRailL, ironRailR, mattress, blanket, blanketFold, pillow);
+  return g;
+}
+
+export function createDripstoneSpireMesh(rad, height, isStalactite = false) {
+  const g = new THREE.Group();
+  const baseMat = flatMat('#6F4E32', { roughness: 0.9, metalness: 0.05 });
+  const tipMat = flatMat('#8B6644', { roughness: 0.85, metalness: 0.06 });
+
+  const hLower = height * 0.54;
+  const hUpper = height * 0.46;
+  const lower = new THREE.Mesh(new THREE.CylinderGeometry(rad * 0.56, rad, hLower, 6), baseMat);
+  const upper = new THREE.Mesh(new THREE.ConeGeometry(rad * 0.56, hUpper, 6), tipMat);
+
+  if (isStalactite) {
+    lower.rotation.x = Math.PI;
+    lower.position.y = -hLower * 0.5;
+    upper.rotation.x = Math.PI;
+    upper.position.y = -hLower - hUpper * 0.5;
+  } else {
+    lower.position.y = hLower * 0.5;
+    upper.position.y = hLower + hUpper * 0.5;
+  }
+
+  g.add(lower, upper);
+  return g;
+}
+
+export function createIcicleMesh(rad, len) {
+  const g = new THREE.Group();
+  const iceMat = new THREE.MeshStandardMaterial({
+    color: '#BAE6FD',
+    roughness: 0.16,
+    metalness: 0.25,
+    emissive: '#0284C7',
+    emissiveIntensity: 0.06,
+    flatShading: true,
+    transparent: true,
+    opacity: 0.88,
+  });
+
+  const collar = new THREE.Mesh(new THREE.CylinderGeometry(rad * 1.1, rad * 0.72, len * 0.28, 6), iceMat);
+  collar.position.y = -len * 0.14;
+  const spire = new THREE.Mesh(new THREE.ConeGeometry(rad * 0.72, len * 0.74, 6), iceMat);
+  spire.rotation.x = Math.PI;
+  spire.position.y = -len * 0.28 - len * 0.37;
+
+  g.add(collar, spire);
+  g.userData.iceMat = iceMat;
+  return g;
+}
+
 

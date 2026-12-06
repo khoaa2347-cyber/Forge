@@ -27,6 +27,10 @@ const SETTINGS_META = {
     title: 'Góc Nhìn Camera (FOV)',
     desc: 'Mở rộng hoặc thu hẹp tầm nhìn góc thứ nhất. Giá trị chuẩn khuyến nghị từ 72° đến 85°.',
   },
+  brightness: {
+    title: 'Độ Sáng Thế Giới 3D (Brightness)',
+    desc: 'Điều chỉnh độ sáng và phơi sáng của riêng cảnh 3D (Xưởng Rèn & Hầm Mỏ) từ 50% đến 200%, giữ nguyên độ nét của các nút HUD.',
+  },
   fullscreen: {
     title: 'Chế Độ Toàn Màn Hình',
     desc: 'Ẩn thanh điều hướng hệ thống để tận dụng toàn bộ không gian màn hình khi rèn đồ và thám hiểm mỏ.',
@@ -93,6 +97,7 @@ export class MenuAndSettingsController {
     onEnterGame,
     onReturnMainMenu,
     onFovChange,
+    onBrightnessChange,
     onGraphicsQualityChange,
     onResetWorldRequested,
     onNewSeedRequested,
@@ -107,6 +112,7 @@ export class MenuAndSettingsController {
     this.onEnterGame = onEnterGame;
     this.onReturnMainMenu = onReturnMainMenu;
     this.onFovChange = onFovChange;
+    this.onBrightnessChange = onBrightnessChange;
     this.onGraphicsQualityChange = onGraphicsQualityChange;
     this.onResetWorldRequested = onResetWorldRequested;
     this.onNewSeedRequested = onNewSeedRequested;
@@ -678,6 +684,7 @@ export class MenuAndSettingsController {
     if (cat === 'display') {
       const qLabels = { low: 'Thấp', medium: 'Trung Bình', high: 'Cao' };
       const qVal = qLabels[s.graphicsQuality] || 'Cao';
+      const brightPct = Math.round((s.brightness ?? 1.0) * 100);
       this.settingsListEl.innerHTML = `
         <div class="rpg-row focused" data-meta-key="graphicsQuality">
           <span class="rpg-row-label">Chất Lượng Đồ Họa</span>
@@ -685,6 +692,13 @@ export class MenuAndSettingsController {
             <button class="rpg-step-arrow" data-step="quality:-1">&lt;</button>
             <span class="rpg-step-val" id="set-val-quality">${qVal}</span>
             <button class="rpg-step-arrow" data-step="quality:1">&gt;</button>
+          </div>
+        </div>
+        <div class="rpg-row" data-meta-key="brightness">
+          <span class="rpg-row-label">Độ Sáng 3D (Brightness)</span>
+          <div class="rpg-slider-wrap">
+            <input type="range" id="set-brightness" min="50" max="200" step="5" value="${brightPct}" />
+            <span class="rpg-slider-num" id="set-brightness-val">${brightPct}%</span>
           </div>
         </div>
         <div class="rpg-row" data-meta-key="fov">
@@ -854,6 +868,17 @@ export class MenuAndSettingsController {
           this._setFocusDescription('soundEnabled', s.soundEnabled ? 'Bật' : 'Tắt');
         }
       });
+    });
+
+    document.getElementById('set-brightness')?.addEventListener('input', (e) => {
+      const pct = Number(e.target.value);
+      const val = Math.max(0.5, Math.min(2.0, pct / 100));
+      gameState.state.settings.brightness = val;
+      const valEl = document.getElementById('set-brightness-val');
+      if (valEl) valEl.textContent = `${pct}%`;
+      this.onBrightnessChange?.(val);
+      gameState.saveSettings();
+      this._setFocusDescription('brightness', `${pct}%`);
     });
 
     document.getElementById('set-fov')?.addEventListener('input', (e) => {

@@ -15,17 +15,25 @@ function bootGame() {
   const container = document.getElementById('webgl-container');
   const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
 
+  let world = null;
+
   const applyGraphicsQuality = (quality = 'high') => {
     const dpr = window.devicePixelRatio || 1;
+    let baseExposure = 1.02;
     if (quality === 'low') {
       renderer.setPixelRatio(Math.min(dpr, 0.9));
-      renderer.toneMappingExposure = 0.96;
+      baseExposure = 0.96;
     } else if (quality === 'medium') {
       renderer.setPixelRatio(Math.min(dpr, 1.35));
-      renderer.toneMappingExposure = 1.0;
+      baseExposure = 1.0;
     } else {
       renderer.setPixelRatio(Math.min(dpr, 2.0));
-      renderer.toneMappingExposure = 1.02;
+      baseExposure = 1.02;
+    }
+    const bright = Math.max(0.5, Math.min(2.0, Number(gameState.state.settings.brightness ?? 1.0)));
+    renderer.toneMappingExposure = THREE.MathUtils.clamp(baseExposure * Math.pow(bright, 1.25), 0.35, 3.0);
+    if (world?.setBrightnessMultiplier) {
+      world.setBrightnessMultiplier(bright);
     }
     renderer.setSize(window.innerWidth, window.innerHeight);
   };
@@ -72,7 +80,8 @@ function bootGame() {
   window.addEventListener('pointerdown', unlockAudio, { once: true, capture: true });
   window.addEventListener('keydown', unlockAudio, { once: true, capture: true });
 
-  const world = new GameWorld(scene);
+  world = new GameWorld(scene);
+  world.setBrightnessMultiplier(gameState.state.settings.brightness ?? 1.0);
   let gameUI = null;
   let controller = null;
   let forgeStage = null;
@@ -223,6 +232,7 @@ function bootGame() {
         world.exitToWorkshop();
       }
       world.applyTimeOfDayLighting(gameState.isNight());
+      applyGraphicsQuality(gameState.state.settings.graphicsQuality || 'high');
       world.refreshElevatorConsole();
       world.refreshDebtSign();
       world.refreshAllWallRacks();
@@ -243,8 +253,12 @@ function bootGame() {
       camera.fov = fov;
       camera.updateProjectionMatrix();
     },
+    onBrightnessChange: () => applyGraphicsQuality(gameState.state.settings.graphicsQuality || 'high'),
     onGraphicsQualityChange: (q) => applyGraphicsQuality(q),
-    onResetWorldRequested: (isFullReset) => gameUI?.resetWorldAfterDataChange(isFullReset),
+    onResetWorldRequested: (isFullReset) => {
+      gameUI?.resetWorldAfterDataChange(isFullReset);
+      applyGraphicsQuality(gameState.state.settings.graphicsQuality || 'high');
+    },
     onNewSeedRequested: () => {
       const newSeed = gameState.setNewWorldSeed();
       gameUI?.resetWorldAfterDataChange(false);

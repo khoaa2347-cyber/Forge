@@ -17,9 +17,29 @@ import {
 } from './data.js';
 
 const STORAGE_KEY = 'tho_ren_ham_mo_3d_save_v1';
+const SETTINGS_STORAGE_KEY = 'tho_ren_ham_mo_3d_settings_v1';
 
 export function generateRandomWorldSeed() {
   return String(Math.floor(100000 + Math.random() * 900000));
+}
+
+function createDefaultSettings() {
+  return {
+    fov: 75,
+    brightness: 1.0,
+    sensitivity: 1.0,
+    fullscreen: true,
+    soundEnabled: true,
+    sfxVolume: 1.0,
+    graphicsQuality: 'high',
+    alwaysShowTouch: true,
+    playerName: 'Thợ Rèn',
+    hudLayout: {
+      globalScale: 1.0,
+      opacity: 0.95,
+      items: {},
+    },
+  };
 }
 
 function createDefaultState() {
@@ -67,21 +87,7 @@ function createDefaultState() {
     heldTool: 'pickaxe', // 'pickaxe' | 'hammer' | 'weapon' | 'ore' | 'consumable' | 'none'
     heldOreId: null, // Raw ore id currently carried in right hand
     heldConsumableId: null, // 'lantern' | 'glowstick' | 'oil_bottle' | 'medkit' currently carried in right hand
-    settings: {
-      fov: 75,
-      sensitivity: 1.0,
-      fullscreen: true,
-      soundEnabled: true,
-      sfxVolume: 1.0,
-      graphicsQuality: 'high',
-      alwaysShowTouch: true,
-      playerName: 'Thợ Rèn',
-      hudLayout: {
-        globalScale: 1.0,
-        opacity: 0.95,
-        items: {},
-      },
-    },
+    settings: createDefaultSettings(),
     worldSeed: generateRandomWorldSeed(),
     exploredMap: { 1: [], 2: [], 3: [], 4: [], 5: [] },
     openedChests: {},
@@ -124,18 +130,95 @@ class GameStateManager {
     }
   }
 
+  _sanitizeSettings(raw) {
+    const def = createDefaultSettings();
+    const src = raw && typeof raw === 'object' ? raw : {};
+    const rawHud = src.hudLayout && typeof src.hudLayout === 'object' ? src.hudLayout : {};
+    const clamp = (v, min, max, fb) => {
+      const n = Number(v);
+      return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : fb;
+    };
+    const quality = ['low', 'medium', 'high'].includes(src.graphicsQuality)
+      ? src.graphicsQuality
+      : def.graphicsQuality;
+
+    return {
+      fov: Math.round(clamp(src.fov, 60, 110, def.fov)),
+      brightness: Number(clamp(src.brightness, 0.5, 2.0, def.brightness).toFixed(2)),
+      sensitivity: Number(clamp(src.sensitivity, 0.3, 3.0, def.sensitivity).toFixed(2)),
+      fullscreen: typeof src.fullscreen === 'boolean' ? src.fullscreen : def.fullscreen,
+      soundEnabled: typeof src.soundEnabled === 'boolean' ? src.soundEnabled : def.soundEnabled,
+      sfxVolume: Number(clamp(src.sfxVolume, 0, 1, def.sfxVolume).toFixed(2)),
+      graphicsQuality: quality,
+      alwaysShowTouch: typeof src.alwaysShowTouch === 'boolean' ? src.alwaysShowTouch : def.alwaysShowTouch,
+      playerName:
+        typeof src.playerName === 'string' && src.playerName.trim()
+          ? src.playerName.trim().slice(0, 18)
+          : def.playerName,
+      hudLayout: {
+        globalScale: clamp(rawHud.globalScale, 0.5, 1.5, 1.0),
+        opacity: clamp(rawHud.opacity, 0.2, 1.0, 0.95),
+        items:
+          rawHud.items && typeof rawHud.items === 'object'
+            ? JSON.parse(JSON.stringify(rawHud.items))
+            : {},
+      },
+    };
+  }
+
+  _readPersistentSettings() {
+    let webSettings = null;
+    let nativeSettings = null;
+    try {
+      const rawWeb = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
+      if (rawWeb) webSettings = JSON.parse(rawWeb);
+    } catch (_e) {
+      webSettings = null;
+    }
+    try {
+      const rawNative = window.AndroidBridge?.loadSettingsJson?.();
+      if (rawNative && typeof rawNative === 'string' && rawNative.trim()) {
+        nativeSettings = JSON.parse(rawNative);
+      }
+    } catch (_e) {
+      nativeSettings = null;
+    }
+    if (webSettings && nativeSettings) {
+      return { ...nativeSettings, ...webSettings };
+    }
+    return webSettings || nativeSettings || null;
+  }
+
+  saveSettings() {
+    this.state.settings = this._sanitizeSettings(this.state.settings);
+    const json = JSON.stringify(this.state.settings);
+    try {
+      window.localStorage.setItem(SETTINGS_STORAGE_KEY, json);
+    } catch (_e) {
+      // Ignore storage quota errors
+    }
+    try {
+      window.AndroidBridge?.saveSettingsJson?.(json);
+    } catch (_e) {
+      // Ignore bridge errors on desktop browser
+    }
+  }
+
   load() {
+    const persistentSettings = this._readPersistentSettings();
     try {
       const raw = window.localStorage.getItem(STORAGE_KEY);
       if (!raw) {
         this.hasSaveFile = false;
+        if (persistentSettings) {
+          this.state.settings = this._sanitizeSettings(persistentSettings);
+        }
         return;
       }
       this.hasSaveFile = true;
       const parsed = JSON.parse(raw);
       const def = createDefaultState();
-      const parsedSettings = parsed.settings || {};
-      const parsedHud = parsedSettings.hudLayout || {};
+      const mergedSettings = this._sanitizeSettings(persistentSettings || parsed.settings || {});
       this.state = {
         ...def,
         ...parsed,
@@ -145,15 +228,7 @@ class GameStateManager {
         exploration: { ...def.exploration, ...(parsed.exploration || {}) },
         stats: { ...def.stats, ...(parsed.stats || {}) },
         ores: { ...def.ores, ...(parsed.ores || {}) },
-        settings: {
-          ...def.settings,
-          ...parsedSettings,
-          hudLayout: {
-            globalScale: typeof parsedHud.globalScale === 'number' ? parsedHud.globalScale : 1.0,
-            opacity: typeof parsedHud.opacity === 'number' ? parsedHud.opacity : 0.95,
-            items: parsedHud.items && typeof parsedHud.items === 'object' ? parsedHud.items : {},
-          },
-        },
+        settings: mergedSettings,
         lifetimeStats: { ...def.lifetimeStats, ...(parsed.lifetimeStats || {}) },
         inventory: Array.isArray(parsed.inventory) ? parsed.inventory : [],
         wallRacks:
@@ -188,13 +263,18 @@ class GameStateManager {
       }
       this._migrateAndSanitizeHotbar(parsed.hotbar);
       this._syncActiveHandFromHotbar();
+      this.saveSettings();
     } catch (_e) {
       this.state = createDefaultState();
+      if (persistentSettings) {
+        this.state.settings = this._sanitizeSettings(persistentSettings);
+      }
       this.hasSaveFile = false;
     }
   }
 
   save() {
+    this.saveSettings();
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(this.state));
       this.hasSaveFile = true;
@@ -204,7 +284,7 @@ class GameStateManager {
   }
 
   startNewGame({ seed = null, difficulty = 'normal', playerName = null } = {}) {
-    const prevSettings = this.state.settings ? JSON.parse(JSON.stringify(this.state.settings)) : createDefaultState().settings;
+    const prevSettings = this._sanitizeSettings(this.state.settings);
     if (playerName && String(playerName).trim()) {
       prevSettings.playerName = String(playerName).trim().slice(0, 18);
     }
@@ -259,7 +339,10 @@ class GameStateManager {
   }
 
   resetAll() {
+    const keptSettings = this._sanitizeSettings(this.state.settings);
     this.state = createDefaultState();
+    this.state.settings = keptSettings;
+    this.sessionMinedOres = {};
     this.save();
     this.emit();
   }

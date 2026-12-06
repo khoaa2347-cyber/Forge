@@ -254,6 +254,9 @@ export class FPSController {
     this.bodyFireSystem.update(0.05, 0, 0, true);
 
     this.resetVitals(100);
+    this.baseFov = Number(gameState.state.settings.fov) || 75;
+    this.camera.fov = THREE.MathUtils.clamp(this.baseFov, 55, 118);
+    this.camera.updateProjectionMatrix();
     this.position.set(0, 1.65, 3.6);
     this.yaw = 0;
     this.pitch = -0.05;
@@ -302,10 +305,11 @@ export class FPSController {
     if (this.mainMenuActive) {
       this.cancelMedkitUse(false);
     } else {
+      this.baseFov = Number(gameState.state.settings.fov) || 75;
       this.camYaw = this.yaw;
       this.camPitch = this.pitch;
       this.prevYaw = this.yaw;
-      this.camera.fov = THREE.MathUtils.clamp(this.baseFov + 8, 68, 102);
+      this.camera.fov = THREE.MathUtils.clamp(this.baseFov, 55, 118);
       this.camera.updateProjectionMatrix();
     }
     this.playerRig.root.visible = !this.mainMenuActive && !this.cutsceneHidden;
@@ -1687,9 +1691,11 @@ export class FPSController {
     );
     this.camera.quaternion.setFromEuler(this.euler);
 
-    // Subtle wide-angle Bodycam FOV (+8 deg base + +5 deg sprint surge + dizzy pulse)
+    // Dynamic Bodycam FOV matching player's exact FOV setting (+5 deg sprint surge + dizzy pulse)
+    const liveBaseFov = Number(gameState.state.settings.fov) || this.baseFov || 75;
+    this.baseFov = liveBaseFov;
     const dizzyFov = this.dizzyRemaining > 0 ? Math.sin(nowSec * 3.5) * 4.5 * dizzyRatio : 0;
-    const desiredFov = THREE.MathUtils.clamp(this.baseFov + 8 + (isActuallySprinting ? 5 : 0) + dizzyFov, 68, 105);
+    const desiredFov = THREE.MathUtils.clamp(liveBaseFov + (isActuallySprinting ? 5 : 0) + dizzyFov, 55, 118);
     if (Math.abs(this.camera.fov - desiredFov) > 0.08) {
       this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, desiredFov, Math.min(1, dt * 9));
       this.camera.updateProjectionMatrix();
