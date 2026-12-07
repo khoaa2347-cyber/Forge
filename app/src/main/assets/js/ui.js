@@ -54,17 +54,18 @@ export class GameUI {
     this.flashlightText = document.getElementById('flashlight-text');
     this.compassPill = document.getElementById('compass-pill');
     this.compassText = document.getElementById('compass-text');
-    this.leftHandPill = document.getElementById('lefthand-pill');
-    this.leftHandText = document.getElementById('lefthand-text');
-    this._lastLeftHandHtml = '';
 
-    // Mobile action pad, 4-slot hotbar & top bag quick-stow buttons
+    // Mobile action pad, 4-slot hotbar & top bag button
     this.hotbarEl = document.getElementById('hotbar');
     this.hotbarSlots = Array.from(document.querySelectorAll('#hotbar .hotbar-slot'));
     this.swapLeftBtn = document.getElementById('btn-swap-left');
     this.useItemBtn = document.getElementById('btn-use-item');
     this.useItemLabel = document.getElementById('use-btn-label');
     this.throwBtn = document.getElementById('btn-throw-item');
+    this.stowBagBtn = document.getElementById('btn-stow-bag');
+    this.bandageBtn = document.getElementById('btn-bandage');
+    this.bandageCountEl = document.getElementById('bandage-count');
+    this.mineBtn = document.getElementById('btn-mine');
     this.bagBtn = document.getElementById('btn-open-bag');
     this.bagBtnLabel = document.getElementById('bag-btn-label');
     this.sprintBtn = document.getElementById('btn-sprint');
@@ -203,6 +204,21 @@ export class GameUI {
     }
     if (this.survivalHud && rem > 0.05) {
       this.survivalHud.classList.remove('hidden');
+    }
+    this._syncBandageButton();
+  }
+
+  _syncBandageButton() {
+    if (!this.bandageBtn) return;
+    const count = gameState.state?.exploration?.bandages || 0;
+    const hp = this.controller?.hp ?? gameState.state?.hp ?? 100;
+    const maxHp = this.controller?.maxHp ?? 100;
+    const burning = (this.controller?.burnRemaining || 0) > 0.05;
+    const injured = hp < maxHp - 0.05;
+    const show = count >= 1 && (injured || burning);
+    this.bandageBtn.classList.toggle('ctx-hidden', !show);
+    if (this.bandageCountEl) {
+      this.bandageCountEl.textContent = String(count);
     }
   }
 
@@ -449,6 +465,9 @@ export class GameUI {
 
   _bindButtons() {
     this._bindActionTap(this.bagBtn, () => {
+      this.openInventory();
+    });
+    this._bindActionTap(this.stowBagBtn, () => {
       if (gameState.isHoldingStowableItem()) {
         const res = gameState.storeHeldToBag();
         if (res.ok) {
@@ -457,10 +476,11 @@ export class GameUI {
           this.controller.refreshLeftHandViewmodel();
           this.refreshHUD();
           this.showToast(`${svgIcon('bag')} Đã cất ${res.label} vào Balo!`, '#34D399');
-          return;
         }
       }
-      this.openInventory();
+    });
+    this._bindActionTap(this.bandageBtn, () => {
+      this.controller.startBandageUse();
     });
     this._bindActionTap(document.getElementById('btn-open-settings'), () => {
       this.openSettings();
@@ -473,7 +493,7 @@ export class GameUI {
     document.getElementById('btn-close-enhance')?.addEventListener('click', () => this.forgeUI.closeEnhance());
     document.getElementById('btn-close-settings')?.addEventListener('click', () => this.closeAllModals());
 
-    this._bindActionTap(document.getElementById('btn-mine'), () => {
+    this._bindActionTap(this.mineBtn, () => {
       this.controller.triggerPrimaryAction();
     });
 
@@ -581,7 +601,11 @@ export class GameUI {
     }
 
     this.cancelMedkitBtn?.addEventListener('click', () => {
-      this.controller.cancelMedkitUse(true);
+      if (this.controller.bandageState?.active) {
+        this.controller.cancelBandageUse(true);
+      } else {
+        this.controller.cancelMedkitUse(true);
+      }
     });
 
     this.refreshTouchVisibility();
@@ -636,6 +660,7 @@ export class GameUI {
       this.vitalsGauge.classList.toggle('hp-low', hpPct <= 35);
       this.vitalsGauge.classList.toggle('sta-exhausted', Boolean(staminaExhausted));
     }
+    this._syncBandageButton();
   }
 
   renderHotbar() {
@@ -731,41 +756,55 @@ export class GameUI {
     this.renderHotbar();
 
     const stowable = gameState.isHoldingStowableItem();
-    if (this.bagBtn) {
-      if (this.bagBtnLabel) {
-        this.bagBtnLabel.textContent = stowable ? 'Cất Balo' : 'Balo';
-      }
-      this.bagBtn.classList.toggle('stow-ready', stowable);
+    if (this.bagBtnLabel) {
+      this.bagBtnLabel.textContent = 'Balo';
+    }
+    if (this.stowBagBtn) {
+      this.stowBagBtn.classList.toggle('ctx-hidden', !stowable);
+    }
+    if (this.mineBtn) {
+      this.mineBtn.classList.toggle('ctx-hidden', st.heldTool !== 'pickaxe');
     }
     if (this.throwBtn) {
-      this.throwBtn.classList.toggle('hidden', !gameState.isHoldingThrowableItem());
+      this.throwBtn.classList.toggle('ctx-hidden', !gameState.isHoldingThrowableItem());
     }
 
     const ex = st.exploration || {};
     const hasAnyLeft = Boolean(ex.hasLantern || ex.hasFlashlight || ex.hasCompass || ex.glowsticks > 0);
     if (this.swapLeftBtn) {
-      this.swapLeftBtn.classList.toggle('hidden', !hasAnyLeft);
+      this.swapLeftBtn.classList.toggle('ctx-hidden', !hasAnyLeft);
+    }
+
+    const isHoldingCrankFlash = Boolean(this.controller?.isFlashlightCrankPrimary?.());
+    const rightCons = st.heldTool === 'consumable' ? st.heldConsumableId : null;
+    const isHoldingUsableCons = Boolean(rightCons && ['medkit', 'oil_bottle', 'glowstick'].includes(rightCons));
+    const injuredWithMedkit = (ex.medkits || 0) > 0 && (this.controller?.hp ?? st.hp ?? 100) < (this.controller?.maxHp ?? 100) - 0.05;
+    const leftGlowReady = ex.leftHandItem === 'glowstick' && (ex.glowsticks || 0) > 0;
+    const oilRefillReady = (ex.oilBottles || 0) > 0 && ex.hasLantern;
+    const hasUseAction = Boolean(isHoldingCrankFlash || isHoldingUsableCons || injuredWithMedkit || leftGlowReady || oilRefillReady);
+
+    if (this.useItemBtn) {
+      this.useItemBtn.classList.toggle('ctx-hidden', !hasUseAction);
     }
     if (this.useItemLabel) {
-      if (st.heldTool === 'consumable' && st.heldConsumableId === 'medkit') {
+      if (rightCons === 'medkit') {
         this.useItemLabel.textContent = 'Dùng (8s)';
-      } else if (st.heldTool === 'consumable' && st.heldConsumableId === 'oil_bottle') {
+      } else if (rightCons === 'oil_bottle') {
         this.useItemLabel.textContent = 'Đổ Dầu';
-      } else if (this.controller?.isFlashlightCrankPrimary?.()) {
+      } else if (isHoldingCrankFlash) {
         this.useItemLabel.textContent = 'Quay Đèn';
-      } else if ((ex.medkits || 0) > 0 && this.controller && this.controller.hp < this.controller.maxHp) {
+      } else if (injuredWithMedkit) {
         this.useItemLabel.textContent = `Sơ Cứu (${ex.medkits})`;
-      } else if (ex.leftHandItem === 'glowstick' && ex.glowsticks > 0) {
-        this.useItemLabel.textContent = `Gậy (${ex.glowsticks})`;
-      } else if ((ex.oilBottles || 0) > 0 && ex.hasLantern) {
+      } else if (leftGlowReady || rightCons === 'glowstick') {
+        this.useItemLabel.textContent = `Gậy (${ex.glowsticks || 0})`;
+      } else if (oilRefillReady) {
         this.useItemLabel.textContent = `Dầu (${ex.oilBottles})`;
-      } else if (ex.leftHandItem === 'compass' && ex.hasCompass) {
-        this.useItemLabel.textContent = 'La Bàn';
       } else {
         this.useItemLabel.textContent = 'Dùng Đồ';
       }
     }
 
+    this._syncBandageButton();
     this.menuController?.refreshMultiplayerBadge();
     this.updateSurvivalHUD();
   }
@@ -830,36 +869,6 @@ export class GameUI {
         if (this.compassText.textContent !== cTxt) this.compassText.textContent = cTxt;
       }
     }
-
-    if (this.leftHandPill && this.leftHandText) {
-      const hasAny = Boolean(ex.hasLantern || ex.hasFlashlight || ex.hasCompass || ex.glowsticks > 0);
-      this.leftHandPill.classList.toggle('hidden', !hasAny);
-      if (hasAny) {
-        const rightLantern = gameState.isUniqueConsumableInHotbar('lantern') || (st.heldTool === 'consumable' && st.heldConsumableId === 'lantern');
-        const rightFlash = gameState.isUniqueConsumableInHotbar('flashlight') || (st.heldTool === 'consumable' && st.heldConsumableId === 'flashlight');
-        const rightCompass = gameState.isUniqueConsumableInHotbar('compass') || (st.heldTool === 'consumable' && st.heldConsumableId === 'compass');
-        let nextHtml = `${svgIcon('lefthand')} Tay trái: Trống`;
-        if (ex.leftHandItem === 'lantern' && ex.hasLantern && !rightLantern) {
-          nextHtml = `${svgIcon('lefthand')} Tay trái: ${svgIcon('lantern')} Đèn Dầu [F đổi]`;
-        } else if (ex.leftHandItem === 'flashlight' && ex.hasFlashlight && !rightFlash) {
-          nextHtml = `${svgIcon('lefthand')} Tay trái: ${svgIcon('flashlight')} Đèn Pin [F đổi / Giữ Dùng Đồ]`;
-        } else if (ex.leftHandItem === 'compass' && ex.hasCompass && !rightCompass) {
-          nextHtml = `${svgIcon('lefthand')} Tay trái: ${svgIcon('compass')} La Bàn [F đổi]`;
-        } else if (ex.leftHandItem === 'glowstick' && ex.glowsticks > 0) {
-          nextHtml = `${svgIcon('lefthand')} Tay trái: ${svgIcon('glowstick')} Gậy Sáng (x${ex.glowsticks}) [G dùng]`;
-        } else if (rightFlash && ex.hasFlashlight) {
-          nextHtml = `${svgIcon('lefthand')} Tay trái: Trống ([F] lấy lại Đèn Pin)`;
-        } else if (rightCompass && ex.hasCompass) {
-          nextHtml = `${svgIcon('lefthand')} Tay trái: Trống ([F] lấy lại La Bàn)`;
-        } else if (rightLantern && ex.hasLantern) {
-          nextHtml = `${svgIcon('lefthand')} Tay trái: Trống ([F] lấy lại Đèn Dầu)`;
-        }
-        if (this._lastLeftHandHtml !== nextHtml) {
-          this._lastLeftHandHtml = nextHtml;
-          this.leftHandText.innerHTML = nextHtml;
-        }
-      }
-    }
   }
 
   updateTargetHUD(target, inMine) {
@@ -874,6 +883,7 @@ export class GameUI {
       this.targetBox.classList.add('hidden');
       this.crosshair.classList.remove('active');
       this.interactBtn?.classList.remove('pulse');
+      this.interactBtn?.classList.add('ctx-hidden');
       return;
     }
 
@@ -889,12 +899,17 @@ export class GameUI {
       this.targetHpFill.style.width = `${pct}%`;
       this.targetHint.textContent = `HP: ${Math.ceil(r.hp)} / ${r.maxHp} • Chạm [ĐÀO]`;
       this.interactBtn?.classList.remove('pulse');
+      this.interactBtn?.classList.add('ctx-hidden');
     } else if (target.type === 'interactable') {
       const inter = target.interactable;
       this.targetTitle.textContent = inter.label;
       this.targetHpWrap.classList.add('hidden');
       this.targetHint.textContent = `[E] ${inter.actionText}`;
+      this.interactBtn?.classList.remove('ctx-hidden');
       this.interactBtn?.classList.add('pulse');
+    } else {
+      this.interactBtn?.classList.remove('pulse');
+      this.interactBtn?.classList.add('ctx-hidden');
     }
   }
 
@@ -1637,6 +1652,17 @@ export class GameUI {
               st.gold < EXPLORATION_SHOP.MEDKIT_COST ? 'disabled' : ''
             }>Mua Bộ Sơ Cứu (${EXPLORATION_SHOP.MEDKIT_COST.toLocaleString()} G)</button>
           </div>
+
+          <div class="shop-card" style="border-color:#FB7185">
+            <div>
+              <strong>${svgIcon('bandage')} Băng Gạc Y Tế</strong>
+              <div class="muted-text">Quấn nhanh trong 1.5s để hồi ngay +${EXPLORATION_SHOP.BANDAGE_HEAL_AMOUNT} HP và dập tắt hoàn toàn trạng thái Bốc Cháy.</div>
+              <div class="up-bonus">Trong balo: <strong>x${ex.bandages || 0} cuộn</strong> • Giá cố định: ${EXPLORATION_SHOP.BANDAGE_COST.toLocaleString()} G</div>
+            </div>
+            <button class="small-btn ${st.gold >= EXPLORATION_SHOP.BANDAGE_COST ? 'green' : ''}" id="btn-buy-bandage" ${
+              st.gold < EXPLORATION_SHOP.BANDAGE_COST ? 'disabled' : ''
+            }>Mua Băng Gạc (${EXPLORATION_SHOP.BANDAGE_COST.toLocaleString()} G)</button>
+          </div>
             ${
               !st.tools?.hasPickaxe || !st.tools?.hasHammer
                 ? `<div class="shop-card" style="grid-column:1 / -1;border-color:#F59E0B">
@@ -1793,6 +1819,17 @@ export class GameUI {
         if (res.ok) {
           sound.playCoins();
           this.showToast(`${svgIcon('medkit')} Đã mua Bộ Sơ Cứu! (Trong balo: x${res.count})`, '#34D399');
+          this.openDebtCollector(highlightId, 'shop');
+        } else {
+          this.showToast(res.reason, '#F87171');
+        }
+      });
+
+      document.getElementById('btn-buy-bandage')?.addEventListener('click', () => {
+        const res = gameState.buyBandage();
+        if (res.ok) {
+          sound.playCoins();
+          this.showToast(`${svgIcon('bandage')} Đã mua Băng Gạc Y Tế! (Trong balo: x${res.count})`, '#34D399');
           this.openDebtCollector(highlightId, 'shop');
         } else {
           this.showToast(res.reason, '#F87171');
@@ -2483,6 +2520,20 @@ export class GameUI {
               }
             </div>
           </div>
+
+          <div class="item-row">
+            <div>
+              <strong>${svgIcon('bandage')} Băng Gạc Y Tế</strong>
+              <div class="muted-text">Trong balo: <strong>x${ex.bandages || 0} cuộn</strong> • Quấn nhanh 1.5s hồi +35 HP &amp; dập lửa ngay lập tức (Giá 800 G).</div>
+            </div>
+            <div class="row-actions">
+              ${
+                (ex.bandages || 0) > 0
+                  ? `<button class="small-btn green" id="btn-bag-use-bandage">${svgIcon('bandage')} Quấn Băng (1.5s)</button>`
+                  : ''
+              }
+            </div>
+          </div>
         </div>
       `;
 
@@ -2539,6 +2590,11 @@ export class GameUI {
       document.getElementById('btn-bag-use-medkit')?.addEventListener('click', () => {
         this.closeAllModals();
         this.controller.startMedkitUse(false);
+      });
+
+      document.getElementById('btn-bag-use-bandage')?.addEventListener('click', () => {
+        this.closeAllModals();
+        this.controller.startBandageUse();
       });
     } else {
       content.innerHTML =

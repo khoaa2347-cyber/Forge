@@ -290,6 +290,9 @@ export const EXPLORATION_SHOP = {
   MEDKIT_COST: 10000,
   MEDKIT_HEAL_AMOUNT: 50,
   MEDKIT_USE_SEC: 8.0,
+  BANDAGE_COST: 800,
+  BANDAGE_HEAL_AMOUNT: 35,
+  BANDAGE_USE_SEC: 1.5,
   DEFAULT_OXYGEN_SEC: 120, // 2 phút
   OXYGEN_LEVELS: [
     { level: 1, durationSec: 300, cost: 3000, label: 'Bình Oxy Cấp 1 (5 phút)' },

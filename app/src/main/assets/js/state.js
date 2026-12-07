@@ -104,6 +104,7 @@ function createDefaultState() {
       glowsticks: 0,
       glowstickBuyCount: 0,
       medkits: 0,
+      bandages: 0,
       oxygenLevel: 0,
       leftHandItem: 'lantern', // 'lantern' | 'flashlight' | 'compass' | 'glowstick' | 'none'
     },
@@ -263,6 +264,7 @@ class GameStateManager {
     );
     this.state.exploration.flashlightOn =
       Boolean(this.state.exploration.flashlightOn) && this.state.exploration.flashlightEnergy > 0;
+    this.state.exploration.bandages = Math.max(0, Math.floor(Number(this.state.exploration.bandages) || 0));
     if (!this.isTestMode) {
       if (this.state.dayNumber >= DAY_NIGHT_CONFIG.SPECIAL_INTERVAL_DAYS && this.state.dayNumber % DAY_NIGHT_CONFIG.SPECIAL_INTERVAL_DAYS === 0) {
         if (!this.state.activeSpecialTier || this.state.specialTierDay !== this.state.dayNumber) {
@@ -702,6 +704,7 @@ class GameStateManager {
     ex.oilBottles = (Number(ex.oilBottles) || 0) + 99;
     ex.glowsticks = (Number(ex.glowsticks) || 0) + 99;
     ex.medkits = Math.max(10, Number(ex.medkits) || 0);
+    ex.bandages = Math.max(10, Number(ex.bandages) || 0);
     ex.oxygenLevel = 4;
     if (!ex.leftHandItem || ex.leftHandItem === 'none') {
       ex.leftHandItem = this.isUniqueConsumableInHotbar('lantern') ? 'flashlight' : 'lantern';
@@ -1092,6 +1095,26 @@ class GameStateManager {
     this.save();
     this.emit();
     return { ok: true, healAmount: EXPLORATION_SHOP.MEDKIT_HEAL_AMOUNT };
+  }
+
+  buyBandage() {
+    const ex = this.state.exploration;
+    const cost = EXPLORATION_SHOP.BANDAGE_COST;
+    if (this.state.gold < cost) return { ok: false, reason: `Cần ${cost.toLocaleString()} Vàng!` };
+    this.state.gold -= cost;
+    ex.bandages = (ex.bandages || 0) + 1;
+    this.save();
+    this.emit();
+    return { ok: true, count: ex.bandages };
+  }
+
+  consumeBandage() {
+    const ex = this.state.exploration;
+    if ((ex.bandages || 0) <= 0) return { ok: false, reason: 'Hết Băng Gạc trong Balo!' };
+    ex.bandages -= 1;
+    this.save();
+    this.emit();
+    return { ok: true, healAmount: EXPLORATION_SHOP.BANDAGE_HEAL_AMOUNT, remaining: ex.bandages };
   }
 
   buyGlowstick() {

@@ -1107,7 +1107,7 @@ export function createDefaultPose() {
 }
 
 function applyHeldArmOverlays(pose, anim, t, rightKind, leftKind, firstPerson = false) {
-  if (anim === 'medkit') return;
+  if (anim === 'medkit' || anim === 'bandage') return;
 
   const isSwing = anim === 'mine';
   const sway = Math.sin(t * 2.1);
@@ -1254,6 +1254,7 @@ export function evaluateKopiPose(
     firstPerson = false,
     swingNorm = null,
     medkitElapsed = 0,
+    bandageElapsed = 0,
     crouching = false,
     airborne = false,
     jumpVel = 0,
@@ -1531,11 +1532,39 @@ export function evaluateKopiPose(
       break;
     }
 
+    case 'bandage': {
+      const dur = 1.5;
+      const e = clamp(bandageElapsed, 0, dur);
+      const enter = smoothstep(0, 0.22, e);
+      const exit = smoothstep(dur - 0.22, dur, e);
+      const wrapPhase = e * 7.2;
+      const orbY = Math.sin(wrapPhase);
+      const orbZ = Math.cos(wrapPhase);
+
+      n.rootY = -0.015 + Math.sin(e * 4.5) * 0.005;
+      n.spinePitch = 0.05;
+      n.armLPitch = lerp(-0.35, -0.88, enter) * (1 - exit * 0.45);
+      n.armLYaw = lerp(-0.15, -0.68, enter);
+      n.armLRoll = lerp(0.12, -0.04, enter);
+      n.forearmLPitch = lerp(-0.6, -1.16, enter);
+      n.forearmLYaw = lerp(0.1, 0.46, enter);
+      n.handLPitch = 0.16;
+
+      n.armRPitch = (-0.84 + orbY * 0.15) * (1 - exit * 0.35);
+      n.armRYaw = 0.52 + orbZ * 0.2;
+      n.armRRoll = -0.04 + orbZ * 0.09;
+      n.forearmRPitch = -1.06 - orbY * 0.24;
+      n.forearmRYaw = -0.28 + orbZ * 0.16;
+      n.handRPitch = -0.14 + orbY * 0.32;
+      n.handRRoll = orbZ * 0.45;
+      break;
+    }
+
     default:
       break;
   }
 
-  if (crouching && anim !== 'medkit') {
+  if (crouching && anim !== 'medkit' && anim !== 'bandage') {
     n.rootY -= firstPerson ? 0.3 : 0.34;
     n.pelvisPitch += firstPerson ? 0.05 : 0.16;
     n.spinePitch += firstPerson ? 0.04 : 0.18;

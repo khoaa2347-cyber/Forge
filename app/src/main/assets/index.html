@@ -37,9 +37,8 @@
         <span class="hud-icon icon-bag" aria-hidden="true"></span>
         <span id="bag-btn-label">Balo</span>
       </button>
-      <button class="hud-btn hud-btn-settings" id="btn-open-settings" data-hud-id="settings" aria-label="Mở Cài Đặt">
+      <button class="hud-btn hud-btn-settings" id="btn-open-settings" data-hud-id="settings" aria-label="Mở Cài Đặt" title="Cài Đặt">
         <span class="hud-icon icon-settings" aria-hidden="true"></span>
-        <span class="hud-btn-label">Cài Đặt</span>
       </button>
     </div>
   </header>
@@ -102,9 +101,6 @@
     <div class="surv-pill burn hidden" id="burn-hud-pill">
       <span class="svg-slot" data-ico="flame"></span>
       <span id="burn-hud-text">CHÁY 8.0s</span>
-    </div>
-    <div class="surv-pill lefthand hidden" id="lefthand-pill">
-      <span id="lefthand-text"><span class="svg-slot" data-ico="lefthand"></span> Tay trái: Trống</span>
     </div>
   </div>
 
@@ -176,11 +172,20 @@
     </div>
     <div id="touch-look-zone"></div>
     <div id="action-pad">
-      <button class="act-btn act-btn-throw hidden" id="btn-throw-item" data-hud-id="throw" aria-label="Ném hoặc thả vật phẩm đang cầm">
+      <button class="act-btn act-btn-throw ctx-hidden" id="btn-throw-item" data-hud-id="throw" aria-label="Ném hoặc thả vật phẩm đang cầm">
         <span class="svg-slot hud-mini-svg" data-ico="target"></span>
         <span>Ném</span>
       </button>
-      <button class="act-btn act-btn-swapleft hidden" id="btn-swap-left" data-hud-id="swap_left" aria-label="Đổi tay trái">
+      <button class="act-btn act-btn-bandage ctx-hidden" id="btn-bandage" data-hud-id="bandage" aria-label="Quấn Băng Gạc (1.5s)">
+        <span class="svg-slot hud-mini-svg" data-ico="bandage"></span>
+        <span class="bandage-count-badge" id="bandage-count">0</span>
+        <span>Băng Gạc</span>
+      </button>
+      <button class="act-btn act-btn-stow ctx-hidden" id="btn-stow-bag" data-hud-id="stow_bag" aria-label="Cất vật phẩm đang cầm vào Balo">
+        <span class="svg-slot hud-mini-svg" data-ico="bag"></span>
+        <span>Cất Balo</span>
+      </button>
+      <button class="act-btn act-btn-swapleft ctx-hidden" id="btn-swap-left" data-hud-id="swap_left" aria-label="Đổi tay trái">
         <span class="svg-slot hud-mini-svg" data-ico="lefthand"></span>
         <span>Tay Trái</span>
       </button>
@@ -192,11 +197,11 @@
         <span class="svg-slot hud-mini-svg" data-ico="jump"></span>
         <span>Nhảy</span>
       </button>
-      <button class="act-btn act-btn-use" id="btn-use-item" data-hud-id="use" aria-label="Dùng đồ">
+      <button class="act-btn act-btn-use ctx-hidden" id="btn-use-item" data-hud-id="use" aria-label="Dùng đồ">
         <span class="hud-icon icon-use" aria-hidden="true"></span>
         <span id="use-btn-label">Dùng Đồ</span>
       </button>
-      <button class="act-btn act-btn-interact interact" id="btn-interact" data-hud-id="interact" aria-label="Tương tác">
+      <button class="act-btn act-btn-interact interact ctx-hidden" id="btn-interact" data-hud-id="interact" aria-label="Tương tác">
         <span class="hud-icon icon-interact" aria-hidden="true"></span>
         <span>Tương Tác</span>
       </button>
@@ -204,7 +209,7 @@
         <span class="hud-icon icon-walk" id="sprint-icon" aria-hidden="true"></span>
         <span id="sprint-label">Đi Bộ</span>
       </button>
-      <button class="act-btn act-btn-mine primary" id="btn-mine" data-hud-id="mine" aria-label="Đào hoặc đập">
+      <button class="act-btn act-btn-mine primary" id="btn-mine" data-hud-id="mine" aria-label="Đào quặng">
         <span class="hud-icon icon-mine" aria-hidden="true"></span>
         <span>ĐÀO</span>
       </button>

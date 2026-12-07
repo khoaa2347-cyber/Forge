@@ -121,7 +121,7 @@ body {
    ============================================================================ */
 #top-hud {
   position: fixed;
-  top: max(6px, env(safe-area-inset-top));
+  top: max(4px, env(safe-area-inset-top));
   left: max(8px, env(safe-area-inset-left));
   right: max(8px, env(safe-area-inset-right));
   z-index: 20;
@@ -135,25 +135,36 @@ body {
 .hud-group {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   flex-wrap: wrap;
   pointer-events: auto;
 }
 
+#top-hud > .hud-group:first-child {
+  max-width: calc(100% - 210px);
+}
+
+#top-hud > .hud-group:last-child {
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+  gap: 5px;
+}
+
 .hud-pill {
   background:
-    radial-gradient(circle at 6px 6px, var(--brass-bright) 1.5px, transparent 2px),
-    radial-gradient(circle at calc(100% - 6px) 6px, var(--brass-bright) 1.5px, transparent 2px),
-    linear-gradient(180deg, rgba(43, 29, 20, 0.94), rgba(20, 14, 10, 0.96));
+    radial-gradient(circle at 5px 5px, var(--brass-bright) 1.2px, transparent 1.8px),
+    radial-gradient(circle at calc(100% - 5px) 5px, var(--brass-bright) 1.2px, transparent 1.8px),
+    linear-gradient(180deg, rgba(43, 29, 20, 0.92), rgba(20, 14, 10, 0.95));
   border: 1.5px solid var(--brass);
-  border-radius: 6px;
-  padding: 5px 11px;
-  font-size: 12px;
+  border-radius: 5px;
+  padding: 3px 8px;
+  font-size: 11px;
   font-weight: 700;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  box-shadow: 0 3px 0 rgba(8, 5, 3, 0.9), 0 6px 14px rgba(0, 0, 0, 0.6);
+  gap: 4px;
+  white-space: nowrap;
+  box-shadow: 0 2px 0 rgba(8, 5, 3, 0.9), 0 4px 10px rgba(0, 0, 0, 0.55);
   text-shadow: 0 1px 2px #000;
 }
 
@@ -326,6 +337,11 @@ body {
 }
 
 .hud-btn-settings {
+  width: 44px;
+  min-width: 44px;
+  height: 44px;
+  min-height: 44px;
+  padding: 0;
   background: linear-gradient(180deg, #434850 0%, #24272c 100%);
   border-color: #9ca3af;
   color: #e5e7eb;
@@ -405,10 +421,10 @@ body {
    ============================================================================ */
 #vitals-gauge {
   position: fixed;
-  top: max(54px, calc(env(safe-area-inset-top) + 46px));
+  top: max(58px, calc(env(safe-area-inset-top) + 52px));
   left: max(8px, env(safe-area-inset-left));
-  width: 102px;
-  height: 102px;
+  width: 92px;
+  height: 92px;
   z-index: 19;
   pointer-events: none;
   filter: drop-shadow(0 3px 6px rgba(0, 0, 0, 0.85));
@@ -535,30 +551,32 @@ body {
    ============================================================================ */
 #survival-hud {
   position: fixed;
-  top: max(56px, calc(env(safe-area-inset-top) + 48px));
-  left: max(120px, calc(env(safe-area-inset-left) + 112px));
+  top: max(58px, calc(env(safe-area-inset-top) + 52px));
+  left: max(106px, calc(env(safe-area-inset-left) + 98px));
   z-index: 19;
   display: flex;
-  align-items: center;
+  flex-direction: column;
+  align-items: flex-start;
   justify-content: flex-start;
-  gap: 7px;
-  flex-wrap: wrap;
+  gap: 4px;
+  flex-wrap: nowrap;
   pointer-events: none;
-  max-width: 56%;
+  max-width: 175px;
 }
 
 .surv-pill {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  padding: 5px 11px;
-  border-radius: 6px;
-  background: linear-gradient(180deg, rgba(35, 29, 25, 0.94), rgba(16, 13, 11, 0.96));
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 5px;
+  background: linear-gradient(180deg, rgba(35, 29, 25, 0.92), rgba(16, 13, 11, 0.95));
   border: 1.5px solid var(--iron-edge);
-  font-size: 11px;
+  font-size: 10px;
   font-weight: 800;
   color: #e5e0d8;
-  box-shadow: 0 3px 0 rgba(8, 5, 3, 0.9), 0 6px 14px rgba(0, 0, 0, 0.55);
+  white-space: nowrap;
+  box-shadow: 0 2px 0 rgba(8, 5, 3, 0.9), 0 4px 10px rgba(0, 0, 0, 0.5);
 }
 
 .surv-pill.oxygen {
@@ -582,10 +600,10 @@ body {
 
 @keyframes oxyWarnPulse {
   from {
-    box-shadow: 0 3px 0 #1f0505, 0 0 8px rgba(139, 0, 0, 0.65);
+    box-shadow: 0 2px 0 #1f0505, 0 0 8px rgba(139, 0, 0, 0.65);
   }
   to {
-    box-shadow: 0 3px 0 #1f0505, 0 0 20px rgba(220, 38, 38, 0.95);
+    box-shadow: 0 2px 0 #1f0505, 0 0 18px rgba(220, 38, 38, 0.95);
   }
 }
 
@@ -602,7 +620,7 @@ body {
   border-color: #ef4444;
   background: linear-gradient(180deg, rgba(127, 29, 29, 0.92), rgba(55, 10, 10, 0.95));
   color: #fed7aa;
-  box-shadow: 0 3px 0 #260606, 0 0 16px rgba(255, 94, 26, 0.72);
+  box-shadow: 0 2px 0 #260606, 0 0 14px rgba(255, 94, 26, 0.72);
   animation: oxyAlarm 0.55s infinite alternate;
 }
 
@@ -610,19 +628,14 @@ body {
   color: #ff6b1a;
 }
 
-.surv-pill.lefthand {
-  border-color: rgba(184, 134, 11, 0.55);
-  color: #e6dac4;
-}
-
 /* Pressure-Tube Gauge Track with Brass Endcaps */
 .oxy-bar-wrap {
   position: relative;
-  width: 78px;
-  height: 11px;
+  width: 52px;
+  height: 8px;
   border-radius: 3px;
   background: #0d1014;
-  border: 1.5px solid #6b5324;
+  border: 1px solid #6b5324;
   box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.9);
   overflow: hidden;
 }
@@ -633,7 +646,7 @@ body {
   position: absolute;
   top: 0;
   bottom: 0;
-  width: 3px;
+  width: 2px;
   background: var(--brass-bright);
   z-index: 2;
 }
@@ -641,7 +654,7 @@ body {
 .oxy-bar-wrap::after { right: 0; }
 
 .oxy-bar-wrap.lantern-wrap {
-  width: 60px;
+  width: 48px;
   border-color: #8b5e14;
   border-radius: 999px;
 }
@@ -667,6 +680,7 @@ body {
   pointer-events: auto;
   cursor: pointer;
   min-height: 44px;
+  padding: 4px 8px;
   touch-action: manipulation;
   user-select: none;
 }
@@ -685,7 +699,7 @@ body {
 }
 
 .oxy-bar-wrap.flashlight-wrap {
-  width: 58px;
+  width: 46px;
   border-color: #0284c7;
   border-radius: 999px;
 }
@@ -712,12 +726,6 @@ body {
 #flashlight-text,
 #compass-text {
   font-family: 'Courier Prime', monospace;
-}
-
-#lefthand-text {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
 }
 
 /* ============================================================================
@@ -1145,19 +1153,37 @@ body.modal-open #target-hud {
   touch-action: none;
 }
 
+.ctx-hidden {
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+
 #action-pad {
   position: fixed;
-  right: max(14px, env(safe-area-inset-right));
-  bottom: max(14px, env(safe-area-inset-bottom));
+  right: max(12px, env(safe-area-inset-right));
+  bottom: max(12px, env(safe-area-inset-bottom));
   z-index: 19;
   display: grid;
-  grid-template-columns: repeat(4, auto);
-  gap: 8px;
-  align-items: end;
+  grid-template-columns: repeat(3, 64px) 84px;
+  grid-template-rows: 64px 64px 84px;
+  gap: 7px;
+  align-items: center;
   justify-items: center;
-  pointer-events: auto;
+  pointer-events: none;
   touch-action: none;
 }
+
+/* Immutable fixed grid coordinates for all right-side buttons */
+#btn-throw-item { grid-column: 3; grid-row: 1; }
+#btn-bandage    { grid-column: 4; grid-row: 1; position: relative; }
+#btn-stow-bag   { grid-column: 1; grid-row: 2; }
+#btn-swap-left  { grid-column: 2; grid-row: 2; }
+#btn-crouch     { grid-column: 3; grid-row: 2; }
+#btn-jump       { grid-column: 4; grid-row: 2; }
+#btn-use-item   { grid-column: 1; grid-row: 3; }
+#btn-interact   { grid-column: 2; grid-row: 3; }
+#btn-sprint     { grid-column: 3; grid-row: 3; }
+#btn-mine       { grid-column: 4; grid-row: 3; }
 
 /* Circular Handcrafted Medallions with Beveled Brass Rim & Tactile Sink */
 .act-btn {
@@ -1361,6 +1387,56 @@ body.modal-open #target-hud {
 .act-btn .hud-mini-svg .ui-ico {
   width: 22px;
   height: 22px;
+}
+
+/* Independent Quick Bandage Medallion */
+.act-btn-bandage {
+  background: radial-gradient(circle at 35% 28%, #881337 0%, #4c0519 78%, #28020c 100%);
+  border-color: #fda4af;
+  color: #ffe4e6;
+}
+.act-btn-bandage .hud-mini-svg .ui-ico {
+  color: #fecdd3;
+}
+.act-btn-bandage:active,
+.act-btn-bandage.pressed {
+  background: #9f1239;
+  border-color: #fff1f2;
+  box-shadow: 0 1px 0 #1f030b, 0 0 16px rgba(251, 113, 133, 0.8);
+}
+.bandage-count-badge {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  min-width: 19px;
+  height: 19px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #10b981;
+  border: 1.5px solid #ecfdf5;
+  color: #022c22;
+  font-family: 'Courier Prime', monospace;
+  font-size: 10px;
+  font-weight: 900;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+}
+
+/* Contextual Stow-to-Bag Medallion */
+.act-btn-stow {
+  background: radial-gradient(circle at 35% 28%, #166534 0%, #0b3d20 78%, #052010 100%);
+  border-color: #4ade80;
+  color: #ecfdf5;
+}
+.act-btn-stow .hud-mini-svg .ui-ico {
+  color: #86efac;
+}
+.act-btn-stow:active,
+.act-btn-stow.pressed {
+  background: #15803d;
+  border-color: #bbf7d0;
 }
 
 /* ============================================================================
@@ -3508,13 +3584,12 @@ body.hud-editing #action-pad {
   pointer-events: none;
 }
 
-body.hud-editing #btn-throw-item.hidden,
-body.hud-editing #btn-swap-left.hidden,
-body.hud-editing #btn-use-item.hidden,
-body.hud-editing #btn-jump.hidden,
-body.hud-editing #btn-crouch.hidden {
+body.hud-editing [data-hud-id].hidden,
+body.hud-editing [data-hud-id].ctx-hidden {
   display: flex !important;
-  opacity: 0.88;
+  visibility: visible !important;
+  pointer-events: auto !important;
+  opacity: 0.78 !important;
 }
 
 body.hud-editing #touch-joy-zone,
@@ -3927,29 +4002,38 @@ body.in-main-menu #target-hud {
    ============================================================================ */
 @media (max-height: 440px) {
   .hud-pill {
+    padding: 2px 7px;
+    font-size: 10px;
+  }
+  .hud-btn {
+    min-height: 44px;
     padding: 4px 9px;
     font-size: 11px;
   }
-  .hud-btn {
-    min-height: 40px;
-    padding: 4px 10px;
-    font-size: 11px;
+  .hud-btn-settings {
+    width: 44px;
+    min-width: 44px;
+    height: 44px;
+    min-height: 44px;
+    padding: 0;
   }
   #vitals-gauge {
-    top: max(46px, calc(env(safe-area-inset-top) + 40px));
-    width: 84px;
-    height: 84px;
+    top: max(54px, calc(env(safe-area-inset-top) + 48px));
+    width: 80px;
+    height: 80px;
   }
   #survival-hud {
-    top: max(46px, calc(env(safe-area-inset-top) + 40px));
-    left: max(98px, calc(env(safe-area-inset-left) + 92px));
+    top: max(54px, calc(env(safe-area-inset-top) + 48px));
+    left: max(94px, calc(env(safe-area-inset-left) + 86px));
+    max-width: 158px;
   }
   .test-panel-fab {
-    top: max(50px, calc(env(safe-area-inset-top) + 46px));
+    top: max(54px, calc(env(safe-area-inset-top) + 52px));
+    right: max(8px, env(safe-area-inset-right));
   }
   .test-panel-drawer {
-    top: max(98px, calc(env(safe-area-inset-top) + 94px));
-    max-height: min(360px, calc(100% - 104px));
+    top: max(104px, calc(env(safe-area-inset-top) + 102px));
+    max-height: min(350px, calc(100% - 110px));
   }
   .hotbar-dock {
     bottom: max(8px, env(safe-area-inset-bottom));
@@ -3979,7 +4063,9 @@ body.in-main-menu #target-hud {
   #action-pad {
     right: max(10px, env(safe-area-inset-right));
     bottom: max(10px, env(safe-area-inset-bottom));
-    gap: 6px;
+    grid-template-columns: repeat(3, 52px) 68px;
+    grid-template-rows: 52px 52px 68px;
+    gap: 5px;
   }
   .modal-card {
     height: 96%;
@@ -4664,8 +4750,8 @@ body.player-dead #medkit-cast-hud {
 
 .test-panel-fab {
   position: fixed;
-  top: max(58px, calc(env(safe-area-inset-top) + 52px));
-  right: max(10px, env(safe-area-inset-right));
+  top: max(56px, calc(env(safe-area-inset-top) + 50px));
+  right: max(8px, env(safe-area-inset-right));
   z-index: 97;
   display: inline-flex;
   align-items: center;
@@ -4673,13 +4759,13 @@ body.player-dead #medkit-cast-hud {
   gap: 6px;
   min-width: 44px;
   min-height: 44px;
-  padding: 8px 13px;
+  padding: 6px 12px;
   border-radius: 999px;
   border: 1.5px solid rgba(34, 211, 238, 0.72);
   background: linear-gradient(135deg, rgba(10, 26, 40, 0.88), rgba(15, 23, 42, 0.92));
   color: #67e8f9;
   font-family: 'Courier Prime', monospace;
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 800;
   letter-spacing: 0.06em;
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.48), 0 0 12px rgba(6, 182, 212, 0.25);
@@ -4696,7 +4782,7 @@ body.player-dead #medkit-cast-hud {
 .test-panel-drawer {
   position: fixed;
   top: max(106px, calc(env(safe-area-inset-top) + 100px));
-  right: max(10px, env(safe-area-inset-right));
+  right: max(8px, env(safe-area-inset-right));
   z-index: 98;
   width: min(370px, calc(100% - 20px));
   max-height: min(440px, calc(100% - 116px));

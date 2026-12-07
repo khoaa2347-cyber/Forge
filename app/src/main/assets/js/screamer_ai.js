@@ -200,21 +200,42 @@ export class ScreamerManager {
     return { x: pick.x, z: pick.z, yaw: rng() * Math.PI * 2 };
   }
 
+  _distFromElevator(x, z) {
+    const entX = ORIGIN_X + (ELEVATOR_DOOR_IX + 0.5) * VOXEL_SIZE;
+    const entZ = ORIGIN_Z + 1.5 * VOXEL_SIZE;
+    return Math.hypot(x - entX, z - entZ);
+  }
+
   _buildPatrolWaypoints(cave, cx, cz) {
-    const pts = [{ x: cx, z: cz }];
+    const pts = [];
+    if (this._distFromElevator(cx, cz) >= 15.0) {
+      pts.push({ x: cx, z: cz });
+    }
     const angles = [0, 1.57, 3.14, 4.71, 0.78, 2.35, 3.92, 5.49];
     for (const a of angles) {
       if (pts.length >= 4) break;
-      for (const dist of [6.5, 4.5, 3.0]) {
+      for (const dist of [7.5, 5.0, 3.2]) {
         const px = cx + Math.cos(a) * dist;
         const pz = cz + Math.sin(a) * dist;
-        if (getCaveSdfAtWorld(cave, px, pz) >= 0.6 && !this._isHazardCell(cave, px, pz)) {
+        if (
+          this._distFromElevator(px, pz) >= 15.0 &&
+          getCaveSdfAtWorld(cave, px, pz) >= 0.6 &&
+          !this._isHazardCell(cave, px, pz)
+        ) {
           if (!pts.some((p) => Math.hypot(p.x - px, p.z - pz) < 2.6)) {
             pts.push({ x: px, z: pz });
             break;
           }
         }
       }
+    }
+    if (pts.length === 0) {
+      const entX = ORIGIN_X + (ELEVATOR_DOOR_IX + 0.5) * VOXEL_SIZE;
+      const entZ = ORIGIN_Z + 1.5 * VOXEL_SIZE;
+      const ang = Math.atan2(cx - entX, cz - entZ) || 0;
+      const rx = entX + Math.sin(ang) * 18.0;
+      const rz = entZ + Math.cos(ang) * 18.0;
+      pts.push({ x: rx, z: rz });
     }
     return pts;
   }
@@ -227,11 +248,15 @@ export class ScreamerManager {
       tierKey,
       pos: new THREE.Vector3(x, y, z),
       yaw,
-      state: 'patrol', // patrol | roar | chase | attack | finisher
+      state: 'patrol', // patrol | roar | chase | attack | stunned | finisher
       roarTimer: 0,
       attackTimer: 0,
       attackHitDone: false,
       attackCooldown: 0,
+      lostLosTimer: 0,
+      stunTimer: 0,
+      stunBuildTimer: 0,
+      immunityTimer: 0,
       patrolWaypoints: this._buildPatrolWaypoints(cave, x, z),
       patrolIndex: 0,
       patrolPauseTimer: 0.4,
@@ -239,7 +264,7 @@ export class ScreamerManager {
     };
 
     const entity = createScreamerEntity({
-      scale: 1.04,
+      scale: 1.46,
       onFootstep: (heavy) => {
         sound.playScreamerFootstep(record.pos, heavy);
       },
@@ -285,45 +310,69 @@ export class ScreamerManager {
     return true;
   }
 
-  _canSeePlayer(s, cave, rocks, playerPos) {
+  _canSeePlayer(s, cave, rocks, playerPos, options = {}) {
     if (!playerPos) return false;
     const dx = playerPos.x - s.pos.x;
     const dz = playerPos.z - s.pos.z;
     const dist = Math.hypot(dx, dz);
-    if (dist > 8.0) return false;
+    const anyBrightLight = Boolean(options.hasLanternLight || options.hasFlashlightBeam);
+    const maxRange = anyBrightLight
+      ? 12.0
+      : options.isCrouching && !options.hasGlowstickLight
+        ? 6.0
+        : 10.0;
+    if (dist > maxRange) return false;
     if (dist < 0.35) {
-      return Math.abs(playerPos.y - s.pos.y) < 3.2;
+      return Math.abs(playerPos.y - s.pos.y) < 3.6;
     }
-    // Forward cone check (blind behind its back)
+    // 150-degree forward vision cone (cos(75 deg) ≈ 0.2588); 210-degree blind zone behind
     const fx = Math.sin(s.yaw);
     const fz = Math.cos(s.yaw);
     const dot = (dx / dist) * fx + (dz / dist) * fz;
-    if (dot < 0.45) return false;
+    if (dot < 0.2588) return false;
 
-    const eyeY = s.pos.y + 1.85;
+    const eyeY = s.pos.y + 2.55;
     const targetY = playerPos.y - 0.15;
-    if (Math.abs(targetY - eyeY) > 3.4) return false;
+    if (Math.abs(targetY - eyeY) > 4.0) return false;
     return this._hasLineOfSight(cave, rocks, s.pos.x, s.pos.z, eyeY, playerPos.x, playerPos.z, targetY);
   }
 
-  _steerAndMove(s, cave, rocks, desiredAngle, speed, dt) {
+  _isFlashlightShiningOnEyes(s, cave, rocks, options) {
+    if (!options?.hasFlashlightBeam || !options.camPos || !options.camDir || !s.entity) return false;
+    const headPos = s.entity.getWorldHeadPosition();
+    const dx = headPos.x - options.camPos.x;
+    const dy = headPos.y - options.camPos.y;
+    const dz = headPos.z - options.camPos.z;
+    const dist = Math.hypot(dx, dy, dz);
+    if (dist > 8.5 || dist < 0.2) return false;
+    const dot = (dx * options.camDir.x + dy * options.camDir.y + dz * options.camDir.z) / dist;
+    if (dot < 0.9) return false;
+    return this._hasLineOfSight(cave, rocks, options.camPos.x, options.camPos.z, options.camPos.y, headPos.x, headPos.z, headPos.y);
+  }
+
+  _steerAndMove(s, cave, rocks, desiredAngle, speed, dt, minElevatorDist = 0) {
     const tryAngles = [0, 0.42, -0.42, 0.85, -0.85, 1.32, -1.32];
     let chosenAngle = desiredAngle;
     let moved = false;
+    const curElevDist = minElevatorDist > 0 ? this._distFromElevator(s.pos.x, s.pos.z) : 999;
 
     for (let i = 0; i < tryAngles.length; i++) {
       const ang = desiredAngle + tryAngles[i];
       const nx = s.pos.x + Math.sin(ang) * speed * dt;
       const nz = s.pos.z + Math.cos(ang) * speed * dt;
+      if (minElevatorDist > 0) {
+        const nextElevDist = this._distFromElevator(nx, nz);
+        if (nextElevDist < minElevatorDist && nextElevDist <= curElevDist) continue;
+      }
       const sdf = getCaveSdfAtWorld(cave, nx, nz);
-      if (sdf < 0.42) continue;
+      if (sdf < 0.44) continue;
 
       let hitRock = false;
       if (rocks && rocks.length) {
         for (let r = 0; r < rocks.length; r++) {
           const rock = rocks[r];
           if (!rock.alive) continue;
-          const minR = (rock.colliderRadius || 1.0) + 0.42;
+          const minR = (rock.colliderRadius || 1.0) + 0.46;
           if (Math.hypot(nx - rock.basePos.x, nz - rock.basePos.z) < minR) {
             hitRock = true;
             break;
@@ -340,12 +389,11 @@ export class ScreamerManager {
     }
 
     if (!moved) {
-      // Gentle SDF push-out fallback so entity never freezes inside rock corner
       const grad = getCaveSdfGradAtWorld(cave, s.pos.x, s.pos.z);
       const curSdf = getCaveSdfAtWorld(cave, s.pos.x, s.pos.z);
-      if (curSdf < 0.46) {
-        s.pos.x += grad.nx * (0.46 - curSdf);
-        s.pos.z += grad.nz * (0.46 - curSdf);
+      if (curSdf < 0.48) {
+        s.pos.x += grad.nx * (0.48 - curSdf);
+        s.pos.z += grad.nz * (0.48 - curSdf);
       }
     }
 
@@ -358,9 +406,9 @@ export class ScreamerManager {
     const cave = tierState.caveData;
     const rocks = tierState.rocks || [];
     const sprintSpeed = playerMoveSpeed * 1.48;
-    // Chase speed is strictly slower than player Sprint so player can always outrun and lose aggro at 13m
-    const chaseSpeed = Math.max(4.4, Math.min(playerMoveSpeed * 1.24, sprintSpeed - 0.85));
-    const patrolSpeed = 2.05;
+    // Exact 92% of Player Sprint Speed
+    const chaseSpeed = sprintSpeed * 0.92;
+    const patrolSpeed = 2.15;
     let attackHit = null;
 
     for (let i = 0; i < this.screamers.length; i++) {
@@ -368,10 +416,17 @@ export class ScreamerManager {
       if (s.tierKey !== activeTierKey) continue;
       s.entity.root.visible = true;
       if (s.attackCooldown > 0) s.attackCooldown = Math.max(0, s.attackCooldown - dt);
+      if (s.immunityTimer > 0) {
+        s.immunityTimer = Math.max(0, s.immunityTimer - dt);
+        s.entity.setStunImmunityVisual(s.immunityTimer > 0, s.immunityTimer);
+      } else {
+        s.entity.setStunImmunityVisual(false, 0);
+      }
 
       // Let FPSController drive Screamer placement & finisher animation during 3rd-person execution
       if (options.finisherEntity === s.entity) {
         s.state = 'finisher';
+        s.stunBuildTimer = 0;
         continue;
       }
 
@@ -379,33 +434,70 @@ export class ScreamerManager {
       const dz = playerPos ? playerPos.z - s.pos.z : 999;
       const distToPlayer = Math.hypot(dx, dz);
 
-      if (s.state === 'patrol') {
-        // Deaf to noise — detects ONLY via 8m forward vision cone
-        if (playerPos && !options.ignorePlayer && this._canSeePlayer(s, cave, rocks, playerPos)) {
+      // Hand-Crank Flashlight Stun accumulation (when not already stunned & not immune)
+      if (s.state !== 'stunned' && s.immunityTimer <= 0 && !options.ignorePlayer && playerPos) {
+        if (this._isFlashlightShiningOnEyes(s, cave, rocks, options)) {
+          s.stunBuildTimer += dt;
+          if (s.stunBuildTimer >= 0.45) {
+            s.state = 'stunned';
+            s.stunTimer = 2.5;
+            s.stunBuildTimer = 0;
+            s.lostLosTimer = 0;
+            s.entity.setAnim('stunned', 'recoil', 1.0);
+            sound.playScreamerBlinded(s.pos);
+            this.onAlert?.('ĐÈN PIN LÀM CHOÁNG KẺ HÉT (2.5s) — CHẠY NGAY!', 'warn', 2200);
+          }
+        } else {
+          s.stunBuildTimer = Math.max(0, s.stunBuildTimer - dt * 1.6);
+        }
+      } else if (s.state !== 'stunned') {
+        s.stunBuildTimer = 0;
+      }
+
+      if (s.state === 'stunned') {
+        s.stunTimer -= dt;
+        s.entity.setAnim('stunned', 'recoil', 1.0);
+        if (s.stunTimer <= 0) {
+          s.immunityTimer = 25.0;
+          s.entity.setStunImmunityVisual(true, 25.0);
+          if (playerPos && !options.ignorePlayer && distToPlayer <= 16.0) {
+            s.state = 'chase';
+            s.lostLosTimer = 0;
+            s.entity.setAnim('lunge', 'frenzy', 1.18);
+            sound.playScreamerRoar(s.pos);
+          } else {
+            s.state = 'patrol';
+            s.patrolWaypoints = this._buildPatrolWaypoints(cave, s.pos.x, s.pos.z);
+            s.patrolIndex = 0;
+            s.entity.setAnim('walk', 'auto', 0.95);
+          }
+        }
+      } else if (s.state === 'patrol') {
+        // Deaf to noise — detects ONLY via 150-deg forward vision cone
+        if (playerPos && !options.ignorePlayer && this._canSeePlayer(s, cave, rocks, playerPos, options)) {
           s.state = 'roar';
           s.roarTimer = 0.8;
+          s.lostLosTimer = 0;
           s.yaw = Math.atan2(dx, dz);
           s.entity.setAnim('roar', 'roar', 1.25);
           sound.playScreamerRoar(s.pos);
           this.onAlert?.('KẺ HÉT ĐÃ PHÁT HIỆN BẠN — CHẠY NGAY!', 'stinger', 2200);
+        } else if (s.patrolPauseTimer > 0) {
+          s.patrolPauseTimer -= dt;
+          s.entity.setAnim('idle', 'stalker', 1.0);
         } else {
-          if (s.patrolPauseTimer > 0) {
-            s.patrolPauseTimer -= dt;
-            s.entity.setAnim('idle', 'stalker', 1.0);
+          const wp = s.patrolWaypoints[s.patrolIndex] || s.pos;
+          const wdx = wp.x - s.pos.x;
+          const wdz = wp.z - s.pos.z;
+          const wDist = Math.hypot(wdx, wdz);
+          if (wDist < 0.85) {
+            s.patrolIndex = (s.patrolIndex + 1) % Math.max(1, s.patrolWaypoints.length);
+            s.patrolPauseTimer = 0.75;
           } else {
-            const wp = s.patrolWaypoints[s.patrolIndex] || s.pos;
-            const wdx = wp.x - s.pos.x;
-            const wdz = wp.z - s.pos.z;
-            const wDist = Math.hypot(wdx, wdz);
-            if (wDist < 0.8) {
-              s.patrolIndex = (s.patrolIndex + 1) % Math.max(1, s.patrolWaypoints.length);
-              s.patrolPauseTimer = 0.75;
-            } else {
-              const targetAngle = Math.atan2(wdx, wdz);
-              const movedAngle = this._steerAndMove(s, cave, rocks, targetAngle, patrolSpeed, dt);
-              s.yaw = approachAngle(s.yaw, movedAngle, dt * 4.5);
-              s.entity.setAnim('walk', 'auto', 0.95);
-            }
+            const targetAngle = Math.atan2(wdx, wdz);
+            const movedAngle = this._steerAndMove(s, cave, rocks, targetAngle, patrolSpeed, dt, 15.0);
+            s.yaw = approachAngle(s.yaw, movedAngle, dt * 4.5);
+            s.entity.setAnim('walk', 'auto', 0.95);
           }
         }
       } else if (s.state === 'roar') {
@@ -415,48 +507,71 @@ export class ScreamerManager {
         }
         s.entity.setAnim('roar', 'roar', 1.25);
         if (s.roarTimer <= 0) {
-          if (!playerPos || options.ignorePlayer || distToPlayer > 13.0) {
+          if (!playerPos || options.ignorePlayer || distToPlayer > 16.0) {
             s.state = 'patrol';
             s.patrolWaypoints = this._buildPatrolWaypoints(cave, s.pos.x, s.pos.z);
             s.patrolIndex = 0;
             s.entity.setAnim('walk', 'auto', 0.95);
           } else {
             s.state = 'chase';
-            s.entity.setAnim('lunge', 'frenzy', 1.15);
+            s.lostLosTimer = 0;
+            s.entity.setAnim('lunge', 'frenzy', 1.18);
           }
         }
       } else if (s.state === 'chase') {
-        if (!playerPos || options.ignorePlayer || distToPlayer > 13.0) {
-          // Lose aggro beyond 13 meters
+        const hasLos =
+          playerPos &&
+          this._hasLineOfSight(cave, rocks, s.pos.x, s.pos.z, s.pos.y + 2.55, playerPos.x, playerPos.z, playerPos.y - 0.15);
+        if (hasLos) {
+          s.lostLosTimer = 0;
+        } else {
+          s.lostLosTimer += dt;
+        }
+
+        if (!playerPos || options.ignorePlayer || distToPlayer > 16.0 || s.lostLosTimer >= 4.0) {
           s.state = 'patrol';
+          s.lostLosTimer = 0;
           s.patrolWaypoints = this._buildPatrolWaypoints(cave, s.pos.x, s.pos.z);
           s.patrolIndex = 0;
           s.patrolPauseTimer = 0.6;
           s.entity.setAnim('walk', 'auto', 0.95);
-        } else if (distToPlayer <= 1.9 && s.attackCooldown <= 0) {
+        } else if (distToPlayer <= 2.5 && s.attackCooldown <= 0) {
           s.state = 'attack';
           s.attackTimer = 0;
           s.attackHitDone = false;
-          s.attackCooldown = 1.65;
+          s.attackCooldown = 1.55;
           s.yaw = Math.atan2(dx, dz);
-          s.entity.setAnim('attack', 'snarl', 1.2);
+          s.entity.setAnim('attack', 'snarl', 1.25);
           sound.playScreamerWhoosh(s.pos);
         } else {
           const desiredAngle = Math.atan2(dx, dz);
-          const movedAngle = this._steerAndMove(s, cave, rocks, desiredAngle, chaseSpeed, dt);
+          const movedAngle = this._steerAndMove(s, cave, rocks, desiredAngle, chaseSpeed, dt, 0);
           s.yaw = approachAngle(s.yaw, movedAngle, dt * 8.5);
-          s.entity.setAnim('lunge', 'frenzy', 1.15);
+          s.entity.setAnim('lunge', 'frenzy', 1.18);
         }
       } else if (s.state === 'attack') {
         s.attackTimer += dt;
         if (playerPos) {
-          s.yaw = approachAngle(s.yaw, Math.atan2(dx, dz), dt * 7.0);
+          s.yaw = approachAngle(s.yaw, Math.atan2(dx, dz), dt * 7.5);
         }
-        s.entity.setAnim('attack', 'snarl', 1.2);
+        // Physical lunge forward toward player during windup/strike
+        if (s.attackTimer < 0.42 && !options.ignorePlayer && distToPlayer > 0.75) {
+          this._steerAndMove(s, cave, rocks, s.yaw, chaseSpeed * 1.16, dt, 0);
+        }
+        s.entity.setAnim('attack', 'snarl', 1.25);
 
         if (!s.attackHitDone && s.attackTimer >= 0.22) {
           s.attackHitDone = true;
-          if (playerPos && !options.ignorePlayer && distToPlayer <= 2.45 && Math.abs(playerPos.y - s.pos.y) < 3.0) {
+          const fx = Math.sin(s.yaw);
+          const fz = Math.cos(s.yaw);
+          const hitDot = distToPlayer > 0.05 ? (dx / distToPlayer) * fx + (dz / distToPlayer) * fz : 1;
+          if (
+            playerPos &&
+            !options.ignorePlayer &&
+            distToPlayer <= 2.55 &&
+            hitDot >= -0.15 &&
+            Math.abs(playerPos.y - s.pos.y) < 3.5
+          ) {
             attackHit = {
               damage: 35,
               entity: s.entity,
@@ -466,14 +581,19 @@ export class ScreamerManager {
         }
 
         if (s.attackTimer >= 0.62) {
-          if (!playerPos || options.ignorePlayer || distToPlayer > 13.0) {
+          if (!playerPos || options.ignorePlayer || distToPlayer > 16.0 || s.lostLosTimer >= 4.0) {
             s.state = 'patrol';
+            s.lostLosTimer = 0;
             s.patrolWaypoints = this._buildPatrolWaypoints(cave, s.pos.x, s.pos.z);
             s.patrolIndex = 0;
             s.entity.setAnim('walk', 'auto', 0.95);
           } else {
             s.state = 'chase';
-            s.entity.setAnim('lunge', 'frenzy', 1.15);
+            s.lostLosTimer = 0;
+            s.entity.setAnim('lunge', 'frenzy', 1.18);
+            if (attackHit) {
+              sound.playScreamerRoar(s.pos);
+            }
           }
         }
       }

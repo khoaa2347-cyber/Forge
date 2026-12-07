@@ -2860,6 +2860,12 @@ export class GameWorld {
         screamerHit = this.screamerManager.update(dt, this.activeTier, ts, playerPos, gameState.getMoveSpeed(), {
           finisherEntity: lightContext?.finisherEntity || null,
           ignorePlayer: Boolean(lightContext?.ignoreScreamer),
+          isCrouching: Boolean(lightContext?.isCrouching),
+          hasLanternLight: Boolean(lightContext?.hasLanternLight),
+          hasFlashlightBeam: Boolean(lightContext?.hasFlashlightBeam),
+          hasGlowstickLight: Boolean(lightContext?.hasGlowstickLight),
+          camPos: lightContext?.camPos || null,
+          camDir: lightContext?.dir || null,
         });
         // 1. Pooled Glowsticks & Dropped Lanterns
         const lightEmitters = ts.glowsticks.map((g) => ({

@@ -106,6 +106,14 @@ export class FPSController {
     };
     this.activeMedkitMesh = null;
 
+    // 1.5s Independent Bandage quick-wrap & burn-extinguish state
+    this.bandageState = {
+      active: false,
+      elapsed: 0,
+      duration: EXPLORATION_SHOP.BANDAGE_USE_SEC || 1.5,
+      wrapTickTimer: 0,
+    };
+
     // Touch tracking
     this.joyTouchId = null;
     this.joyOrigin = { x: 0, y: 0 };
@@ -127,8 +135,8 @@ export class FPSController {
     this.leftHandLight = new THREE.PointLight('#FFAE52', 0, 26, 1.1);
     this.world.scene.add(this.leftHandLight);
 
-    // Directional SpotLight for the Hand-Crank Flashlight (straight beam like an outdoor flashlight)
-    this.flashlightSpot = new THREE.SpotLight('#F0F9FF', 0, 52, Math.PI / 8.5, 0.3, 0.92);
+    // Directional SpotLight for the Hand-Crank Flashlight (wider outdoor-grade beam)
+    this.flashlightSpot = new THREE.SpotLight('#F0F9FF', 0, 58, Math.PI / 5.4, 0.42, 0.88);
     this.flashlightTarget = new THREE.Object3D();
     this.world.scene.add(this.flashlightSpot);
     this.world.scene.add(this.flashlightTarget);
@@ -176,7 +184,7 @@ export class FPSController {
   }
 
   isFlashlightActiveInHands() {
-    if (this.medkitState.active) return false;
+    if (this.medkitState.active || this.bandageState.active) return false;
     const st = gameState.state;
     const ex = st.exploration || {};
     if (!ex.hasFlashlight) return false;
@@ -186,7 +194,7 @@ export class FPSController {
   }
 
   isFlashlightCrankPrimary() {
-    if (this.medkitState.active) return false;
+    if (this.medkitState.active || this.bandageState.active) return false;
     const st = gameState.state;
     const ex = st.exploration || {};
     if (!ex.hasFlashlight) return false;
@@ -255,31 +263,35 @@ export class FPSController {
   getLightContext() {
     const ex = gameState.state.exploration || {};
     const st = gameState.state;
+    const busyMedical = this.medkitState.active || this.bandageState.active;
     const rightLanternLit =
-      !this.medkitState.active &&
+      !busyMedical &&
       st.heldTool === 'consumable' &&
       st.heldConsumableId === 'lantern' &&
       ex.lanternFuelSec > 0;
-    const leftLanternLit = ex.leftHandItem === 'lantern' && ex.hasLantern && ex.lanternFuelSec > 0;
+    const leftLanternLit = !busyMedical && ex.leftHandItem === 'lantern' && ex.hasLantern && ex.lanternFuelSec > 0;
     const hasGlowstick =
-      !this.medkitState.active &&
+      !busyMedical &&
       ((ex.leftHandItem === 'glowstick' && ex.glowsticks > 0) ||
         (st.heldTool === 'consumable' && st.heldConsumableId === 'glowstick'));
     const hasFlashlightBeam =
       this.isFlashlightActiveInHands() && Boolean(ex.flashlightOn) && (ex.flashlightEnergy || 0) > 0;
     const dir = this._tmpLightDir || (this._tmpLightDir = new THREE.Vector3());
     this.camera.getWorldDirection(dir);
+    const playerInElevator = Boolean(this.world.inMine && Math.abs(this.position.x) <= 1.28 && this.position.z <= 19.6);
     return {
       hasLanternLight: Boolean(leftLanternLit || rightLanternLit),
       hasGlowstickLight: Boolean(hasGlowstick),
       hasFlashlightBeam,
+      isCrouching: Boolean(this.isCrouching),
+      camPos: this.camera.position,
       dir,
       finisherEntity: this.finisherState?.screamerEntity || null,
       ignoreScreamer: Boolean(
         this.deadState?.active ||
         this.finisherState?.active ||
-        this.knockbackRagdoll?.active ||
-        this.elevatorRiding
+        this.elevatorRiding ||
+        playerInElevator
       ),
     };
   }
@@ -295,7 +307,7 @@ export class FPSController {
   }
 
   triggerJump() {
-    if (this._isInputBlocked() || this.medkitState.active || !this.isGrounded) return false;
+    if (this._isInputBlocked() || this.medkitState.active || this.bandageState.active || !this.isGrounded) return false;
     this.jumpVel = 7.1; // +30% jump height (~1.40m apex vs 1.07m)
     this.isGrounded = false;
     if (this.isCrouching) {
@@ -315,6 +327,7 @@ export class FPSController {
     this.pendingHeal = 0;
     gameState.setHp(0, true);
     this.cancelMedkitUse(false);
+    this.cancelBandageUse(false);
     if (this.sprinting) this.setSprinting(false);
     this.isCrouching = false;
     this.callbacks.onCrouchChanged?.(false);
@@ -361,6 +374,7 @@ export class FPSController {
   triggerKnockbackRagdoll(fromPos = null, stunDuration = 2.0, knockSpeed = 7.4) {
     if (this.deadState?.active || this.finisherState?.active) return;
     if (this.medkitState.active) this.cancelMedkitUse(false);
+    if (this.bandageState.active) this.cancelBandageUse(false);
     if (this.sprinting) this.setSprinting(false);
     this.isCrouching = false;
     this.callbacks.onCrouchChanged?.(false);
@@ -414,6 +428,7 @@ export class FPSController {
     this.pendingHeal = 0;
     gameState.setHp(0, true);
     this.cancelMedkitUse(false);
+    this.cancelBandageUse(false);
     if (this.sprinting) this.setSprinting(false);
     this.isCrouching = false;
     this.callbacks.onCrouchChanged?.(false);
@@ -545,6 +560,7 @@ export class FPSController {
     this.hp = Math.max(0, this.hp - amount);
     this.pendingHeal = 0;
     if (this.medkitState.active) this.cancelMedkitUse(false);
+    if (this.bandageState.active) this.cancelBandageUse(false);
     window.AndroidBridge?.vibrate?.(120, 230);
     this.callbacks.onDangerAlert?.('NHŨ BĂNG RƠI TRÚNG ĐẦU! (-20 HP)', 'stinger', 2200);
     this.callbacks.onToast?.(`${svgIcon('snowflake')} Nhũ băng tan rơi trúng đầu! Mất ${amount} HP!`, '#7DD3FC');
@@ -566,6 +582,7 @@ export class FPSController {
     this.hp = Math.max(0, this.hp - damage);
     this.pendingHeal = 0;
     if (this.medkitState.active) this.cancelMedkitUse(false);
+    if (this.bandageState.active) this.cancelBandageUse(false);
     gameState.setHp(this.hp, true);
     this.callbacks.onVitalsChanged?.(this.hp, this.maxHp, this.stamina, this.maxStamina, this.staminaExhausted);
 
@@ -598,6 +615,7 @@ export class FPSController {
     this.mainMenuActive = Boolean(active);
     if (this.mainMenuActive) {
       this.cancelMedkitUse(false);
+      this.cancelBandageUse(false);
     } else {
       this.baseFov = Number(gameState.state.settings.fov) || 75;
       this.camYaw = this.yaw;
@@ -640,6 +658,9 @@ export class FPSController {
     if (open && this.medkitState.active) {
       this.cancelMedkitUse(false);
     }
+    if (open && this.bandageState.active) {
+      this.cancelBandageUse(false);
+    }
     document.body.classList.toggle('modal-open', Boolean(open));
     if (open && document.pointerLockElement) {
       document.exitPointerLock();
@@ -658,6 +679,9 @@ export class FPSController {
       if (this.medkitState.active) {
         this.cancelMedkitUse(false);
       }
+      if (this.bandageState.active) {
+        this.cancelBandageUse(false);
+      }
     }
   }
 
@@ -673,6 +697,7 @@ export class FPSController {
     }
     this.pendingHeal = 0;
     this.cancelMedkitUse(false);
+    this.cancelBandageUse(false);
     gameState.setHp(this.hp, true);
     this.stamina = this.maxStamina;
     this.staminaExhausted = false;
@@ -731,7 +756,7 @@ export class FPSController {
   }
 
   refreshViewmodel() {
-    if (this.medkitState.active) return;
+    if (this.medkitState.active || this.bandageState.active) return;
 
     const tool = gameState.state.heldTool;
     let mesh = null;
@@ -827,7 +852,7 @@ export class FPSController {
 
   // ============ 8.0s INTERACTIVE MEDKIT HEALING ============
   startMedkitUse(fromHand = true) {
-    if (this._isInputBlocked() || this.elevatorRiding || this.medkitState.active) return false;
+    if (this._isInputBlocked() || this.elevatorRiding || this.medkitState.active || this.bandageState.active) return false;
     const st = gameState.state;
     const ex = st.exploration || {};
 
@@ -913,8 +938,97 @@ export class FPSController {
     this.callbacks.onMedkitProgress?.({ active: false });
   }
 
+  // ============ 1.5s INDEPENDENT BANDAGE QUICK-WRAP ============
+  startBandageUse() {
+    if (this._isInputBlocked() || this.elevatorRiding || this.medkitState.active || this.bandageState.active) return false;
+    const ex = gameState.state.exploration || {};
+    if ((ex.bandages || 0) <= 0) {
+      this.callbacks.onToast?.(`${svgIcon('bandage')} Bạn chưa có Băng Gạc trong Balo!`, '#F87171');
+      return false;
+    }
+    const needHeal = this.hp < this.maxHp - 0.05;
+    const needExtinguish = this.burnRemaining > 0.05;
+    if (!needHeal && !needExtinguish) {
+      this.callbacks.onToast?.(`${svgIcon('bandage')} Máu đã đầy và không bị cháy!`, '#34D399');
+      return false;
+    }
+
+    if (this.sprinting) this.setSprinting(false);
+    this.swingTimer = 0;
+
+    this.bandageState = {
+      active: true,
+      elapsed: 0,
+      duration: EXPLORATION_SHOP.BANDAGE_USE_SEC || 1.5,
+      wrapTickTimer: 0.35,
+    };
+
+    this.playerRig.setRightItemMesh(null, 'bandage', false);
+    this.playerRig.setLeftItemMesh(null);
+    this._currentRightKind = 'bandage';
+    this._currentLeftKind = 'bandage';
+
+    sound.playBandageWrap();
+    window.AndroidBridge?.vibrate?.(16, 120);
+    this.callbacks.onBandageProgress?.({
+      active: true,
+      elapsed: 0,
+      duration: this.bandageState.duration,
+      ratio: 0,
+      stageLabel: 'Đang quấn băng gạc cầm máu...',
+    });
+    return true;
+  }
+
+  cancelBandageUse(notify = true) {
+    if (!this.bandageState.active) return false;
+    this.bandageState.active = false;
+    this.bandageState.elapsed = 0;
+    this.playerRig.forearmWrapMesh.visible = false;
+    this.playerRig.bandageRollMesh.visible = false;
+    this.refreshViewmodel();
+    this.refreshLeftHandViewmodel();
+    this.callbacks.onBandageProgress?.({ active: false });
+    if (notify) {
+      this.callbacks.onToast?.(`${svgIcon('bandage')} Đã hủy quấn Băng Gạc!`, '#FBBF24');
+    }
+    return true;
+  }
+
+  _completeBandageUse() {
+    this.bandageState.active = false;
+    this.bandageState.elapsed = 0;
+    this.playerRig.forearmWrapMesh.visible = false;
+    this.playerRig.bandageRollMesh.visible = false;
+
+    const wasBurning = this.burnRemaining > 0.05;
+    const res = gameState.consumeBandage();
+    if (res.ok) {
+      this.hp = Math.min(this.maxHp, this.hp + res.healAmount);
+      this.burnRemaining = 0;
+      this.burnDangerTriggered = false;
+      this.burnSoundTimer = 0;
+      gameState.setHp(this.hp, true);
+      sound.playMedkitComplete();
+      window.AndroidBridge?.vibrate?.(28, 165);
+      this.callbacks.onBurnChanged?.(0);
+      this.callbacks.onVitalsChanged?.(this.hp, this.maxHp, this.stamina, this.maxStamina, this.staminaExhausted);
+      const msg = wasBurning
+        ? `${svgIcon('bandage')} Đã dập lửa và hồi ngay +${res.healAmount} HP!`
+        : `${svgIcon('bandage')} Đã quấn băng cầm máu (+${res.healAmount} HP)!`;
+      this.callbacks.onToast?.(msg, '#34D399');
+    } else {
+      this.callbacks.onToast?.(res.reason || 'Không còn Băng Gạc!', '#F87171');
+    }
+
+    this.refreshViewmodel();
+    this.refreshLeftHandViewmodel();
+    this.callbacks.onToolChanged?.();
+    this.callbacks.onBandageProgress?.({ active: false });
+  }
+
   swapLeftHand() {
-    if (this.medkitState.active) return gameState.state.exploration.leftHandItem;
+    if (this.medkitState.active || this.bandageState.active) return gameState.state.exploration.leftHandItem;
     const next = gameState.cycleLeftHandItem();
     this.refreshViewmodel();
     this.refreshLeftHandViewmodel();
@@ -925,7 +1039,7 @@ export class FPSController {
   }
 
   useLeftHand() {
-    if (this._isInputBlocked() || this.elevatorRiding || this.medkitState.active) return false;
+    if (this._isInputBlocked() || this.elevatorRiding || this.medkitState.active || this.bandageState.active) return false;
     const ex = gameState.state.exploration;
     if (ex.leftHandItem !== 'glowstick' || ex.glowsticks <= 0) {
       return false;
@@ -970,6 +1084,10 @@ export class FPSController {
     if (this._isInputBlocked() || this.elevatorRiding) return false;
     if (this.medkitState.active) {
       this.cancelMedkitUse(true);
+      return true;
+    }
+    if (this.bandageState.active) {
+      this.cancelBandageUse(true);
       return true;
     }
     const st = gameState.state;
@@ -1129,6 +1247,7 @@ export class FPSController {
         if (!e.repeat) this.toggleCrouch();
       } else if (e.code === 'Digit1' || e.code === 'Digit2' || e.code === 'Digit3' || e.code === 'Digit4') {
         if (this.medkitState.active) this.cancelMedkitUse(true);
+        if (this.bandageState.active) this.cancelBandageUse(true);
         const slotIdx = Number(e.code.slice(-1)) - 1;
         gameState.selectHotbarSlot(slotIdx);
         sound.playUiSelect();
@@ -1137,6 +1256,7 @@ export class FPSController {
         this.callbacks.onToolChanged?.();
       } else if (e.code === 'KeyQ') {
         if (this.medkitState.active) this.cancelMedkitUse(true);
+        if (this.bandageState.active) this.cancelBandageUse(true);
         gameState.cycleHotbarSlot(1);
         sound.playUiSelect();
         this.refreshViewmodel();
@@ -1146,6 +1266,8 @@ export class FPSController {
         this.swapLeftHand();
       } else if (e.code === 'KeyG') {
         this.useActiveItem();
+      } else if (e.code === 'KeyH') {
+        if (!e.repeat) this.startBandageUse();
       } else if (e.code === 'KeyX') {
         this.throwHeldItem();
       } else if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
@@ -1165,6 +1287,7 @@ export class FPSController {
         if (this._isInputBlocked() || document.pointerLockElement !== this.domElement) return;
         if (Math.abs(e.deltaY) < 4) return;
         if (this.medkitState.active) this.cancelMedkitUse(true);
+        if (this.bandageState.active) this.cancelBandageUse(true);
         gameState.cycleHotbarSlot(e.deltaY > 0 ? 1 : -1);
         sound.playUiSelect();
         this.refreshViewmodel();
@@ -1401,7 +1524,7 @@ export class FPSController {
       return;
     }
 
-    if (this.medkitState.active) return;
+    if (this.medkitState.active || this.bandageState.active) return;
 
     // Right-hand Oil Bottle refill use
     if (gameState.state.heldTool === 'consumable' && gameState.state.heldConsumableId === 'oil_bottle') {
@@ -1668,7 +1791,7 @@ export class FPSController {
       moveRight += this.joyInput.x;
     }
 
-    const wantsSprint = !this.medkitState.active && !this.isCrouching && (this.keys['ShiftLeft'] || this.keys['ShiftRight'] || this.sprinting);
+    const wantsSprint = !this.medkitState.active && !this.bandageState.active && !this.isCrouching && (this.keys['ShiftLeft'] || this.keys['ShiftRight'] || this.sprinting);
     const len = Math.hypot(moveForward, moveRight);
     let moving = false;
     let strafeNorm = 0;
@@ -1692,7 +1815,7 @@ export class FPSController {
 
     const curFeetY = this.position.y - this.currentEyeOffset;
     const onIceFloor = this.world.inMine && this.world.activeTier === 'frozen' && !this.elevatorRiding && this.isGrounded;
-    const medkitMul = this.medkitState.active ? 0.55 : 1.0;
+    const medkitMul = this.medkitState.active ? 0.55 : this.bandageState.active ? 0.62 : 1.0;
     const crouchMul = this.isCrouching ? 0.55 : 1.0;
     const moveSpeed = gameState.getMoveSpeed() * (isActuallySprinting ? 1.48 : 1.0) * medkitMul * crouchMul;
     const sin = Math.sin(this.yaw);
@@ -1887,6 +2010,29 @@ export class FPSController {
         this._completeMedkitUse();
         medkitMetrics = null;
       }
+    } else if (this.bandageState.active && !this.modalOpen) {
+      this.bandageState.elapsed += dt;
+      this.bandageState.wrapTickTimer -= dt;
+      if (this.bandageState.wrapTickTimer <= 0) {
+        this.bandageState.wrapTickTimer = 0.48;
+        sound.playBandageWrap();
+      }
+      const bDur = Math.max(0.1, this.bandageState.duration || 1.5);
+      const bRatio = Math.min(1, this.bandageState.elapsed / bDur);
+      this.playerRig.forearmWrapMesh.visible = bRatio > 0.04;
+      this.playerRig.forearmWrapMesh.scale.y = 0.25 + 0.75 * bRatio;
+      this.playerRig.bandageRollMesh.visible = bRatio < 0.96;
+
+      this.callbacks.onBandageProgress?.({
+        active: true,
+        elapsed: this.bandageState.elapsed,
+        duration: bDur,
+        ratio: bRatio,
+        stageLabel: 'Đang quấn băng gạc cầm máu...',
+      });
+      if (this.bandageState.elapsed >= bDur) {
+        this._completeBandageUse();
+      }
     } else {
       this.playerRig.forearmWrapMesh.visible = false;
       this.playerRig.bandageRollMesh.visible = false;
@@ -1990,6 +2136,7 @@ export class FPSController {
           this.hp = Math.max(0, this.hp - 18 * dt);
           this.pendingHeal = 0;
           if (this.medkitState.active) this.cancelMedkitUse(false);
+          if (this.bandageState.active) this.cancelBandageUse(false);
           this.suffocateWarnTimer -= dt;
           if (this.suffocateWarnTimer <= 0) {
             this.suffocateWarnTimer = 1.25;
@@ -2115,26 +2262,27 @@ export class FPSController {
 
     // Update Hand dynamic PointLight (Lantern flicker in left OR right hand, or Glowstick glow)
     const nowSec = performance.now() * 0.001;
+    const busyMedical = this.medkitState.active || this.bandageState.active;
     const rightLanternLit =
-      !this.medkitState.active &&
+      !busyMedical &&
       gameState.state.heldTool === 'consumable' &&
       gameState.state.heldConsumableId === 'lantern' &&
       ex.lanternFuelSec > 0;
     const rightGlowstick =
-      !this.medkitState.active &&
+      !busyMedical &&
       gameState.state.heldTool === 'consumable' &&
       gameState.state.heldConsumableId === 'glowstick';
 
-    if ((ex.leftHandItem === 'lantern' && ex.hasLantern && ex.lanternFuelSec > 0 && inMine) || (rightLanternLit && inMine)) {
+    if ((!busyMedical && ex.leftHandItem === 'lantern' && ex.hasLantern && ex.lanternFuelSec > 0 && inMine) || (rightLanternLit && inMine)) {
       const flicker = 1.0 + Math.sin(nowSec * 14) * 0.06 + Math.cos(nowSec * 23) * 0.04;
       this.leftHandLight.color.set('#FFB35C');
       this.leftHandLight.distance = 26;
       this.leftHandLight.intensity = 15.2 * flicker;
-    } else if ((ex.leftHandItem === 'lantern' && ex.hasLantern && ex.lanternFuelSec > 0 && !inMine) || (rightLanternLit && !inMine)) {
+    } else if ((!busyMedical && ex.leftHandItem === 'lantern' && ex.hasLantern && ex.lanternFuelSec > 0 && !inMine) || (rightLanternLit && !inMine)) {
       this.leftHandLight.color.set('#FFB35C');
       this.leftHandLight.distance = 13;
       this.leftHandLight.intensity = 3.4;
-    } else if ((ex.leftHandItem === 'glowstick' && ex.glowsticks > 0) || rightGlowstick) {
+    } else if ((!busyMedical && ex.leftHandItem === 'glowstick' && ex.glowsticks > 0) || rightGlowstick) {
       this.leftHandLight.color.set('#22D3EE');
       this.leftHandLight.distance = 12.5;
       this.leftHandLight.intensity = inMine ? 6.6 : 2.3;
@@ -2145,7 +2293,53 @@ export class FPSController {
     const activeFlashlightOn = holdingFlashlight && Boolean(ex.flashlightOn) && (ex.flashlightEnergy || 0) > 0;
     const flashEnergyRatio = Math.max(0, Math.min(1, (ex.flashlightEnergy || 0) / maxFlashEnergy));
 
-    // Update lantern, hand-crank flashlight & 3D compass needle inside Kopi hands
+    // 4. Drive Kopi Miner 3D Body Pose + Chest-Mounted Bodycam POV
+    if (this.swingTimer > 0) {
+      this.swingTimer = Math.max(0, this.swingTimer - dt);
+    }
+
+    const feetY = this.position.y - this.currentEyeOffset;
+    this.playerRig.root.position.set(this.position.x, feetY, this.position.z);
+    // Kopi Miner faces +Z; FPS yaw=0 faces -Z
+    this.playerRig.root.rotation.y = this.yaw + Math.PI;
+
+    let animName = this._currentRightKind !== 'none' ? 'hold' : 'idle';
+    let swingNorm = null;
+    if (this.medkitState.active) {
+      animName = 'medkit';
+    } else if (this.bandageState.active) {
+      animName = 'bandage';
+    } else if (this.swingTimer > 0) {
+      animName = 'mine';
+      swingNorm = 1 - this.swingTimer / Math.max(0.05, this.swingDuration);
+    } else if (moving) {
+      animName = isActuallySprinting ? 'run' : 'walk';
+    }
+
+    const targetPose = evaluateKopiPose(animName, this.bodycamTimer, {
+      rightItem: this._currentRightKind,
+      leftItem: this._currentLeftKind,
+      firstPerson: true,
+      crouching: this.isCrouching,
+      airborne: !this.isGrounded,
+      jumpVel: this.jumpVel,
+      swingNorm,
+      medkitElapsed: this.medkitState.elapsed,
+      bandageElapsed: this.bandageState.elapsed,
+    });
+    applyFirstPersonLookPitch(
+      targetPose,
+      this.pitch,
+      this._currentRightKind !== 'none',
+      this._currentLeftKind !== 'none',
+      this.medkitState.active || this.bandageState.active
+    );
+    this.playerRig.setBodycamCrouch?.(this.crouchMix);
+    dampPose(this.pose, targetPose, this.medkitState.active || this.bandageState.active || this.swingTimer > 0 ? 22 : 13, dt);
+    this.playerRig.applyPose(this.pose);
+    this.playerRig.root.updateMatrixWorld(true);
+
+    // Update lantern, hand-crank flashlight & 3D compass needle inside Kopi hands (using updated world matrices)
     const elevTarget = this.getElevatorTargetPos();
     this._tmpCompassWorldDir.set(elevTarget.x - this.position.x, 0, elevTarget.z - this.position.z);
     const hasCompassVec = this._tmpCompassWorldDir.lengthSq() > 0.0001;
@@ -2176,55 +2370,13 @@ export class FPSController {
         o.material.emissive.set(flashEnergyRatio > 0.25 ? '#0EA5E9' : '#EA580C');
         o.material.emissiveIntensity = flashEnergyRatio > 0.02 ? 1.15 : 0.1;
       }
-      if (o.userData?.needlePivot && o.parent && hasCompassVec) {
-        o.parent.getWorldQuaternion(this._tmpCompassQuat);
+      if (o.userData?.needlePivot && hasCompassVec) {
+        o.getWorldQuaternion(this._tmpCompassQuat);
         this._tmpCompassInvQuat.copy(this._tmpCompassQuat).invert();
         this._tmpCompassLocalDir.copy(this._tmpCompassWorldDir).applyQuaternion(this._tmpCompassInvQuat);
         o.userData.needlePivot.rotation.y = Math.atan2(this._tmpCompassLocalDir.x, this._tmpCompassLocalDir.z);
       }
     });
-
-    // 4. Drive Kopi Miner 3D Body Pose + Chest-Mounted Bodycam POV
-    if (this.swingTimer > 0) {
-      this.swingTimer = Math.max(0, this.swingTimer - dt);
-    }
-
-    const feetY = this.position.y - this.currentEyeOffset;
-    this.playerRig.root.position.set(this.position.x, feetY, this.position.z);
-    // Kopi Miner faces +Z; FPS yaw=0 faces -Z
-    this.playerRig.root.rotation.y = this.yaw + Math.PI;
-
-    let animName = this._currentRightKind !== 'none' ? 'hold' : 'idle';
-    let swingNorm = null;
-    if (this.medkitState.active) {
-      animName = 'medkit';
-    } else if (this.swingTimer > 0) {
-      animName = 'mine';
-      swingNorm = 1 - this.swingTimer / Math.max(0.05, this.swingDuration);
-    } else if (moving) {
-      animName = isActuallySprinting ? 'run' : 'walk';
-    }
-
-    const targetPose = evaluateKopiPose(animName, this.bodycamTimer, {
-      rightItem: this._currentRightKind,
-      leftItem: this._currentLeftKind,
-      firstPerson: true,
-      crouching: this.isCrouching,
-      airborne: !this.isGrounded,
-      jumpVel: this.jumpVel,
-      swingNorm,
-      medkitElapsed: this.medkitState.elapsed,
-    });
-    applyFirstPersonLookPitch(
-      targetPose,
-      this.pitch,
-      this._currentRightKind !== 'none',
-      this._currentLeftKind !== 'none',
-      this.medkitState.active
-    );
-    this.playerRig.setBodycamCrouch?.(this.crouchMix);
-    dampPose(this.pose, targetPose, this.medkitState.active || this.swingTimer > 0 ? 22 : 13, dt);
-    this.playerRig.applyPose(this.pose);
 
     // Update 3D multi-joint body fire attached directly to Kopi Miner torso, limbs, and hands
     this.bodyFireSystem.update(dt, this.bodycamTimer, this.burnRemaining, true);
@@ -2325,8 +2477,8 @@ export class FPSController {
         this.flashlightSpot.position.z + fDir.z * 22
       );
       const beamFade = flashEnergyRatio < 0.18 ? 0.55 + (flashEnergyRatio / 0.18) * 0.45 : 1.0;
-      this.flashlightSpot.intensity = (inMine ? 26.0 : 9.5) * beamFade;
-      this.flashlightSpot.distance = 52;
+      this.flashlightSpot.intensity = (inMine ? 34.0 : 12.0) * beamFade;
+      this.flashlightSpot.distance = 58;
     } else {
       this.flashlightSpot.intensity = 0;
     }

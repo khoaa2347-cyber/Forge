@@ -889,6 +889,48 @@ class SoundEngine {
       nSrc.stop(now + 0.1);
     }
   }
+
+  playScreamerBlinded(worldPos = null) {
+    if (!this._ready()) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const out = this._createSpatialOut(worldPos, 2.5, 28, 1.15);
+
+    const osc = ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(1180, now);
+    osc.frequency.exponentialRampToValueAtTime(1620, now + 0.12);
+    osc.frequency.exponentialRampToValueAtTime(480, now + 0.45);
+    osc.frequency.exponentialRampToValueAtTime(840, now + 0.68);
+    osc.frequency.exponentialRampToValueAtTime(320, now + 0.95);
+
+    const shaper = ctx.createWaveShaper();
+    shaper.curve = this._getDistortionCurve(36);
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(1450, now);
+    filter.Q.value = 2.0;
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.32, now + 0.04);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.98);
+
+    osc.connect(shaper);
+    shaper.connect(filter);
+    filter.connect(gain);
+    gain.connect(out);
+    osc.start(now);
+    osc.stop(now + 1.0);
+  }
+
+  playBandageWrap() {
+    if (!this._ready()) return;
+    this._noise(0.18, 940, 1.25, 0.11, 'bandpass', 0);
+    this._noise(0.18, 1180, 1.35, 0.1, 'bandpass', 0.28);
+    this._noise(0.16, 1320, 1.4, 0.1, 'bandpass', 0.56);
+    this._tone(440, 620, 0.14, 'triangle', 0.09, 0.65);
+  }
 }
 
 export const sound = new SoundEngine();

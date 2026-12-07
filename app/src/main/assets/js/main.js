@@ -184,6 +184,7 @@ function bootGame() {
     onDeathOverlayReady: (cause) => gameUI?.showDeathOverlay(cause),
     onVitalsChanged: (hp, maxHp, sta, maxSta, ex) => gameUI?.updateVitalsHUD(hp, maxHp, sta, maxSta, ex),
     onMedkitProgress: (st) => gameUI?.updateMedkitHUD(st),
+    onBandageProgress: (st) => gameUI?.updateMedkitHUD(st),
     onLeftHandChanged: () => gameUI?.refreshHUD(),
     onToast: (msg, color) => gameUI?.showToast(msg, color),
   });
@@ -429,7 +430,7 @@ function bootGame() {
           swingSeq: controller.swingSeq,
           moving: controller.isMoving,
           sprinting: controller.isActuallySprinting,
-          medkitUsing: controller.medkitState.active,
+          medkitUsing: controller.medkitState.active || controller.bandageState.active,
         });
       }
     }

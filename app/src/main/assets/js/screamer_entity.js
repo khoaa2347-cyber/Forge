@@ -7,6 +7,7 @@ const CLIP_DURATIONS = {
   attack: 2.35,
   roar: 2.6,
   finisher: 3.4,
+  stunned: 2.5,
 };
 
 function clamp01(v) {
@@ -187,6 +188,10 @@ function evalFaceState(expr, anim, phase, totalElapsed) {
       const o = smoothstep(0.45, 0.64, s) * (1 - smoothstep(0.84, 0.98, s));
       const a = Math.max(r * 0.55, o);
       return { jawOpen: lerp(0.38, 1, a), jawStretch: lerp(0.42, 1, a), browFurrow: lerp(0.62, 1, a), upperLipSnarl: lerp(0.48, 0.98, a), cheekTension: lerp(0.55, 1, a), asymmetry: Math.sin(s * Math.PI * 8) * 0.18 * (1 - o), tremor: 0.28 + a * 0.68 };
+    }
+    case 'stunned': {
+      const twitch = Math.sin(totalElapsed * 28) * 0.14;
+      return { jawOpen: 0.22 + Math.abs(twitch) * 0.35, jawStretch: 0.24, browFurrow: 0.95, upperLipSnarl: 0.72, cheekTension: 0.85, asymmetry: -0.48 + twitch * 1.4, tremor: 0.85 };
     }
     default:
       return { jawOpen: 0.25, jawStretch: 0.3, browFurrow: 0.3, upperLipSnarl: 0.2, cheekTension: 0.4, asymmetry: 0, tremor: 0.05 };
@@ -386,6 +391,44 @@ function evalBodyPose(anim, phase, totalElapsed, out) {
       const slam = smoothstep(0.56, 0.68, phase) * (1 - smoothstep(0.78, 0.86, phase));
       out.headRotX += slam * Math.sin(totalElapsed * 38) * 0.035;
       out.upperTorsoRotZ += slam * Math.cos(totalElapsed * 30) * 0.025;
+      break;
+    }
+    case 'stunned': {
+      const sway = Math.sin(totalElapsed * 5.8);
+      const shudder = Math.sin(totalElapsed * 29) * 0.045;
+      out.lowerTorsoY = 1.12 + Math.abs(sway) * 0.04;
+      out.lowerTorsoRotX = 0.22;
+      out.lowerTorsoRotY = sway * 0.16;
+      out.lowerTorsoRotZ = sway * 0.06;
+      out.spineLowerX = 0.34;
+      out.upperTorsoRotX = 0.42;
+      out.chestRotX = 0.46;
+      out.neckRotX = -0.18;
+      out.headRotX = -0.12 + Math.sin(totalElapsed * 14) * 0.08;
+      out.headRotY = Math.sin(totalElapsed * 11) * 0.28 + shudder;
+      out.headRotZ = Math.cos(totalElapsed * 13) * 0.18;
+      out.lUpperArmX = -2.05;
+      out.lUpperArmY = -0.18;
+      out.lUpperArmZ = 0.22;
+      out.lLowerArmX = -1.78 + shudder;
+      out.lLowerArmZ = -0.68;
+      out.lHandX = -0.25;
+      out.lFingerCurl = 0.72;
+      out.rUpperArmX = -2.05;
+      out.rUpperArmY = 0.18;
+      out.rUpperArmZ = -0.22;
+      out.rLowerArmX = -1.78 - shudder;
+      out.rLowerArmZ = 0.68;
+      out.rHandX = -0.25;
+      out.rFingerCurl = 0.72;
+      out.lUpperLegX = -0.78;
+      out.lUpperLegZ = 0.14;
+      out.lLowerLegX = 1.38;
+      out.lFootX = -0.56;
+      out.rUpperLegX = -0.66;
+      out.rUpperLegZ = -0.14;
+      out.rLowerLegX = 1.24;
+      out.rFootX = -0.56;
       break;
     }
     default:
@@ -1156,6 +1199,32 @@ function buildScreamerRig(entityGroup) {
   const skullMesh = new THREE.Mesh(skullGeo, skullMat);
   Head.add(skullMesh);
 
+  // Glowing Red Eye Orbs (active during 25s post-stun flashlight immunity)
+  const immunityEyeGeo = new THREE.SphereGeometry(0.0155, 10, 8);
+  const immunityEyeHaloGeo = new THREE.SphereGeometry(0.024, 10, 8);
+  const immunityEyeMat = new THREE.MeshBasicMaterial({
+    color: 0xff2626,
+    transparent: true,
+    opacity: 0.96,
+  });
+  const immunityEyeHaloMat = new THREE.MeshBasicMaterial({
+    color: 0xff0000,
+    transparent: true,
+    opacity: 0.36,
+    depthWrite: false,
+  });
+  disposables.push(immunityEyeGeo, immunityEyeHaloGeo, immunityEyeMat, immunityEyeHaloMat);
+  const immunityEyesGroup = new THREE.Group();
+  immunityEyesGroup.visible = false;
+  for (const s of [-1, 1]) {
+    const core = new THREE.Mesh(immunityEyeGeo, immunityEyeMat);
+    core.position.set(s * 0.041, 0.056, 0.062);
+    const halo = new THREE.Mesh(immunityEyeHaloGeo, immunityEyeHaloMat);
+    halo.position.copy(core.position);
+    immunityEyesGroup.add(core, halo);
+  }
+  Head.add(immunityEyesGroup);
+
   const upperMawGeo = new THREE.SphereGeometry(0.068, 12, 10);
   disposables.push(upperMawGeo);
   const upperMaw = new THREE.Mesh(upperMawGeo, mawInnerMat);
@@ -1374,6 +1443,9 @@ function buildScreamerRig(entityGroup) {
     leftLeg,
     rightLeg,
     r15,
+    immunityEyesGroup,
+    immunityEyeMat,
+    immunityEyeHaloMat,
     dispose() {
       for (const d of disposables) {
         d.dispose?.();
@@ -1395,6 +1467,8 @@ export function createScreamerEntity({ onFootstep = null, scale = 1.0 } = {}) {
     anim: 'idle',
     expr: 'auto',
     speed: 1.0,
+    immuneActive: false,
+    immunePulsePhase: 0,
   };
 
   const headWorldTmp = new THREE.Vector3();
@@ -1411,6 +1485,16 @@ export function createScreamerEntity({ onFootstep = null, scale = 1.0 } = {}) {
     },
     getAnim() {
       return state.anim;
+    },
+    setStunImmunityVisual(active, timeLeft = 0) {
+      state.immuneActive = Boolean(active);
+      rig.immunityEyesGroup.visible = state.immuneActive;
+      if (state.immuneActive) {
+        const pulse = 0.78 + 0.22 * Math.sin(performance.now() * 0.012);
+        const fade = timeLeft > 0 && timeLeft < 3.0 ? Math.max(0.25, timeLeft / 3.0) : 1.0;
+        rig.immunityEyeMat.opacity = 0.96 * fade;
+        rig.immunityEyeHaloMat.opacity = 0.42 * pulse * fade;
+      }
     },
     update(dt, paused = false) {
       animator.update(dt, state.anim, state.expr, state.speed, paused);

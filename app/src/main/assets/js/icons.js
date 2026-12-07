@@ -77,6 +77,7 @@ export const ICONS = {
   wrench: `<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" fill="currentColor" fill-opacity="0.18"/>`,
   compass: `<circle cx="12" cy="12" r="9" fill="currentColor" fill-opacity="0.15"/><polygon points="15.8,8.2 13.7,13.7 8.2,15.8 10.3,10.3" fill="currentColor" fill-opacity="0.35"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/>`,
   flashlight: `<path d="M4 10h8.5l3.5-2.5h3v9h-3L12.5 14H4a1.5 1.5 0 0 1-1.5-1.5v-1A1.5 1.5 0 0 1 4 10z" fill="currentColor" fill-opacity="0.22"/><path d="M7.5 14v3.5h3M19 9l2.5-1M19 12h3M19 15l2.5 1"/>`,
+  bandage: `<rect x="4" y="7.5" width="16" height="9" rx="3" transform="rotate(-35 12 12)" fill="currentColor" fill-opacity="0.2"/><path d="M8.5 8.5l7 7M15.5 8.5l-7 7" stroke-opacity="0.35"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/><path d="M9.8 12h4.4M12 9.8v4.4" stroke-width="1.8"/>`,
 };
 
 export function svgIcon(name, className = 'ui-ico') {

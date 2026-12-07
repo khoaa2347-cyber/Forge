@@ -14,6 +14,8 @@ const HUD_LABELS = {
   vitals: 'Đồng Hồ Máu & Thể Lực',
   swap_left: 'Nút Đổi Tay Trái',
   throw: 'Nút Ném Đồ',
+  bandage: 'Nút Băng Gạc (Bandage)',
+  stow_bag: 'Nút Cất Balo',
   bag: 'Nút Balo',
   settings: 'Nút Cài Đặt',
 };

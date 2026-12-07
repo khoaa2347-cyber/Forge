@@ -1295,14 +1295,14 @@ export function createCrankFlashlightMesh() {
   g.add(crankPivot);
   g.userData.crankPivot = crankPivot;
 
-  // Translucent forward light beam cone along +Z
-  const coneGeo = new THREE.ConeGeometry(0.58, 3.2, 14, 1, true);
-  coneGeo.translate(0, -1.6, 0);
+  // Translucent forward light beam cone along +Z (wider outdoor spotlight visual)
+  const coneGeo = new THREE.ConeGeometry(0.92, 4.0, 16, 1, true);
+  coneGeo.translate(0, -2.0, 0);
   coneGeo.rotateX(Math.PI / 2);
   const coneMat = new THREE.MeshBasicMaterial({
     color: '#BAE6FD',
     transparent: true,
-    opacity: 0.08,
+    opacity: 0.11,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
     side: THREE.DoubleSide,
