@@ -14,7 +14,9 @@ import {
   stepRagdollState,
 } from './kopi_miner.js';
 import {
+  createCompassMesh,
   createConsumableMesh,
+  createCrankFlashlightMesh,
   createDualSaberSingleMesh,
   createForgedItemMesh,
   createGlowstickMesh,
@@ -122,8 +124,25 @@ export class FPSController {
     this.bodyFireSystem = createBodyFireSystem(this.playerRig);
 
     // Dynamic PointLight held by active Lantern or Glowstick (world-space positioned cleanly)
-    this.leftHandLight = new THREE.PointLight('#FFAE52', 0, 18, 1.15);
+    this.leftHandLight = new THREE.PointLight('#FFAE52', 0, 26, 1.1);
     this.world.scene.add(this.leftHandLight);
+
+    // Directional SpotLight for the Hand-Crank Flashlight (straight beam like an outdoor flashlight)
+    this.flashlightSpot = new THREE.SpotLight('#F0F9FF', 0, 52, Math.PI / 8.5, 0.3, 0.92);
+    this.flashlightTarget = new THREE.Object3D();
+    this.world.scene.add(this.flashlightSpot);
+    this.world.scene.add(this.flashlightTarget);
+    this.flashlightSpot.target = this.flashlightTarget;
+
+    this.flashlightCrankHeld = false;
+    this.flashlightCrankTimer = 0;
+    this.flashlightCrankAngle = 0;
+    this.flashlightCrankSoundTimer = 0;
+    this.flashlightSaveTimer = 0;
+    this._tmpCompassQuat = new THREE.Quaternion();
+    this._tmpCompassInvQuat = new THREE.Quaternion();
+    this._tmpCompassLocalDir = new THREE.Vector3();
+    this._tmpCompassWorldDir = new THREE.Vector3();
 
     this.swingTimer = 0;
     this.swingDuration = 0.28;
@@ -156,6 +175,83 @@ export class FPSController {
     );
   }
 
+  isFlashlightActiveInHands() {
+    if (this.medkitState.active) return false;
+    const st = gameState.state;
+    const ex = st.exploration || {};
+    if (!ex.hasFlashlight) return false;
+    const rightHeld = st.heldTool === 'consumable' && st.heldConsumableId === 'flashlight';
+    const leftHeld = ex.leftHandItem === 'flashlight' && !gameState.isUniqueConsumableInHotbar('flashlight');
+    return Boolean(rightHeld || leftHeld);
+  }
+
+  isFlashlightCrankPrimary() {
+    if (this.medkitState.active) return false;
+    const st = gameState.state;
+    const ex = st.exploration || {};
+    if (!ex.hasFlashlight) return false;
+    if (st.heldTool === 'consumable' && st.heldConsumableId === 'flashlight') return true;
+    if (st.heldTool === 'consumable' && ['medkit', 'oil_bottle', 'glowstick'].includes(st.heldConsumableId)) {
+      return false;
+    }
+    return ex.leftHandItem === 'flashlight' && !gameState.isUniqueConsumableInHotbar('flashlight');
+  }
+
+  setFlashlightCrankHeld(held) {
+    this.flashlightCrankHeld = Boolean(held);
+    if (this.flashlightCrankHeld && this.isFlashlightCrankPrimary() && !this._isInputBlocked() && !this.elevatorRiding) {
+      this.flashlightCrankTimer = Math.max(this.flashlightCrankTimer, 0.24);
+      const ex = gameState.state.exploration;
+      if (ex && ex.hasFlashlight && !ex.flashlightOn) {
+        ex.flashlightOn = true;
+        this.callbacks.onToolChanged?.();
+      }
+    }
+  }
+
+  toggleFlashlightBeam() {
+    const res = gameState.toggleFlashlight();
+    sound.playFlashlightClick();
+    if (!res.ok && res.reason) {
+      this.callbacks.onToast?.(`${svgIcon('flashlight')} ${res.reason}`, '#FBBF24');
+    }
+    this.callbacks.onToolChanged?.();
+    return res;
+  }
+
+  getElevatorTargetPos() {
+    if (this.world.inMine && this.position.z > 19.53) {
+      return { x: 0, z: 19.53 };
+    }
+    return { x: 0, z: 17.85 };
+  }
+
+  getCompassBearingInfo() {
+    const target = this.getElevatorTargetPos();
+    const dx = target.x - this.position.x;
+    const dz = target.z - this.position.z;
+    const distMeters = Math.hypot(dx, dz);
+    if (distMeters < 2.2) {
+      return { distMeters, dirLabel: 'Ngay tại đây' };
+    }
+    const fwdX = -Math.sin(this.yaw);
+    const fwdZ = -Math.cos(this.yaw);
+    const rightX = Math.cos(this.yaw);
+    const rightZ = -Math.sin(this.yaw);
+    const dotFwd = (dx * fwdX + dz * fwdZ) / distMeters;
+    const dotRight = (dx * rightX + dz * rightZ) / distMeters;
+
+    let dirLabel = 'Phía sau';
+    if (dotFwd > 0.76) dirLabel = 'Thẳng trước';
+    else if (dotFwd < -0.76) dirLabel = 'Phía sau';
+    else if (dotRight > 0.42 && dotFwd > 0.15) dirLabel = 'Chếch phải';
+    else if (dotRight < -0.42 && dotFwd > 0.15) dirLabel = 'Chếch trái';
+    else if (dotRight >= 0) dirLabel = 'Bên phải';
+    else dirLabel = 'Bên trái';
+
+    return { distMeters, dirLabel };
+  }
+
   getLightContext() {
     const ex = gameState.state.exploration || {};
     const st = gameState.state;
@@ -169,11 +265,14 @@ export class FPSController {
       !this.medkitState.active &&
       ((ex.leftHandItem === 'glowstick' && ex.glowsticks > 0) ||
         (st.heldTool === 'consumable' && st.heldConsumableId === 'glowstick'));
+    const hasFlashlightBeam =
+      this.isFlashlightActiveInHands() && Boolean(ex.flashlightOn) && (ex.flashlightEnergy || 0) > 0;
     const dir = this._tmpLightDir || (this._tmpLightDir = new THREE.Vector3());
     this.camera.getWorldDirection(dir);
     return {
       hasLanternLight: Boolean(leftLanternLit || rightLanternLit),
       hasGlowstickLight: Boolean(hasGlowstick),
+      hasFlashlightBeam,
       dir,
       finisherEntity: this.finisherState?.screamerEntity || null,
       ignoreScreamer: Boolean(
@@ -231,6 +330,9 @@ export class FPSController {
     document.body.classList.add('player-dead');
     this.playerRig.setBodycamMode(false);
     this.leftHandLight.intensity = 0;
+    this.flashlightSpot.intensity = 0;
+    this.flashlightCrankHeld = false;
+    this.flashlightCrankTimer = 0;
 
     const fwd = new THREE.Vector3();
     this.camera.getWorldDirection(fwd);
@@ -327,6 +429,9 @@ export class FPSController {
     document.body.classList.add('player-dead');
     this.playerRig.setBodycamMode(false);
     this.leftHandLight.intensity = 0;
+    this.flashlightSpot.intensity = 0;
+    this.flashlightCrankHeld = false;
+    this.flashlightCrankTimer = 0;
 
     let kx = -Math.sin(this.yaw);
     let kz = -Math.cos(this.yaw);
@@ -602,6 +707,14 @@ export class FPSController {
       mesh.scale.setScalar(0.82);
       mesh.rotation.set(Math.PI * 0.5, 0.12, 0);
       mesh.position.set(0, -0.02, -0.18);
+    } else if (kind === 'flashlight') {
+      mesh.scale.setScalar(0.95);
+      mesh.rotation.set(Math.PI * 0.5, 0.03, 0);
+      mesh.position.set(0, -0.02, 0.01);
+    } else if (kind === 'compass') {
+      mesh.scale.setScalar(0.98);
+      mesh.rotation.set(Math.PI * 0.36, 0, 0);
+      mesh.position.set(0, -0.02, 0.02);
     } else if (kind === 'glowstick') {
       mesh.scale.setScalar(0.92);
       mesh.rotation.set(Math.PI * 0.54, 0.15, 0.1);
@@ -658,14 +771,19 @@ export class FPSController {
     const ex = st.exploration;
     const item = ex.leftHandItem;
 
-    // Never show duplicate unique Oil Lantern when held in right-hand Hotbar
-    const rightHoldingLantern =
-      gameState.isLanternInHotbar() || (st.heldTool === 'consumable' && st.heldConsumableId === 'lantern');
-    const allowLanternInLeft = !(item === 'lantern' && rightHoldingLantern);
+    // Never show duplicate unique exploration item when held in right-hand Hotbar
+    const rightHoldingThisUnique =
+      (item === 'lantern' || item === 'flashlight' || item === 'compass') &&
+      (gameState.isUniqueConsumableInHotbar(item) ||
+        (st.heldTool === 'consumable' && st.heldConsumableId === item));
+    const allowInLeft = !rightHoldingThisUnique;
 
     const shouldHold =
-      allowLanternInLeft &&
-      ((item === 'lantern' && ex.hasLantern) || (item === 'glowstick' && ex.glowsticks > 0));
+      allowInLeft &&
+      ((item === 'lantern' && ex.hasLantern) ||
+        (item === 'flashlight' && ex.hasFlashlight) ||
+        (item === 'compass' && ex.hasCompass) ||
+        (item === 'glowstick' && ex.glowsticks > 0));
 
     if (!shouldHold) {
       // If dual-wielding Song Kiếm and left hand is free, equip off-hand saber cleanly!
@@ -689,6 +807,16 @@ export class FPSController {
       this._configureHandMesh('lantern', lantern);
       this._currentLeftKind = 'lantern';
       this.playerRig.setLeftItemMesh(lantern);
+    } else if (item === 'flashlight' && ex.hasFlashlight) {
+      const flash = createCrankFlashlightMesh();
+      this._configureHandMesh('flashlight', flash);
+      this._currentLeftKind = 'flashlight';
+      this.playerRig.setLeftItemMesh(flash);
+    } else if (item === 'compass' && ex.hasCompass) {
+      const comp = createCompassMesh();
+      this._configureHandMesh('compass', comp);
+      this._currentLeftKind = 'compass';
+      this.playerRig.setLeftItemMesh(comp);
     } else if (item === 'glowstick' && ex.glowsticks > 0) {
       const stick = createGlowstickMesh();
       this._configureHandMesh('glowstick', stick);
@@ -860,11 +988,21 @@ export class FPSController {
         this.refreshViewmodel();
         this.refreshLeftHandViewmodel();
         this.callbacks.onToolChanged?.();
-        this.callbacks.onToast?.(`${svgIcon('oil')} Đã đổ thêm +3 phút dầu cho Đèn Dầu!`, '#FBBF24');
+        this.callbacks.onToast?.(`${svgIcon('oil')} Đã đổ đầy +2 phút 30 giây dầu cho Đèn Dầu!`, '#FBBF24');
         return true;
       }
       this.callbacks.onToast?.(res.reason || 'Không thể dùng chai dầu.', '#F87171');
       return false;
+    }
+
+    // 2b. Hand-Crank Flashlight (in right or left hand) -> crank dynamo (+25 energy/s)
+    if (this.isFlashlightCrankPrimary()) {
+      this.flashlightCrankTimer = Math.max(this.flashlightCrankTimer, 0.24);
+      if (!ex.flashlightOn) {
+        ex.flashlightOn = true;
+      }
+      this.callbacks.onToolChanged?.();
+      return true;
     }
 
     // 3. Right-hand Glowstick -> throw/plant glowstick
@@ -907,7 +1045,7 @@ export class FPSController {
         sound.playLanternClick();
         this.refreshLeftHandViewmodel();
         this.callbacks.onToolChanged?.();
-        this.callbacks.onToast?.(`${svgIcon('oil')} Đã dùng 1 Chai Dầu trong Balo (+3 phút đèn)!`, '#FBBF24');
+        this.callbacks.onToast?.(`${svgIcon('oil')} Đã dùng 1 Chai Dầu trong Balo (+2 phút 30 giây đèn)!`, '#FBBF24');
         return true;
       }
       this.callbacks.onToast?.(res.reason || 'Đèn Dầu đang đầy.', '#FBBF24');
@@ -922,6 +1060,15 @@ export class FPSController {
 
     if ((ex.medkits || 0) > 0 && this.hp >= this.maxHp) {
       this.callbacks.onToast?.(`${svgIcon('medkit')} Máu đã đầy (100/100), chưa cần dùng Bộ Sơ Cứu!`, '#34D399');
+      return false;
+    }
+
+    if (ex.hasCompass && (ex.leftHandItem === 'compass' || (st.heldTool === 'consumable' && st.heldConsumableId === 'compass'))) {
+      const info = this.getCompassBearingInfo();
+      this.callbacks.onToast?.(
+        `${svgIcon('compass')} La Bàn chỉ Thang Máy: ${info.dirLabel} • còn ${Math.round(info.distMeters)}m`,
+        '#FBBF24'
+      );
       return false;
     }
 
@@ -961,7 +1108,10 @@ export class FPSController {
     this.refreshLeftHandViewmodel();
     this.callbacks.onToolChanged?.();
 
-    const extraWarn = payload.consumableId === 'lantern' ? ' (nhớ nhặt lại nhé!)' : '';
+    const extraWarn =
+      payload.consumableId === 'lantern' || payload.consumableId === 'flashlight' || payload.consumableId === 'compass'
+        ? ' (nhớ nhặt lại nhé!)'
+        : '';
     this.callbacks.onToast?.(`${svgIcon('target')} Đã ném ${payload.label} ra đất${extraWarn}`, '#FBBF24');
     return true;
   }
@@ -1045,7 +1195,15 @@ export class FPSController {
       if (this._isInputBlocked()) return;
       if (document.pointerLockElement === this.domElement) {
         if (e.button === 0) this.triggerPrimaryAction();
-        else if (e.button === 2) this.useActiveItem();
+        else if (e.button === 2) {
+          this.setFlashlightCrankHeld(true);
+          this.useActiveItem();
+        }
+      }
+    });
+    window.addEventListener('mouseup', (e) => {
+      if (e.button === 2) {
+        this.setFlashlightCrankHeld(false);
       }
     });
 
@@ -1745,9 +1903,18 @@ export class FPSController {
       if (room <= 0.01) this.pendingHeal = 0;
     }
 
+    const holdingFlashlight = this.isFlashlightActiveInHands();
+    const flashlightBeamLit = holdingFlashlight && Boolean(ex.flashlightOn) && (ex.flashlightEnergy || 0) > 0;
+
     if (inMine && !this.elevatorRiding) {
       const lanternLit = ex.hasLantern && ex.leftHandItem === 'lantern' && ex.lanternFuelSec > 0;
-      const revealRadius = lanternLit ? 6.4 : ex.leftHandItem === 'glowstick' && ex.glowsticks > 0 ? 5.2 : 4.2;
+      const revealRadius = flashlightBeamLit
+        ? 7.2
+        : lanternLit
+          ? 6.4
+          : ex.leftHandItem === 'glowstick' && ex.glowsticks > 0
+            ? 5.6
+            : 4.2;
       if (this.position.z >= 19.6) {
         this.world.revealAroundPlayer(this.position.x, this.position.z, revealRadius);
       }
@@ -1803,7 +1970,7 @@ export class FPSController {
           this.callbacks.onToast?.(`${svgIcon('oil')} Đèn Dầu đã cạn! Hãy dùng Bình Dầu hoặc Gậy Phát Sáng!`, '#EF4444');
         }
       } else if (this.freezeVitals && ex.hasLantern) {
-        ex.lanternFuelSec = EXPLORATION_SHOP.LANTERN_MAX_SEC || 300;
+        ex.lanternFuelSec = EXPLORATION_SHOP.LANTERN_MAX_SEC || 150;
       }
 
       // Oxygen countdown on Tiers 2..5 AND all Special Tiers (Tier 1 has clean natural air)
@@ -1842,7 +2009,60 @@ export class FPSController {
       this.oxygenRemaining = gameState.getMaxOxygenSec();
       this.sulfurStandTime = 0;
       if (this.freezeVitals && ex.hasLantern) {
-        ex.lanternFuelSec = EXPLORATION_SHOP.LANTERN_MAX_SEC || 300;
+        ex.lanternFuelSec = EXPLORATION_SHOP.LANTERN_MAX_SEC || 150;
+      }
+    }
+
+    // Hand-Crank Flashlight: +25 energy/s while cranking, drains 115 energy in 12s while beam is ON
+    if (this.flashlightCrankTimer > 0) {
+      this.flashlightCrankTimer = Math.max(0, this.flashlightCrankTimer - dt);
+    }
+    const maxFlashEnergy = EXPLORATION_SHOP.FLASHLIGHT_MAX_ENERGY || 115;
+    const flashDrainRate = maxFlashEnergy / (EXPLORATION_SHOP.FLASHLIGHT_DURATION_SEC || 12);
+    const flashCrankRate = EXPLORATION_SHOP.FLASHLIGHT_CRANK_RATE || 25;
+    const isCrankingFlashlight =
+      holdingFlashlight &&
+      !this._isInputBlocked() &&
+      !this.elevatorRiding &&
+      (this.flashlightCrankHeld || this.flashlightCrankTimer > 0 || Boolean(this.keys['KeyG']));
+
+    if (ex.hasFlashlight) {
+      if (this.freezeVitals) {
+        ex.flashlightEnergy = maxFlashEnergy;
+      } else {
+        if (isCrankingFlashlight) {
+          if (!ex.flashlightOn) ex.flashlightOn = true;
+          ex.flashlightEnergy = Math.min(maxFlashEnergy, (ex.flashlightEnergy || 0) + flashCrankRate * dt);
+          this.flashlightCrankAngle += dt * 15.5;
+          this.flashlightCrankSoundTimer -= dt;
+          if (this.flashlightCrankSoundTimer <= 0) {
+            this.flashlightCrankSoundTimer = 0.095;
+            sound.playFlashlightCrankTick((ex.flashlightEnergy || 0) / maxFlashEnergy);
+          }
+        } else {
+          this.flashlightCrankSoundTimer = 0;
+        }
+        if (holdingFlashlight && ex.flashlightOn && (ex.flashlightEnergy || 0) > 0 && !this.modalOpen) {
+          ex.flashlightEnergy = Math.max(0, (ex.flashlightEnergy || 0) - flashDrainRate * dt);
+          this.flashlightSaveTimer += dt;
+          if (this.flashlightSaveTimer >= 2.0) {
+            this.flashlightSaveTimer = 0;
+            gameState.save();
+          }
+          if (ex.flashlightEnergy <= 0) {
+            ex.flashlightEnergy = 0;
+            ex.flashlightOn = false;
+            sound.playFlashlightClick();
+            gameState.save();
+            this.callbacks.onToast?.(`${svgIcon('flashlight')} Đèn Pin Quay Tay đã hết năng lượng! Giữ nút Dùng Đồ để quay sạc.`, '#F59E0B');
+          }
+        } else if (isCrankingFlashlight) {
+          this.flashlightSaveTimer += dt;
+          if (this.flashlightSaveTimer >= 2.0) {
+            this.flashlightSaveTimer = 0;
+            gameState.save();
+          }
+        }
       }
     }
 
@@ -1908,29 +2128,59 @@ export class FPSController {
     if ((ex.leftHandItem === 'lantern' && ex.hasLantern && ex.lanternFuelSec > 0 && inMine) || (rightLanternLit && inMine)) {
       const flicker = 1.0 + Math.sin(nowSec * 14) * 0.06 + Math.cos(nowSec * 23) * 0.04;
       this.leftHandLight.color.set('#FFB35C');
-      this.leftHandLight.distance = 20;
-      this.leftHandLight.intensity = 10.5 * flicker;
+      this.leftHandLight.distance = 26;
+      this.leftHandLight.intensity = 15.2 * flicker;
     } else if ((ex.leftHandItem === 'lantern' && ex.hasLantern && ex.lanternFuelSec > 0 && !inMine) || (rightLanternLit && !inMine)) {
       this.leftHandLight.color.set('#FFB35C');
-      this.leftHandLight.distance = 10;
-      this.leftHandLight.intensity = 2.4;
+      this.leftHandLight.distance = 13;
+      this.leftHandLight.intensity = 3.4;
     } else if ((ex.leftHandItem === 'glowstick' && ex.glowsticks > 0) || rightGlowstick) {
       this.leftHandLight.color.set('#22D3EE');
-      this.leftHandLight.distance = 8;
-      this.leftHandLight.intensity = inMine ? 3.8 : 1.4;
+      this.leftHandLight.distance = 12.5;
+      this.leftHandLight.intensity = inMine ? 6.6 : 2.3;
     } else {
       this.leftHandLight.intensity = 0;
     }
 
-    // Update lantern core brightness visually in whichever Kopi hand holds it
+    const activeFlashlightOn = holdingFlashlight && Boolean(ex.flashlightOn) && (ex.flashlightEnergy || 0) > 0;
+    const flashEnergyRatio = Math.max(0, Math.min(1, (ex.flashlightEnergy || 0) / maxFlashEnergy));
+
+    // Update lantern, hand-crank flashlight & 3D compass needle inside Kopi hands
+    const elevTarget = this.getElevatorTargetPos();
+    this._tmpCompassWorldDir.set(elevTarget.x - this.position.x, 0, elevTarget.z - this.position.z);
+    const hasCompassVec = this._tmpCompassWorldDir.lengthSq() > 0.0001;
+    if (hasCompassVec) this._tmpCompassWorldDir.normalize();
+
     this.playerRig.root.traverse((o) => {
       if (o.isMesh && o.userData.isLanternFlame) {
         const lit = ex.lanternFuelSec > 0;
-        o.material.emissiveIntensity = lit ? 1.5 : 0;
+        o.material.emissiveIntensity = lit ? 1.85 : 0;
         o.material.color.set(lit ? '#FEF08A' : '#475569');
       }
       if (o.isMesh && o.userData.isLanternCore) {
         o.visible = ex.lanternFuelSec > 0;
+      }
+      if (o.userData?.crankPivot) {
+        o.userData.crankPivot.rotation.x = this.flashlightCrankAngle;
+      }
+      if (o.isMesh && o.userData.isFlashlightBeamCone) {
+        o.visible = activeFlashlightOn;
+      }
+      if (o.isMesh && o.userData.isFlashlightLens) {
+        o.material.emissiveIntensity = activeFlashlightOn ? 2.15 : 0.06;
+        o.material.color.set(activeFlashlightOn ? '#F0F9FF' : '#334155');
+      }
+      if (o.isMesh && o.userData.isFlashlightEnergyBar) {
+        o.scale.z = Math.max(0.08, flashEnergyRatio);
+        o.material.color.set(flashEnergyRatio > 0.25 ? '#38BDF8' : '#F97316');
+        o.material.emissive.set(flashEnergyRatio > 0.25 ? '#0EA5E9' : '#EA580C');
+        o.material.emissiveIntensity = flashEnergyRatio > 0.02 ? 1.15 : 0.1;
+      }
+      if (o.userData?.needlePivot && o.parent && hasCompassVec) {
+        o.parent.getWorldQuaternion(this._tmpCompassQuat);
+        this._tmpCompassInvQuat.copy(this._tmpCompassQuat).invert();
+        this._tmpCompassLocalDir.copy(this._tmpCompassWorldDir).applyQuaternion(this._tmpCompassInvQuat);
+        o.userData.needlePivot.rotation.y = Math.atan2(this._tmpCompassLocalDir.x, this._tmpCompassLocalDir.z);
       }
     });
 
@@ -2057,6 +2307,28 @@ export class FPSController {
         feetY + this.currentEyeOffset - 0.33,
         this.position.z + fwdZ * 0.45 + rightZ * sideSign
       );
+    }
+
+    // Aim straight-line outdoor flashlight SpotLight along camera look ray
+    if (activeFlashlightOn) {
+      const fDir = this._tmpLightDir || (this._tmpLightDir = new THREE.Vector3());
+      this.camera.getWorldDirection(fDir);
+      const handSide = this._currentRightKind === 'flashlight' ? 0.24 : -0.26;
+      this.flashlightSpot.position.set(
+        camX + fwdX * 0.28 + rightX * handSide,
+        bodycamY - 0.14,
+        camZ + fwdZ * 0.28 + rightZ * handSide
+      );
+      this.flashlightTarget.position.set(
+        this.flashlightSpot.position.x + fDir.x * 22,
+        this.flashlightSpot.position.y + fDir.y * 22,
+        this.flashlightSpot.position.z + fDir.z * 22
+      );
+      const beamFade = flashEnergyRatio < 0.18 ? 0.55 + (flashEnergyRatio / 0.18) * 0.45 : 1.0;
+      this.flashlightSpot.intensity = (inMine ? 26.0 : 9.5) * beamFade;
+      this.flashlightSpot.distance = 52;
+    } else {
+      this.flashlightSpot.intensity = 0;
     }
 
     // 5. Raycast from center crosshair (skipping local Kopi Miner body meshes)

@@ -1129,6 +1129,18 @@ function applyHeldArmOverlays(pose, anim, t, rightKind, leftKind, firstPerson = 
       pose.forearmRPitch = lerp(pose.forearmRPitch, -0.96 - sway * 0.025, blend);
       pose.handRPitch = lerp(pose.handRPitch, -0.14, blend);
       pose.handRRoll = lerp(pose.handRRoll, -0.2, blend);
+    } else if (rightKind === 'flashlight') {
+      pose.armRPitch = lerp(pose.armRPitch, -0.86 + sway * 0.02, blend);
+      pose.armRRoll = lerp(pose.armRRoll, -0.14, blend);
+      pose.armRYaw = lerp(pose.armRYaw, 0.14, blend);
+      pose.forearmRPitch = lerp(pose.forearmRPitch, -0.82 - sway * 0.015, blend);
+      pose.handRPitch = lerp(pose.handRPitch, 0.16, blend);
+    } else if (rightKind === 'compass') {
+      pose.armRPitch = lerp(pose.armRPitch, -0.82 + sway * 0.018, blend);
+      pose.armRRoll = lerp(pose.armRRoll, -0.1, blend);
+      pose.armRYaw = lerp(pose.armRYaw, 0.28, blend);
+      pose.forearmRPitch = lerp(pose.forearmRPitch, -1.06 - sway * 0.012, blend);
+      pose.handRPitch = lerp(pose.handRPitch, -0.08, blend);
     } else if (rightKind === 'medkit' || rightKind === 'ore' || rightKind === 'oil_bottle' || rightKind === 'glowstick') {
       pose.armRPitch = lerp(pose.armRPitch, -0.74 + sway * 0.025, blend);
       pose.armRRoll = lerp(pose.armRRoll, -0.12, blend);
@@ -1146,6 +1158,18 @@ function applyHeldArmOverlays(pose, anim, t, rightKind, leftKind, firstPerson = 
       pose.armLYaw = lerp(pose.armLYaw, -0.16, blendL);
       pose.forearmLPitch = lerp(pose.forearmLPitch, -0.92 + sway * 0.025, blendL);
       pose.handLPitch = lerp(pose.handLPitch, 0.36, blendL);
+    } else if (leftKind === 'flashlight') {
+      pose.armLPitch = lerp(pose.armLPitch, -0.88 - sway * 0.02, blendL);
+      pose.armLRoll = lerp(pose.armLRoll, 0.14, blendL);
+      pose.armLYaw = lerp(pose.armLYaw, -0.12, blendL);
+      pose.forearmLPitch = lerp(pose.forearmLPitch, -0.8 + sway * 0.015, blendL);
+      pose.handLPitch = lerp(pose.handLPitch, 0.2, blendL);
+    } else if (leftKind === 'compass') {
+      pose.armLPitch = lerp(pose.armLPitch, -0.84 - sway * 0.018, blendL);
+      pose.armLRoll = lerp(pose.armLRoll, 0.1, blendL);
+      pose.armLYaw = lerp(pose.armLYaw, -0.28, blendL);
+      pose.forearmLPitch = lerp(pose.forearmLPitch, -1.04 + sway * 0.012, blendL);
+      pose.handLPitch = lerp(pose.handLPitch, -0.06, blendL);
     } else if (leftKind === 'glowstick') {
       pose.armLPitch = lerp(pose.armLPitch, -0.72 - sway * 0.02, blendL);
       pose.armLRoll = lerp(pose.armLRoll, 0.12, blendL);

@@ -661,8 +661,56 @@ body {
   background: linear-gradient(90deg, #c2410c, #ff5e1a, #fde047);
 }
 
+.surv-pill.flashlight {
+  border-color: #38bdf8;
+  color: #e0f2fe;
+  pointer-events: auto;
+  cursor: pointer;
+  min-height: 44px;
+  touch-action: manipulation;
+  user-select: none;
+}
+
+.surv-pill.flashlight .ui-ico {
+  color: #7dd3fc;
+}
+
+.surv-pill.flashlight.off {
+  border-color: #475569;
+  color: #94a3b8;
+}
+
+.surv-pill.flashlight.off .ui-ico {
+  color: #64748b;
+}
+
+.oxy-bar-wrap.flashlight-wrap {
+  width: 58px;
+  border-color: #0284c7;
+  border-radius: 999px;
+}
+
+.oxy-bar-fill.flashlight-fill {
+  background: linear-gradient(90deg, #0284c7, #38bdf8, #e0f2fe);
+}
+
+.surv-pill.flashlight.low .oxy-bar-fill.flashlight-fill {
+  background: linear-gradient(90deg, #b91c1c, #f97316, #fde047);
+}
+
+.surv-pill.compass {
+  border-color: #d97706;
+  color: #fef3c7;
+}
+
+.surv-pill.compass .ui-ico {
+  color: #fbbf24;
+}
+
 #oxy-text,
-#lantern-text {
+#lantern-text,
+#flashlight-text,
+#compass-text {
   font-family: 'Courier Prime', monospace;
 }
 
@@ -3896,6 +3944,13 @@ body.in-main-menu #target-hud {
     top: max(46px, calc(env(safe-area-inset-top) + 40px));
     left: max(98px, calc(env(safe-area-inset-left) + 92px));
   }
+  .test-panel-fab {
+    top: max(50px, calc(env(safe-area-inset-top) + 46px));
+  }
+  .test-panel-drawer {
+    top: max(98px, calc(env(safe-area-inset-top) + 94px));
+    max-height: min(360px, calc(100% - 104px));
+  }
   .hotbar-dock {
     bottom: max(8px, env(safe-area-inset-bottom));
     gap: 4px;
@@ -4640,17 +4695,17 @@ body.player-dead #medkit-cast-hud {
 
 .test-panel-drawer {
   position: fixed;
-  top: max(108px, calc(env(safe-area-inset-top) + 102px));
+  top: max(106px, calc(env(safe-area-inset-top) + 100px));
   right: max(10px, env(safe-area-inset-right));
-  z-index: 97;
-  width: min(370px, calc(100vw - 20px));
-  max-height: min(68dvh, 480px);
+  z-index: 98;
+  width: min(370px, calc(100% - 20px));
+  max-height: min(440px, calc(100% - 116px));
   display: flex;
   flex-direction: column;
   overflow: hidden;
   border-radius: 14px;
   border: 1.5px solid rgba(34, 211, 238, 0.52);
-  background: rgba(9, 15, 25, 0.88);
+  background: rgba(9, 15, 25, 0.9);
   color: #e2e8f0;
   box-shadow: 0 16px 40px rgba(0, 0, 0, 0.65);
   backdrop-filter: blur(10px);
@@ -4662,9 +4717,9 @@ body.player-dead #medkit-cast-hud {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 10px 12px;
+  padding: 8px 11px;
   border-bottom: 1px solid rgba(148, 163, 184, 0.22);
-  background: rgba(15, 23, 42, 0.72);
+  background: rgba(15, 23, 42, 0.78);
   flex-shrink: 0;
 }
 
@@ -4703,7 +4758,7 @@ body.player-dead #medkit-cast-hud {
 .test-tabs {
   display: flex;
   gap: 5px;
-  padding: 8px 10px;
+  padding: 6px 10px;
   border-bottom: 1px solid rgba(148, 163, 184, 0.18);
   overflow-x: auto;
   flex-shrink: 0;
@@ -4736,6 +4791,8 @@ body.player-dead #medkit-cast-hud {
 }
 
 .test-panel-body {
+  flex: 1 1 auto;
+  min-height: 0;
   padding: 10px 12px 14px;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;

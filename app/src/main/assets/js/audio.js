@@ -526,6 +526,18 @@ class SoundEngine {
     this._tone(480, 660, 0.07, 'triangle', 0.11);
   }
 
+  playFlashlightClick() {
+    this._tone(720, 960, 0.05, 'triangle', 0.12, 0);
+    this._noise(0.035, 1800, 1.4, 0.07, 'bandpass', 0.01);
+  }
+
+  playFlashlightCrankTick(chargeRatio = 0.5) {
+    if (!this._ready()) return;
+    const baseHz = 210 + Math.max(0, Math.min(1, chargeRatio)) * 240;
+    this._tone(baseHz, baseHz * 1.28, 0.055, 'sawtooth', 0.065, 0);
+    this._noise(0.04, 1350, 1.5, 0.045, 'bandpass', 0.005);
+  }
+
   playElevatorButtonPress() {
     this._tone(520, 780, 0.06, 'triangle', 0.14, 0);
     this._tone(960, 880, 0.07, 'sine', 0.1, 0.025);

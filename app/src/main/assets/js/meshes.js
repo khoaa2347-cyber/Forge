@@ -896,7 +896,7 @@ export function createOilLanternMesh() {
   base.position.y = 0.02;
   const glass = new THREE.Mesh(
     new THREE.CylinderGeometry(0.068, 0.068, 0.145, 8),
-    flatMat('#FEF08A', { emissive: '#FF9800', emissiveIntensity: 1.5, roughness: 0.15, transparent: true, opacity: 0.92 })
+    flatMat('#FEF08A', { emissive: '#FF9800', emissiveIntensity: 1.85, roughness: 0.15, transparent: true, opacity: 0.94 })
   );
   glass.position.y = 0.12;
   glass.userData.isLanternFlame = true;
@@ -927,8 +927,8 @@ export function createGlowstickMesh() {
   const g = new THREE.Group();
   const tubeMat = flatMat('#22D3EE', {
     emissive: '#10B981',
-    emissiveIntensity: 1.65,
-    roughness: 0.18,
+    emissiveIntensity: 2.15,
+    roughness: 0.16,
     metalness: 0.15,
   });
   const capMat = flatMat('#1E293B', { roughness: 0.7 });
@@ -1156,8 +1156,169 @@ export function createMedkitMesh() {
   return g;
 }
 
+export function createCompassMesh() {
+  const g = new THREE.Group();
+  const brassMat = flatMat('#D97706', { roughness: 0.28, metalness: 0.86 });
+  const bezelMat = flatMat('#B45309', { roughness: 0.34, metalness: 0.84 });
+  const dialMat = flatMat('#0F172A', { roughness: 0.72, metalness: 0.12 });
+  const tickMat = flatMat('#FDE68A', { roughness: 0.35, metalness: 0.5, emissive: '#D97706', emissiveIntensity: 0.25 });
+  const needleRedMat = flatMat('#EF4444', {
+    roughness: 0.22,
+    metalness: 0.25,
+    emissive: '#DC2626',
+    emissiveIntensity: 0.95,
+  });
+  const needleWhiteMat = flatMat('#E2E8F0', { roughness: 0.35, metalness: 0.3 });
+  const glassMat = new THREE.MeshStandardMaterial({
+    color: '#BAE6FD',
+    roughness: 0.08,
+    metalness: 0.12,
+    transparent: true,
+    opacity: 0.24,
+  });
+
+  // Brass casing & raised rim
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.088, 0.082, 0.028, 18), bezelMat);
+  body.position.y = 0;
+  const bezel = new THREE.Mesh(new THREE.TorusGeometry(0.082, 0.011, 8, 20), brassMat);
+  bezel.rotation.x = Math.PI / 2;
+  bezel.position.y = 0.014;
+
+  const dial = new THREE.Mesh(new THREE.CylinderGeometry(0.076, 0.076, 0.006, 18), dialMat);
+  dial.position.y = 0.014;
+  g.add(body, bezel, dial);
+
+  // Subtle brass ring ticks on dial rim
+  for (let i = 0; i < 8; i++) {
+    const ang = (i / 8) * Math.PI * 2;
+    const isMajor = i % 2 === 0;
+    const tick = new THREE.Mesh(
+      new THREE.BoxGeometry(isMajor ? 0.008 : 0.004, 0.004, isMajor ? 0.016 : 0.01),
+      tickMat
+    );
+    tick.position.set(Math.sin(ang) * 0.064, 0.019, Math.cos(ang) * 0.064);
+    tick.rotation.y = ang;
+    g.add(tick);
+  }
+
+  // Hanging bail ring
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.02, 0.0045, 6, 12), brassMat);
+  ring.rotation.x = Math.PI / 2;
+  ring.position.set(0, 0.004, -0.104);
+  g.add(ring);
+
+  // Pivoted compass needle (local +Z points toward the Elevator)
+  const needlePivot = new THREE.Group();
+  needlePivot.position.set(0, 0.022, 0);
+
+  const ptrGeo = new THREE.ConeGeometry(0.014, 0.06, 4);
+  const redTip = new THREE.Mesh(ptrGeo, needleRedMat);
+  redTip.rotation.x = Math.PI / 2;
+  redTip.scale.set(1, 1, 0.35);
+  redTip.position.z = 0.028;
+
+  const whiteTail = new THREE.Mesh(ptrGeo, needleWhiteMat);
+  whiteTail.rotation.x = -Math.PI / 2;
+  whiteTail.scale.set(0.85, 0.85, 0.35);
+  whiteTail.position.z = -0.024;
+
+  const pin = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 0.012, 8), brassMat);
+  needlePivot.add(redTip, whiteTail, pin);
+  g.add(needlePivot);
+
+  const glass = new THREE.Mesh(new THREE.CylinderGeometry(0.077, 0.077, 0.004, 18), glassMat);
+  glass.position.y = 0.026;
+  g.add(glass);
+
+  g.userData.needlePivot = needlePivot;
+  return g;
+}
+
+export function createCrankFlashlightMesh() {
+  const g = new THREE.Group();
+  const bodyMat = flatMat('#334155', { roughness: 0.48, metalness: 0.62 });
+  const gripMat = flatMat('#1E293B', { roughness: 0.84, metalness: 0.14 });
+  const brassMat = flatMat('#D97706', { roughness: 0.3, metalness: 0.85 });
+  const crankArmMat = flatMat('#F59E0B', { roughness: 0.32, metalness: 0.72 });
+  const lensMat = flatMat('#F0F9FF', {
+    roughness: 0.1,
+    metalness: 0.15,
+    emissive: '#7DD3FC',
+    emissiveIntensity: 1.9,
+  });
+  const energyMat = flatMat('#38BDF8', {
+    roughness: 0.2,
+    metalness: 0.2,
+    emissive: '#0EA5E9',
+    emissiveIntensity: 1.1,
+  });
+
+  // Main barrel along +Z
+  const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.042, 0.185, 10), bodyMat);
+  barrel.rotation.x = Math.PI / 2;
+  barrel.position.z = 0;
+  g.add(barrel);
+
+  const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.044, 0.11, 10), gripMat);
+  grip.rotation.x = Math.PI / 2;
+  grip.position.z = -0.02;
+  g.add(grip);
+
+  // Flared lamp head (+Z)
+  const head = new THREE.Mesh(new THREE.CylinderGeometry(0.064, 0.044, 0.068, 12), bodyMat);
+  head.rotation.x = Math.PI / 2;
+  head.position.z = 0.122;
+  const bezel = new THREE.Mesh(new THREE.TorusGeometry(0.064, 0.008, 6, 16), brassMat);
+  bezel.position.z = 0.155;
+  const lens = new THREE.Mesh(new THREE.CircleGeometry(0.056, 14), lensMat);
+  lens.position.z = 0.156;
+  lens.userData.isFlashlightLens = true;
+  g.add(head, bezel, lens);
+
+  // Top battery bar indicator
+  const energyBar = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.009, 0.072), energyMat);
+  energyBar.position.set(0, 0.045, -0.01);
+  energyBar.userData.isFlashlightEnergyBar = true;
+  g.add(energyBar);
+
+  // Side dynamo hand-crank pivot
+  const crankPivot = new THREE.Group();
+  crankPivot.position.set(0.044, 0, -0.04);
+  const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.018, 8), brassMat);
+  hub.rotation.z = Math.PI / 2;
+  const arm = new THREE.Mesh(new THREE.BoxGeometry(0.009, 0.052, 0.014), crankArmMat);
+  arm.position.set(0.009, 0.024, 0);
+  const knob = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.009, 0.032, 8), gripMat);
+  knob.rotation.z = Math.PI / 2;
+  knob.position.set(0.024, 0.048, 0);
+  crankPivot.add(hub, arm, knob);
+  g.add(crankPivot);
+  g.userData.crankPivot = crankPivot;
+
+  // Translucent forward light beam cone along +Z
+  const coneGeo = new THREE.ConeGeometry(0.58, 3.2, 14, 1, true);
+  coneGeo.translate(0, -1.6, 0);
+  coneGeo.rotateX(Math.PI / 2);
+  const coneMat = new THREE.MeshBasicMaterial({
+    color: '#BAE6FD',
+    transparent: true,
+    opacity: 0.08,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const beamCone = new THREE.Mesh(coneGeo, coneMat);
+  beamCone.position.z = 0.158;
+  beamCone.userData.isFlashlightBeamCone = true;
+  g.add(beamCone);
+
+  return g;
+}
+
 export function createConsumableMesh(consumableId) {
   if (consumableId === 'lantern') return createOilLanternMesh();
+  if (consumableId === 'flashlight') return createCrankFlashlightMesh();
+  if (consumableId === 'compass') return createCompassMesh();
   if (consumableId === 'glowstick') return createGlowstickMesh();
   if (consumableId === 'medkit') return createMedkitMesh();
   return createOilBottleMesh();

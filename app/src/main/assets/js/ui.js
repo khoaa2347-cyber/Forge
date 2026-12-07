@@ -49,8 +49,14 @@ export class GameUI {
     this.lanternPill = document.getElementById('lantern-pill');
     this.lanternBarFill = document.getElementById('lantern-bar-fill');
     this.lanternText = document.getElementById('lantern-text');
+    this.flashlightPill = document.getElementById('flashlight-pill');
+    this.flashlightBarFill = document.getElementById('flashlight-bar-fill');
+    this.flashlightText = document.getElementById('flashlight-text');
+    this.compassPill = document.getElementById('compass-pill');
+    this.compassText = document.getElementById('compass-text');
     this.leftHandPill = document.getElementById('lefthand-pill');
     this.leftHandText = document.getElementById('lefthand-text');
+    this._lastLeftHandHtml = '';
 
     // Mobile action pad, 4-slot hotbar & top bag quick-stow buttons
     this.hotbarEl = document.getElementById('hotbar');
@@ -545,9 +551,34 @@ export class GameUI {
       this.controller.swapLeftHand();
     });
 
+    this._bindActionTap(this.flashlightPill, () => {
+      this.controller.toggleFlashlightBeam();
+    });
+
     this._bindActionTap(this.useItemBtn, () => {
+      if (this.controller?.isFlashlightCrankPrimary?.()) {
+        this.controller.setFlashlightCrankHeld(true);
+      }
       this.controller.useActiveItem();
     });
+
+    if (this.useItemBtn) {
+      const startCrankHold = () => {
+        if (this.menuController?.isEditingHud) return;
+        if (this.controller?.isFlashlightCrankPrimary?.()) {
+          this.controller.setFlashlightCrankHeld(true);
+        }
+      };
+      const stopCrankHold = () => {
+        this.controller?.setFlashlightCrankHeld(false);
+      };
+      this.useItemBtn.addEventListener('mousedown', startCrankHold);
+      this.useItemBtn.addEventListener('touchend', stopCrankHold, { passive: true });
+      this.useItemBtn.addEventListener('touchcancel', stopCrankHold, { passive: true });
+      this.useItemBtn.addEventListener('mouseup', stopCrankHold);
+      this.useItemBtn.addEventListener('mouseleave', stopCrankHold);
+      window.addEventListener('blur', stopCrankHold);
+    }
 
     this.cancelMedkitBtn?.addEventListener('click', () => {
       this.controller.cancelMedkitUse(true);
@@ -650,6 +681,12 @@ export class GameUI {
         if (entry.consumableId === 'lantern') {
           btn.setAttribute('aria-label', `Ô ${idx + 1}: Đèn Dầu`);
           inner += `<span class="hotbar-ico" style="color:#fbbf24">${svgIcon('lantern')}</span>`;
+        } else if (entry.consumableId === 'flashlight') {
+          btn.setAttribute('aria-label', `Ô ${idx + 1}: Đèn Pin Quay Tay`);
+          inner += `<span class="hotbar-ico" style="color:#38bdf8">${svgIcon('flashlight')}</span>`;
+        } else if (entry.consumableId === 'compass') {
+          btn.setAttribute('aria-label', `Ô ${idx + 1}: La Bàn`);
+          inner += `<span class="hotbar-ico" style="color:#f59e0b">${svgIcon('compass')}</span>`;
         } else if (entry.consumableId === 'glowstick') {
           btn.setAttribute('aria-label', `Ô ${idx + 1}: Gậy Phát Sáng`);
           inner += `<span class="hotbar-ico" style="color:#22d3ee">${svgIcon('glowstick')}</span>`;
@@ -675,6 +712,8 @@ export class GameUI {
     const consLabels = {
       oil_bottle: `${svgIcon('oil')} Chai Dầu Lửa`,
       lantern: `${svgIcon('lantern')} Đèn Dầu`,
+      flashlight: `${svgIcon('flashlight')} Đèn Pin Quay Tay`,
+      compass: `${svgIcon('compass')} La Bàn`,
       glowstick: `${svgIcon('glowstick')} Gậy Sáng`,
       medkit: `${svgIcon('medkit')} Bộ Sơ Cứu`,
     };
@@ -703,7 +742,7 @@ export class GameUI {
     }
 
     const ex = st.exploration || {};
-    const hasAnyLeft = Boolean(ex.hasLantern || ex.glowsticks > 0);
+    const hasAnyLeft = Boolean(ex.hasLantern || ex.hasFlashlight || ex.hasCompass || ex.glowsticks > 0);
     if (this.swapLeftBtn) {
       this.swapLeftBtn.classList.toggle('hidden', !hasAnyLeft);
     }
@@ -712,12 +751,16 @@ export class GameUI {
         this.useItemLabel.textContent = 'Dùng (8s)';
       } else if (st.heldTool === 'consumable' && st.heldConsumableId === 'oil_bottle') {
         this.useItemLabel.textContent = 'Đổ Dầu';
+      } else if (this.controller?.isFlashlightCrankPrimary?.()) {
+        this.useItemLabel.textContent = 'Quay Đèn';
       } else if ((ex.medkits || 0) > 0 && this.controller && this.controller.hp < this.controller.maxHp) {
         this.useItemLabel.textContent = `Sơ Cứu (${ex.medkits})`;
       } else if (ex.leftHandItem === 'glowstick' && ex.glowsticks > 0) {
         this.useItemLabel.textContent = `Gậy (${ex.glowsticks})`;
       } else if ((ex.oilBottles || 0) > 0 && ex.hasLantern) {
         this.useItemLabel.textContent = `Dầu (${ex.oilBottles})`;
+      } else if (ex.leftHandItem === 'compass' && ex.hasCompass) {
+        this.useItemLabel.textContent = 'La Bàn';
       } else {
         this.useItemLabel.textContent = 'Dùng Đồ';
       }
@@ -733,7 +776,7 @@ export class GameUI {
     const ex = st.exploration || {};
     const inMine = this.world.inMine;
     const isBurning = (this.controller?.burnRemaining || 0) > 0.05;
-    const showHud = inMine || ex.hasLantern || (ex.glowsticks || 0) > 0 || isBurning;
+    const showHud = inMine || ex.hasLantern || ex.hasFlashlight || ex.hasCompass || (ex.glowsticks || 0) > 0 || isBurning;
     this.survivalHud.classList.toggle('hidden', !showHud);
     this.updateBurnHUD(this.controller?.burnRemaining || 0);
     if (!showHud) return;
@@ -757,24 +800,63 @@ export class GameUI {
         const fuelPct = Math.max(0, Math.min(100, (ex.lanternFuelSec / EXPLORATION_SHOP.LANTERN_MAX_SEC) * 100));
         if (this.lanternBarFill) this.lanternBarFill.style.width = `${fuelPct.toFixed(1)}%`;
         if (this.lanternText) {
-          this.lanternText.textContent = ex.lanternFuelSec > 0 ? formatMmSs(ex.lanternFuelSec) : 'Hết dầu!';
+          const lTxt = ex.lanternFuelSec > 0 ? formatMmSs(ex.lanternFuelSec) : 'Hết dầu!';
+          if (this.lanternText.textContent !== lTxt) this.lanternText.textContent = lTxt;
         }
       }
     }
 
+    if (this.flashlightPill) {
+      this.flashlightPill.classList.toggle('hidden', !ex.hasFlashlight);
+      if (ex.hasFlashlight) {
+        const maxE = EXPLORATION_SHOP.FLASHLIGHT_MAX_ENERGY || 115;
+        const curE = Math.max(0, Math.min(maxE, Number(ex.flashlightEnergy) || 0));
+        const flashPct = (curE / maxE) * 100;
+        if (this.flashlightBarFill) this.flashlightBarFill.style.width = `${flashPct.toFixed(1)}%`;
+        if (this.flashlightText) {
+          const fTxt = `${Math.round(curE)}/${maxE} • ${ex.flashlightOn ? 'BẬT' : 'TẮT'}`;
+          if (this.flashlightText.textContent !== fTxt) this.flashlightText.textContent = fTxt;
+        }
+        this.flashlightPill.classList.toggle('off', !ex.flashlightOn);
+        this.flashlightPill.classList.toggle('low', curE <= 25);
+      }
+    }
+
+    if (this.compassPill) {
+      this.compassPill.classList.toggle('hidden', !ex.hasCompass);
+      if (ex.hasCompass && this.compassText) {
+        const info = this.controller?.getCompassBearingInfo?.() || { distMeters: 0, dirLabel: '--' };
+        const cTxt = `Thang máy: ${Math.round(info.distMeters)}m • ${info.dirLabel}`;
+        if (this.compassText.textContent !== cTxt) this.compassText.textContent = cTxt;
+      }
+    }
+
     if (this.leftHandPill && this.leftHandText) {
-      const hasAny = Boolean(ex.hasLantern || ex.glowsticks > 0);
+      const hasAny = Boolean(ex.hasLantern || ex.hasFlashlight || ex.hasCompass || ex.glowsticks > 0);
       this.leftHandPill.classList.toggle('hidden', !hasAny);
       if (hasAny) {
-        const rightLantern = gameState.isLanternInHotbar() || (st.heldTool === 'consumable' && st.heldConsumableId === 'lantern');
+        const rightLantern = gameState.isUniqueConsumableInHotbar('lantern') || (st.heldTool === 'consumable' && st.heldConsumableId === 'lantern');
+        const rightFlash = gameState.isUniqueConsumableInHotbar('flashlight') || (st.heldTool === 'consumable' && st.heldConsumableId === 'flashlight');
+        const rightCompass = gameState.isUniqueConsumableInHotbar('compass') || (st.heldTool === 'consumable' && st.heldConsumableId === 'compass');
+        let nextHtml = `${svgIcon('lefthand')} Tay trái: Trống`;
         if (ex.leftHandItem === 'lantern' && ex.hasLantern && !rightLantern) {
-          this.leftHandText.innerHTML = `${svgIcon('lefthand')} Tay trái: ${svgIcon('lantern')} Đèn Dầu [F đổi]`;
+          nextHtml = `${svgIcon('lefthand')} Tay trái: ${svgIcon('lantern')} Đèn Dầu [F đổi]`;
+        } else if (ex.leftHandItem === 'flashlight' && ex.hasFlashlight && !rightFlash) {
+          nextHtml = `${svgIcon('lefthand')} Tay trái: ${svgIcon('flashlight')} Đèn Pin [F đổi / Giữ Dùng Đồ]`;
+        } else if (ex.leftHandItem === 'compass' && ex.hasCompass && !rightCompass) {
+          nextHtml = `${svgIcon('lefthand')} Tay trái: ${svgIcon('compass')} La Bàn [F đổi]`;
         } else if (ex.leftHandItem === 'glowstick' && ex.glowsticks > 0) {
-          this.leftHandText.innerHTML = `${svgIcon('lefthand')} Tay trái: ${svgIcon('glowstick')} Gậy Sáng (x${ex.glowsticks}) [G dùng]`;
-        } else if (rightLantern) {
-          this.leftHandText.innerHTML = `${svgIcon('lefthand')} Tay trái: Trống ([F] lấy lại Đèn)`;
-        } else {
-          this.leftHandText.innerHTML = `${svgIcon('lefthand')} Tay trái: Trống`;
+          nextHtml = `${svgIcon('lefthand')} Tay trái: ${svgIcon('glowstick')} Gậy Sáng (x${ex.glowsticks}) [G dùng]`;
+        } else if (rightFlash && ex.hasFlashlight) {
+          nextHtml = `${svgIcon('lefthand')} Tay trái: Trống ([F] lấy lại Đèn Pin)`;
+        } else if (rightCompass && ex.hasCompass) {
+          nextHtml = `${svgIcon('lefthand')} Tay trái: Trống ([F] lấy lại La Bàn)`;
+        } else if (rightLantern && ex.hasLantern) {
+          nextHtml = `${svgIcon('lefthand')} Tay trái: Trống ([F] lấy lại Đèn Dầu)`;
+        }
+        if (this._lastLeftHandHtml !== nextHtml) {
+          this._lastLeftHandHtml = nextHtml;
+          this.leftHandText.innerHTML = nextHtml;
         }
       }
     }
@@ -1287,7 +1369,7 @@ export class GameUI {
         <div class="test-btn-grid single-col">
           <button type="button" class="test-action-btn primary" id="btn-test-ores-99">${svgIcon('ore')} Quặng Vô Hạn (+99 Tất Cả Loại)</button>
           <button type="button" class="test-action-btn amber" id="btn-test-gold-1m">${svgIcon('gold')} +1,000,000 Vàng</button>
-          <button type="button" class="test-action-btn green" id="btn-test-full-gear">${svgIcon('lantern')} Nhận Full Đồ Thám Hiểm (Đèn + 99 Dầu/Gậy + Oxy Lv4)</button>
+          <button type="button" class="test-action-btn green" id="btn-test-full-gear">${svgIcon('lantern')} Nhận Full Đồ Thám Hiểm (Đèn Dầu, Đèn Pin, La Bàn, 99 Dầu/Gậy &amp; Oxy Lv4)</button>
         </div>
       `;
 
@@ -1313,7 +1395,7 @@ export class GameUI {
         this.controller.refreshLeftHandViewmodel();
         this.controller.refreshViewmodel();
         this.refreshHUD();
-        this.showToast(`${svgIcon('lantern')} Đã cấp Đèn Dầu đầy, 99 Chai Dầu, 99 Gậy Sáng & Oxy Lv4!`, '#34D399');
+        this.showToast(`${svgIcon('lantern')} Đã cấp Đèn Dầu, La Bàn, Đèn Pin Quay Tay, 99 Chai Dầu, 99 Gậy Sáng & Oxy Lv4!`, '#34D399');
       });
       return;
     }
@@ -1341,8 +1423,8 @@ export class GameUI {
       </button>
       <button type="button" class="test-toggle-row" id="btn-test-freeze">
         <div class="test-toggle-info">
-          <strong>Đóng Băng Oxy &amp; Dầu Đèn</strong>
-          <span>Giữ thanh Oxy và Đèn Dầu luôn đầy 100%</span>
+          <strong>Đóng Băng Oxy, Đèn Dầu &amp; Đèn Pin</strong>
+          <span>Giữ thanh Oxy, Đèn Dầu và Đèn Pin luôn đầy 100%</span>
         </div>
         <span class="test-toggle-pill ${isFreeze ? 'on' : ''}">${isFreeze ? 'BẬT' : 'TẮT'}</span>
       </button>
@@ -1377,11 +1459,12 @@ export class GameUI {
         this.controller.refillOxygen();
         if (gameState.state.exploration) {
           gameState.state.exploration.lanternFuelSec = EXPLORATION_SHOP.LANTERN_MAX_SEC;
+          gameState.state.exploration.flashlightEnergy = EXPLORATION_SHOP.FLASHLIGHT_MAX_ENERGY;
         }
       }
       this.updateSurvivalHUD();
       this.renderTestPanelTab('env');
-      this.showToast(`Đóng Băng Oxy & Dầu Đèn: ${this.controller.freezeVitals ? 'BẬT' : 'TẮT'}`, '#38BDF8');
+      this.showToast(`Đóng Băng Oxy, Đèn Dầu & Đèn Pin: ${this.controller.freezeVitals ? 'BẬT' : 'TẮT'}`, '#38BDF8');
     });
 
     document.getElementById('btn-test-day-1')?.addEventListener('click', () => {
@@ -1459,8 +1542,8 @@ export class GameUI {
           <div class="shop-card">
             <div>
               <strong>${svgIcon('lantern')} Đèn Dầu Thám Hiểm</strong>
-              <div class="muted-text">Tự động cầm tay trái khi xuống mỏ. Tỏa ánh sáng ấm áp, tối đa 5 phút (300s).</div>
-              <div class="up-bonus">${ex.hasLantern ? `Đã sở hữu • Dầu: ${formatMmSs(ex.lanternFuelSec)} / 05:00` : 'Chưa sở hữu • Giá cố định: 6,000 G'}</div>
+              <div class="muted-text">Tự động cầm tay trái khi xuống mỏ. Tỏa ánh sáng mạnh &amp; rộng hơn, tối đa 2 phút 30 giây (150s).</div>
+              <div class="up-bonus">${ex.hasLantern ? `Đã sở hữu • Dầu: ${formatMmSs(ex.lanternFuelSec)} / 02:30` : 'Chưa sở hữu • Giá cố định: 6,000 G'}</div>
             </div>
             ${
               ex.hasLantern
@@ -1474,7 +1557,7 @@ export class GameUI {
           <div class="shop-card">
             <div>
               <strong>${svgIcon('oil')} Dầu Lửa Đèn (Châm / Chai Cầm Tay)</strong>
-              <div class="muted-text">Châm trực tiếp +3 phút (180s) vào đèn hoặc mua Chai Dầu bỏ túi (hiện có: x${ex.oilBottles || 0} chai).</div>
+              <div class="muted-text">Châm đầy +2 phút 30 giây (150s) vào đèn hoặc mua Chai Dầu bỏ túi (hiện có: x${ex.oilBottles || 0} chai).</div>
               <div class="up-bonus">Đã mua ${ex.oilRefillCount} lần • Giá hiện tại: ${oilCost.toLocaleString()} G</div>
             </div>
             <div class="row-actions">
@@ -1490,12 +1573,42 @@ export class GameUI {
           <div class="shop-card">
             <div>
               <strong>${svgIcon('glowstick')} Gậy Phát Sáng (Glowstick)</strong>
-              <div class="muted-text">Cắm lên vách gần hoặc ném xa để chiếu sáng &amp; đánh dấu đường vĩnh viễn. Giá tăng +200 G/lần.</div>
+              <div class="muted-text">Cắm lên vách gần hoặc ném xa để chiếu sáng rực rỡ &amp; đánh dấu đường vĩnh viễn. Giá gốc 500 G (+200 G/lần).</div>
               <div class="up-bonus">Trong túi: <strong>x${ex.glowsticks} gậy</strong> • Giá tiếp: ${glowCost.toLocaleString()} G</div>
             </div>
             <button class="small-btn ${st.gold >= glowCost ? 'cyan' : ''}" id="btn-buy-glow" ${
               st.gold < glowCost ? 'disabled' : ''
             }>Mua 1 Gậy Sáng (${glowCost.toLocaleString()} G)</button>
+          </div>
+
+          <div class="shop-card" style="border-color:#F59E0B">
+            <div>
+              <strong>${svgIcon('compass')} La Bàn Thợ Mỏ</strong>
+              <div class="muted-text">Kim la bàn 3D luôn chỉ chính xác hướng về Thang Máy giúp tìm đường thoát khỏi hầm mỏ sâu.</div>
+              <div class="up-bonus">${ex.hasCompass ? 'Đã sở hữu • Tự hiện hướng &amp; khoảng cách tới Thang Máy' : `Chưa sở hữu • Giá cố định: ${EXPLORATION_SHOP.COMPASS_COST.toLocaleString()} G`}</div>
+            </div>
+            ${
+              ex.hasCompass
+                ? `<button class="small-btn cyan" id="btn-equip-compass">${ex.leftHandItem === 'compass' && !gameState.isUniqueConsumableInHotbar('compass') ? `${svgIcon('check')} Đang Cầm Tay Trái` : 'Cầm Lên Tay Trái'}</button>`
+                : `<button class="small-btn ${st.gold >= EXPLORATION_SHOP.COMPASS_COST ? 'amber' : ''}" id="btn-buy-compass" ${
+                    st.gold < EXPLORATION_SHOP.COMPASS_COST ? 'disabled' : ''
+                  }>Mua La Bàn (${EXPLORATION_SHOP.COMPASS_COST.toLocaleString()} G)</button>`
+            }
+          </div>
+
+          <div class="shop-card" style="border-color:#38BDF8">
+            <div>
+              <strong>${svgIcon('flashlight')} Đèn Pin Quay Tay</strong>
+              <div class="muted-text">Chiếu luồng sáng thẳng cực xa như đèn pin ngoài trời trong 12 giây. Giữ nút [Dùng Đồ] / [G] để quay tay sạc +${EXPLORATION_SHOP.FLASHLIGHT_CRANK_RATE} năng lượng/giây.</div>
+              <div class="up-bonus">${ex.hasFlashlight ? `Đã sở hữu • Pin: ${Math.round(ex.flashlightEnergy || 0)}/${EXPLORATION_SHOP.FLASHLIGHT_MAX_ENERGY} (${ex.flashlightOn ? 'Đang BẬT' : 'Đang TẮT'})` : `Pin tối đa ${EXPLORATION_SHOP.FLASHLIGHT_MAX_ENERGY} • Giá cố định: ${EXPLORATION_SHOP.FLASHLIGHT_COST.toLocaleString()} G`}</div>
+            </div>
+            ${
+              ex.hasFlashlight
+                ? `<button class="small-btn cyan" id="btn-equip-flashlight">${ex.leftHandItem === 'flashlight' && !gameState.isUniqueConsumableInHotbar('flashlight') ? `${svgIcon('check')} Đang Cầm Tay Trái` : 'Cầm Lên Tay Trái'}</button>`
+                : `<button class="small-btn ${st.gold >= EXPLORATION_SHOP.FLASHLIGHT_COST ? 'cyan' : ''}" id="btn-buy-flashlight" ${
+                    st.gold < EXPLORATION_SHOP.FLASHLIGHT_COST ? 'disabled' : ''
+                  }>Mua Đèn Pin (${EXPLORATION_SHOP.FLASHLIGHT_COST.toLocaleString()} G)</button>`
+            }
           </div>
 
           <div class="shop-card">
@@ -1577,6 +1690,51 @@ export class GameUI {
 
       document.getElementById('btn-equip-lantern')?.addEventListener('click', () => {
         gameState.equipLanternLeftHand();
+        this.controller.refreshViewmodel();
+        this.controller.refreshLeftHandViewmodel();
+        this.refreshHUD();
+        this.openDebtCollector(highlightId, 'shop');
+      });
+
+      document.getElementById('btn-buy-compass')?.addEventListener('click', () => {
+        const res = gameState.buyCompass();
+        if (res.ok) {
+          sound.playCoins();
+          this.controller.refreshViewmodel();
+          this.controller.refreshLeftHandViewmodel();
+          this.refreshHUD();
+          this.showToast(`${svgIcon('compass')} Đã mua La Bàn Thợ Mỏ! Kim la bàn luôn chỉ về Thang Máy.`, '#FBBF24');
+          this.openDebtCollector(highlightId, 'shop');
+        } else {
+          this.showToast(res.reason, '#F87171');
+        }
+      });
+
+      document.getElementById('btn-equip-compass')?.addEventListener('click', () => {
+        gameState.equipCompassLeftHand();
+        this.controller.refreshViewmodel();
+        this.controller.refreshLeftHandViewmodel();
+        this.refreshHUD();
+        this.openDebtCollector(highlightId, 'shop');
+      });
+
+      document.getElementById('btn-buy-flashlight')?.addEventListener('click', () => {
+        const res = gameState.buyFlashlight();
+        if (res.ok) {
+          sound.playCoins();
+          sound.playFlashlightClick();
+          this.controller.refreshViewmodel();
+          this.controller.refreshLeftHandViewmodel();
+          this.refreshHUD();
+          this.showToast(`${svgIcon('flashlight')} Đã mua Đèn Pin Quay Tay! Giữ [Dùng Đồ] / [G] để quay nạp pin.`, '#38BDF8');
+          this.openDebtCollector(highlightId, 'shop');
+        } else {
+          this.showToast(res.reason, '#F87171');
+        }
+      });
+
+      document.getElementById('btn-equip-flashlight')?.addEventListener('click', () => {
+        gameState.equipFlashlightLeftHand();
         this.controller.refreshViewmodel();
         this.controller.refreshLeftHandViewmodel();
         this.refreshHUD();
@@ -2108,8 +2266,8 @@ export class GameUI {
           if (targetTier === 1) this.controller.refillOxygen();
 
           const ex = gameState.state.exploration;
-          if (ex.hasLantern && !gameState.isLanternInHotbar()) {
-            ex.leftHandItem = 'lantern';
+          if (ex.leftHandItem === 'none') {
+            ex.leftHandItem = gameState._pickDefaultLeftHandItem();
             gameState.save();
           }
           this.controller.refreshViewmodel();
@@ -2230,7 +2388,7 @@ export class GameUI {
           <div class="item-row">
             <div>
               <strong>${svgIcon('lantern')} Đèn Dầu Thám Hiểm</strong>
-              <div class="muted-text">${ex.hasLantern ? `Nhiên liệu: ${formatMmSs(ex.lanternFuelSec)} / 05:00 • Chỉ có 1 chiếc (chuyển tay phải sẽ bỏ khỏi tay trái)` : 'Chưa mua (Gặp Ông Chủ Nợ -> Đồ Thám Hiểm)'}</div>
+              <div class="muted-text">${ex.hasLantern ? `Nhiên liệu: ${formatMmSs(ex.lanternFuelSec)} / 02:30 • Chỉ có 1 chiếc (chuyển tay phải sẽ bỏ khỏi tay trái)` : 'Chưa mua (Gặp Ông Chủ Nợ -> Đồ Thám Hiểm)'}</div>
             </div>
             <div class="row-actions">
               ${
@@ -2245,8 +2403,41 @@ export class GameUI {
 
           <div class="item-row">
             <div>
+              <strong>${svgIcon('flashlight')} Đèn Pin Quay Tay</strong>
+              <div class="muted-text">${ex.hasFlashlight ? `Năng lượng: ${Math.round(ex.flashlightEnergy || 0)}/${EXPLORATION_SHOP.FLASHLIGHT_MAX_ENERGY} • Chiếu thẳng 12s, giữ Dùng Đồ để quay sạc +25/s` : 'Chưa mua (Gặp Ông Chủ Nợ -> Đồ Thám Hiểm, giá 30,000 G)'}</div>
+            </div>
+            <div class="row-actions">
+              ${
+                ex.hasFlashlight
+                  ? `<button class="small-btn ${holdCons === 'flashlight' ? 'cyan' : 'green'}" data-hold-cons="flashlight">${
+                      holdCons === 'flashlight' ? `${svgIcon('check')} Đang Cầm` : `${svgIcon('hand')} Cầm Tay Phải`
+                    }</button>
+                    <button class="small-btn ${ex.flashlightOn ? 'amber' : ''}" id="btn-bag-toggle-flashlight">${ex.flashlightOn ? 'Tắt Đèn' : 'Bật Đèn'}</button>`
+                  : ''
+              }
+            </div>
+          </div>
+
+          <div class="item-row">
+            <div>
+              <strong>${svgIcon('compass')} La Bàn Thợ Mỏ</strong>
+              <div class="muted-text">${ex.hasCompass ? 'Luôn chỉ hướng chính xác về Thang Máy giúp tìm đường thoát khỏi hầm mỏ.' : 'Chưa mua (Gặp Ông Chủ Nợ -> Đồ Thám Hiểm, giá 15,000 G)'}</div>
+            </div>
+            <div class="row-actions">
+              ${
+                ex.hasCompass
+                  ? `<button class="small-btn ${holdCons === 'compass' ? 'cyan' : 'green'}" data-hold-cons="compass">${
+                      holdCons === 'compass' ? `${svgIcon('check')} Đang Cầm` : `${svgIcon('hand')} Cầm Tay Phải`
+                    }</button>`
+                  : ''
+              }
+            </div>
+          </div>
+
+          <div class="item-row">
+            <div>
               <strong>${svgIcon('glowstick')} Gậy Phát Sáng (Glowstick)</strong>
-              <div class="muted-text">Trong balo: <strong>x${ex.glowsticks || 0} gậy</strong> • Cắm vách hoặc ném để chiếu sáng lâu dài.</div>
+              <div class="muted-text">Trong balo: <strong>x${ex.glowsticks || 0} gậy</strong> • Cắm vách hoặc ném để chiếu sáng rực rỡ lâu dài.</div>
             </div>
             <div class="row-actions">
               ${
@@ -2262,7 +2453,7 @@ export class GameUI {
           <div class="item-row">
             <div>
               <strong>${svgIcon('oil')} Chai Dầu Lửa Dự Phòng</strong>
-              <div class="muted-text">Trong balo: <strong>x${ex.oilBottles || 0} chai</strong> • Dùng để châm +3 phút cho Đèn Dầu hoặc ném ra đất.</div>
+              <div class="muted-text">Trong balo: <strong>x${ex.oilBottles || 0} chai</strong> • Dùng để châm +2p30s cho Đèn Dầu hoặc ném ra đất.</div>
             </div>
             <div class="row-actions">
               ${
@@ -2325,6 +2516,11 @@ export class GameUI {
             this.showToast(res.reason, '#F87171');
           }
         });
+      });
+
+      document.getElementById('btn-bag-toggle-flashlight')?.addEventListener('click', () => {
+        this.controller.toggleFlashlightBeam();
+        this.openInventory('explore');
       });
 
       document.getElementById('btn-bag-use-oil')?.addEventListener('click', () => {

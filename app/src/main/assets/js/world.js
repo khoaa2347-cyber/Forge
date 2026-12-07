@@ -198,7 +198,7 @@ export class GameWorld {
     this.glowLightPool = [];
     this.featureLightPool = [];
     for (let i = 0; i < 4; i++) {
-      const pl = new THREE.PointLight('#22D3EE', 0, 13.5, 1.3);
+      const pl = new THREE.PointLight('#22D3EE', 0, 18.5, 1.15);
       pl.visible = false;
       this.scene.add(pl);
       this.glowLightPool.push(pl);
@@ -2606,6 +2606,17 @@ export class GameWorld {
           targetGlow = Math.max(targetGlow, 0.44 * proxFactor);
         }
         // Glow when illuminated by lit Oil Lantern beam/halo
+        if (lightContext?.hasFlashlightBeam && dPlayer <= 24.0) {
+          tmpDelta.subVectors(dp.pos, playerPos);
+          const dist = Math.max(0.01, tmpDelta.length());
+          tmpDelta.divideScalar(dist);
+          const dot = lightContext.dir ? tmpDelta.dot(lightContext.dir) : 0;
+          if (dot > 0.72 || dist <= 2.5) {
+            const cone = dot > 0.72 ? Math.min(1, (dot - 0.72) / 0.24) : 0.6;
+            const atten = Math.max(0.18, 1 - dist / 24.0);
+            targetGlow = Math.max(targetGlow, 0.56 * cone * atten);
+          }
+        }
         if (lightContext?.hasLanternLight && dPlayer <= 10.5) {
           tmpDelta.subVectors(dp.pos, playerPos);
           const dist = Math.max(0.01, tmpDelta.length());
@@ -2616,8 +2627,8 @@ export class GameWorld {
             const atten = Math.max(0.15, 1 - dist / 10.5);
             targetGlow = Math.max(targetGlow, 0.48 * cone * atten);
           }
-        } else if (lightContext?.hasGlowstickLight && dPlayer <= 5.5) {
-          targetGlow = Math.max(targetGlow, 0.32 * (1 - dPlayer / 5.5));
+        } else if (lightContext?.hasGlowstickLight && dPlayer <= 7.5) {
+          targetGlow = Math.max(targetGlow, 0.36 * (1 - dPlayer / 7.5));
         }
       }
 
@@ -2854,7 +2865,7 @@ export class GameWorld {
         const lightEmitters = ts.glowsticks.map((g) => ({
           pos: g.pos,
           color: '#22D3EE',
-          intensity: 7.2,
+          intensity: 10.8,
           d: g.pos.distanceToSquared(playerPos),
         }));
         for (const dp of ts.droppedPickups) {
@@ -2862,7 +2873,7 @@ export class GameWorld {
             lightEmitters.push({
               pos: dp.pos,
               color: dp.consumableId === 'lantern' ? '#FFB35C' : '#22D3EE',
-              intensity: dp.consumableId === 'lantern' ? 9.2 : 7.0,
+              intensity: dp.consumableId === 'lantern' ? 13.5 : 10.5,
               d: dp.pos.distanceToSquared(playerPos),
             });
           }

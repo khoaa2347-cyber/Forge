@@ -87,7 +87,7 @@ function createDefaultState() {
     equippedItemId: null, // Item currently held in FPS viewmodel if player equips it
     heldTool: 'pickaxe', // 'pickaxe' | 'hammer' | 'weapon' | 'ore' | 'consumable' | 'none'
     heldOreId: null, // Raw ore id currently carried in right hand
-    heldConsumableId: null, // 'lantern' | 'glowstick' | 'oil_bottle' | 'medkit' currently carried in right hand
+    heldConsumableId: null, // 'lantern' | 'flashlight' | 'compass' | 'glowstick' | 'oil_bottle' | 'medkit'
     settings: createDefaultSettings(),
     worldSeed: generateRandomWorldSeed(),
     exploredMap: { 1: [], 2: [], 3: [], 4: [], 5: [] },
@@ -95,13 +95,17 @@ function createDefaultState() {
     exploration: {
       hasLantern: false,
       lanternFuelSec: 0,
+      hasCompass: false,
+      hasFlashlight: false,
+      flashlightEnergy: 0,
+      flashlightOn: false,
       oilBottles: 0,
       oilRefillCount: 0,
       glowsticks: 0,
       glowstickBuyCount: 0,
       medkits: 0,
       oxygenLevel: 0,
-      leftHandItem: 'lantern', // 'lantern' | 'glowstick' | 'none'
+      leftHandItem: 'lantern', // 'lantern' | 'flashlight' | 'compass' | 'glowstick' | 'none'
     },
     lifetimeStats: {
       rocksBroken: 0,
@@ -247,6 +251,18 @@ class GameStateManager {
       specialTierDay: Number(parsed.specialTierDay) || 0,
       lastSpecialTier: parsed.lastSpecialTier && SPECIAL_TIER_MAP[parsed.lastSpecialTier] ? parsed.lastSpecialTier : null,
     };
+    this.state.exploration.lanternFuelSec = Math.max(
+      0,
+      Math.min(EXPLORATION_SHOP.LANTERN_MAX_SEC, Number(this.state.exploration.lanternFuelSec) || 0)
+    );
+    this.state.exploration.hasCompass = Boolean(this.state.exploration.hasCompass);
+    this.state.exploration.hasFlashlight = Boolean(this.state.exploration.hasFlashlight);
+    this.state.exploration.flashlightEnergy = Math.max(
+      0,
+      Math.min(EXPLORATION_SHOP.FLASHLIGHT_MAX_ENERGY, Number(this.state.exploration.flashlightEnergy) || 0)
+    );
+    this.state.exploration.flashlightOn =
+      Boolean(this.state.exploration.flashlightOn) && this.state.exploration.flashlightEnergy > 0;
     if (!this.isTestMode) {
       if (this.state.dayNumber >= DAY_NIGHT_CONFIG.SPECIAL_INTERVAL_DAYS && this.state.dayNumber % DAY_NIGHT_CONFIG.SPECIAL_INTERVAL_DAYS === 0) {
         if (!this.state.activeSpecialTier || this.state.specialTierDay !== this.state.dayNumber) {
@@ -678,13 +694,17 @@ class GameStateManager {
     if (!this.state.exploration) this.state.exploration = {};
     const ex = this.state.exploration;
     ex.hasLantern = true;
-    ex.lanternFuelSec = 300;
+    ex.lanternFuelSec = EXPLORATION_SHOP.LANTERN_MAX_SEC;
+    ex.hasCompass = true;
+    ex.hasFlashlight = true;
+    ex.flashlightEnergy = EXPLORATION_SHOP.FLASHLIGHT_MAX_ENERGY;
+    ex.flashlightOn = true;
     ex.oilBottles = (Number(ex.oilBottles) || 0) + 99;
     ex.glowsticks = (Number(ex.glowsticks) || 0) + 99;
     ex.medkits = Math.max(10, Number(ex.medkits) || 0);
     ex.oxygenLevel = 4;
     if (!ex.leftHandItem || ex.leftHandItem === 'none') {
-      ex.leftHandItem = 'lantern';
+      ex.leftHandItem = this.isUniqueConsumableInHotbar('lantern') ? 'flashlight' : 'lantern';
     }
     this.save();
     this.emit();
@@ -930,7 +950,7 @@ class GameStateManager {
     this.state.gold -= EXPLORATION_SHOP.LANTERN_COST;
     ex.hasLantern = true;
     ex.lanternFuelSec = EXPLORATION_SHOP.LANTERN_MAX_SEC;
-    this._removeLanternFromHotbar();
+    this._removeUniqueConsumableFromHotbar('lantern');
     ex.leftHandItem = 'lantern';
     this._syncActiveHandFromHotbar();
     this.save();
@@ -938,11 +958,61 @@ class GameStateManager {
     return { ok: true };
   }
 
+  buyCompass() {
+    const ex = this.state.exploration;
+    if (ex.hasCompass) return { ok: false, reason: 'Bạn đã sở hữu La Bàn rồi!' };
+    if (this.state.gold < EXPLORATION_SHOP.COMPASS_COST) {
+      return { ok: false, reason: `Cần ${EXPLORATION_SHOP.COMPASS_COST.toLocaleString()} Vàng!` };
+    }
+    this.state.gold -= EXPLORATION_SHOP.COMPASS_COST;
+    ex.hasCompass = true;
+    this._removeUniqueConsumableFromHotbar('compass');
+    ex.leftHandItem = 'compass';
+    this._syncActiveHandFromHotbar();
+    this.save();
+    this.emit();
+    return { ok: true };
+  }
+
+  buyFlashlight() {
+    const ex = this.state.exploration;
+    if (ex.hasFlashlight) return { ok: false, reason: 'Bạn đã sở hữu Đèn Pin Quay Tay rồi!' };
+    if (this.state.gold < EXPLORATION_SHOP.FLASHLIGHT_COST) {
+      return { ok: false, reason: `Cần ${EXPLORATION_SHOP.FLASHLIGHT_COST.toLocaleString()} Vàng!` };
+    }
+    this.state.gold -= EXPLORATION_SHOP.FLASHLIGHT_COST;
+    ex.hasFlashlight = true;
+    ex.flashlightEnergy = EXPLORATION_SHOP.FLASHLIGHT_MAX_ENERGY;
+    ex.flashlightOn = true;
+    this._removeUniqueConsumableFromHotbar('flashlight');
+    ex.leftHandItem = 'flashlight';
+    this._syncActiveHandFromHotbar();
+    this.save();
+    this.emit();
+    return { ok: true };
+  }
+
+  toggleFlashlight(forceState = null) {
+    const ex = this.state.exploration;
+    if (!ex.hasFlashlight) return { ok: false, reason: 'Bạn chưa có Đèn Pin Quay Tay!' };
+    const next = typeof forceState === 'boolean' ? forceState : !ex.flashlightOn;
+    if (next && (ex.flashlightEnergy || 0) <= 0.1) {
+      ex.flashlightOn = false;
+      this.save();
+      this.emit();
+      return { ok: false, noEnergy: true, reason: 'Đèn pin hết năng lượng! Hãy giữ nút Dùng Đồ để quay tay nạp điện.' };
+    }
+    ex.flashlightOn = next;
+    this.save();
+    this.emit();
+    return { ok: true, on: ex.flashlightOn };
+  }
+
   buyOilRefill() {
     const ex = this.state.exploration;
     if (!ex.hasLantern) return { ok: false, reason: 'Hãy mua Đèn Dầu trước!' };
     if (ex.lanternFuelSec >= EXPLORATION_SHOP.LANTERN_MAX_SEC - 1) {
-      return { ok: false, reason: 'Đèn Dầu đã đầy bình (5 phút)!' };
+      return { ok: false, reason: 'Đèn Dầu đã đầy bình (2 phút 30 giây)!' };
     }
     const cost = this.getOilRefillCost();
     if (this.state.gold < cost) return { ok: false, reason: `Cần ${cost.toLocaleString()} Vàng!` };
@@ -1031,7 +1101,7 @@ class GameStateManager {
     this.state.gold -= cost;
     ex.glowsticks += 1;
     ex.glowstickBuyCount += 1;
-    if (!ex.hasLantern || ex.leftHandItem === 'none') {
+    if ((!ex.hasLantern && !ex.hasFlashlight && !ex.hasCompass) || ex.leftHandItem === 'none') {
       ex.leftHandItem = 'glowstick';
     }
     this.save();
@@ -1051,11 +1121,42 @@ class GameStateManager {
     return { ok: true, upgrade: next };
   }
 
+  _pickDefaultLeftHandItem() {
+    const ex = this.state.exploration;
+    if (ex.hasLantern && !this.isUniqueConsumableInHotbar('lantern')) return 'lantern';
+    if (ex.hasFlashlight && !this.isUniqueConsumableInHotbar('flashlight')) return 'flashlight';
+    if (ex.hasCompass && !this.isUniqueConsumableInHotbar('compass')) return 'compass';
+    if ((ex.glowsticks || 0) > 0) return 'glowstick';
+    return 'none';
+  }
+
   equipLanternLeftHand() {
     const ex = this.state.exploration;
     if (!ex.hasLantern) return false;
-    this._removeLanternFromHotbar();
+    this._removeUniqueConsumableFromHotbar('lantern');
     ex.leftHandItem = 'lantern';
+    this._syncActiveHandFromHotbar();
+    this.save();
+    this.emit();
+    return true;
+  }
+
+  equipFlashlightLeftHand() {
+    const ex = this.state.exploration;
+    if (!ex.hasFlashlight) return false;
+    this._removeUniqueConsumableFromHotbar('flashlight');
+    ex.leftHandItem = 'flashlight';
+    this._syncActiveHandFromHotbar();
+    this.save();
+    this.emit();
+    return true;
+  }
+
+  equipCompassLeftHand() {
+    const ex = this.state.exploration;
+    if (!ex.hasCompass) return false;
+    this._removeUniqueConsumableFromHotbar('compass');
+    ex.leftHandItem = 'compass';
     this._syncActiveHandFromHotbar();
     this.save();
     this.emit();
@@ -1066,6 +1167,8 @@ class GameStateManager {
     const ex = this.state.exploration;
     const opts = [];
     if (ex.hasLantern) opts.push('lantern');
+    if (ex.hasFlashlight) opts.push('flashlight');
+    if (ex.hasCompass) opts.push('compass');
     if (ex.glowsticks > 0) opts.push('glowstick');
     if (opts.length === 0) {
       ex.leftHandItem = 'none';
@@ -1075,9 +1178,9 @@ class GameStateManager {
     }
     const idx = opts.indexOf(ex.leftHandItem);
     const next = idx === -1 ? opts[0] : opts[(idx + 1) % opts.length];
-    if (next === 'lantern') {
-      // Single unique Oil Lantern: moving it to Left Hand removes it from Right-Hand Hotbar
-      this._removeLanternFromHotbar();
+    if (next === 'lantern' || next === 'flashlight' || next === 'compass') {
+      // Unique exploration items move out of Right-Hand Hotbar when moved to Left Hand
+      this._removeUniqueConsumableFromHotbar(next);
     }
     ex.leftHandItem = next;
     this._syncActiveHandFromHotbar();
@@ -1100,10 +1203,8 @@ class GameStateManager {
     const ex = this.state.exploration;
     if (ex.glowsticks <= 0) return false;
     ex.glowsticks -= 1;
-    if (ex.glowsticks <= 0 && ex.hasLantern && !this.isLanternInHotbar()) {
-      ex.leftHandItem = 'lantern';
-    } else if (ex.glowsticks <= 0) {
-      ex.leftHandItem = 'none';
+    if (ex.glowsticks <= 0 && ex.leftHandItem === 'glowstick') {
+      ex.leftHandItem = this._pickDefaultLeftHandItem();
     }
     this.save();
     this.emit();
@@ -1419,7 +1520,7 @@ class GameStateManager {
     const clean = [null, null, null, null];
 
     if (Array.isArray(rawHotbar) && rawHotbar.length === 4) {
-      let seenLantern = false;
+      const seenUnique = new Set();
       let seenPickaxe = false;
       let seenHammer = false;
       for (let i = 0; i < 4; i++) {
@@ -1437,11 +1538,15 @@ class GameStateManager {
         } else if (s.kind === 'ore' && s.oreId && ORE_MAP[s.oreId]) {
           clean[i] = { kind: 'ore', oreId: s.oreId };
         } else if (s.kind === 'consumable' && s.consumableId) {
-          if (s.consumableId === 'lantern') {
-            if (ex.hasLantern && !seenLantern) {
-              clean[i] = { kind: 'consumable', consumableId: 'lantern' };
-              seenLantern = true;
-            }
+          if (s.consumableId === 'lantern' && ex.hasLantern && !seenUnique.has('lantern')) {
+            clean[i] = { kind: 'consumable', consumableId: 'lantern' };
+            seenUnique.add('lantern');
+          } else if (s.consumableId === 'flashlight' && ex.hasFlashlight && !seenUnique.has('flashlight')) {
+            clean[i] = { kind: 'consumable', consumableId: 'flashlight' };
+            seenUnique.add('flashlight');
+          } else if (s.consumableId === 'compass' && ex.hasCompass && !seenUnique.has('compass')) {
+            clean[i] = { kind: 'consumable', consumableId: 'compass' };
+            seenUnique.add('compass');
           } else if (s.consumableId === 'glowstick' || s.consumableId === 'oil_bottle' || s.consumableId === 'medkit') {
             clean[i] = { kind: 'consumable', consumableId: s.consumableId };
           }
@@ -1467,30 +1572,40 @@ class GameStateManager {
     }
 
     this.state.hotbar = clean;
-    if (this.isLanternInHotbar() && ex.leftHandItem === 'lantern') {
-      ex.leftHandItem = ex.glowsticks > 0 ? 'glowstick' : 'none';
-    }
-    if (ex.leftHandItem === 'glowstick' && (ex.glowsticks || 0) <= 0) {
-      ex.leftHandItem = ex.hasLantern && !this.isLanternInHotbar() ? 'lantern' : 'none';
+    if (
+      (ex.leftHandItem === 'lantern' && (!ex.hasLantern || this.isUniqueConsumableInHotbar('lantern'))) ||
+      (ex.leftHandItem === 'flashlight' && (!ex.hasFlashlight || this.isUniqueConsumableInHotbar('flashlight'))) ||
+      (ex.leftHandItem === 'compass' && (!ex.hasCompass || this.isUniqueConsumableInHotbar('compass'))) ||
+      (ex.leftHandItem === 'glowstick' && (ex.glowsticks || 0) <= 0)
+    ) {
+      ex.leftHandItem = this._pickDefaultLeftHandItem();
     }
   }
 
+  isUniqueConsumableInHotbar(consumableId) {
+    return Array.isArray(this.state.hotbar) && this.state.hotbar.some((s) => s && s.kind === 'consumable' && s.consumableId === consumableId);
+  }
+
   isLanternInHotbar() {
-    return Array.isArray(this.state.hotbar) && this.state.hotbar.some((s) => s && s.kind === 'consumable' && s.consumableId === 'lantern');
+    return this.isUniqueConsumableInHotbar('lantern');
   }
 
   isToolInHotbar(kind) {
     return Array.isArray(this.state.hotbar) && this.state.hotbar.some((s) => s && s.kind === kind);
   }
 
-  _removeLanternFromHotbar() {
+  _removeUniqueConsumableFromHotbar(consumableId) {
     if (!Array.isArray(this.state.hotbar)) return;
     for (let i = 0; i < 4; i++) {
       const s = this.state.hotbar[i];
-      if (s && s.kind === 'consumable' && s.consumableId === 'lantern') {
+      if (s && s.kind === 'consumable' && s.consumableId === consumableId) {
         this.state.hotbar[i] = null;
       }
     }
+  }
+
+  _removeLanternFromHotbar() {
+    this._removeUniqueConsumableFromHotbar('lantern');
   }
 
   _removeWeaponFromHotbar(itemId) {
@@ -1539,7 +1654,11 @@ class GameStateManager {
         this.state.heldOreId = slot.oreId;
       }
     } else if (slot.kind === 'consumable') {
-      if (slot.consumableId === 'lantern' && !this.state.exploration.hasLantern) {
+      if (
+        (slot.consumableId === 'lantern' && !this.state.exploration.hasLantern) ||
+        (slot.consumableId === 'flashlight' && !this.state.exploration.hasFlashlight) ||
+        (slot.consumableId === 'compass' && !this.state.exploration.hasCompass)
+      ) {
         this.state.hotbar[idx] = null;
         this.state.heldTool = 'none';
       } else {
@@ -1584,7 +1703,14 @@ class GameStateManager {
     }
     if (slot.kind === 'consumable' && slot.consumableId) {
       const cId = slot.consumableId;
-      const labels = { lantern: 'Đèn Dầu', glowstick: 'Gậy Sáng', oil_bottle: 'Chai Dầu Lửa', medkit: 'Bộ Sơ Cứu' };
+      const labels = {
+        lantern: 'Đèn Dầu',
+        flashlight: 'Đèn Pin Quay Tay',
+        compass: 'La Bàn',
+        glowstick: 'Gậy Sáng',
+        oil_bottle: 'Chai Dầu Lửa',
+        medkit: 'Bộ Sơ Cứu',
+      };
       if (cId === 'glowstick') {
         this.state.exploration.glowsticks = (this.state.exploration.glowsticks || 0) + 1;
       } else if (cId === 'oil_bottle') {
@@ -1593,6 +1719,10 @@ class GameStateManager {
         this.state.exploration.medkits = (this.state.exploration.medkits || 0) + 1;
       } else if (cId === 'lantern') {
         this.state.exploration.hasLantern = true;
+      } else if (cId === 'flashlight') {
+        this.state.exploration.hasFlashlight = true;
+      } else if (cId === 'compass') {
+        this.state.exploration.hasCompass = true;
       }
       return { kind: 'consumable', consumableId: cId, label: labels[cId] || 'Vật phẩm' };
     }
@@ -1607,7 +1737,7 @@ class GameStateManager {
     if (!entry) return this.state.activeSlot;
     const ex = this.state.exploration;
 
-    // Enforce uniqueness for unique tools, weapons (by id), and single Oil Lantern
+    // Enforce uniqueness for unique tools, weapons (by id), and unique exploration tools
     if (entry.kind === 'pickaxe' || entry.kind === 'hammer') {
       for (let i = 0; i < 4; i++) {
         if (this.state.hotbar[i]?.kind === entry.kind) {
@@ -1616,10 +1746,14 @@ class GameStateManager {
       }
     } else if (entry.kind === 'weapon' && entry.itemId) {
       this._removeWeaponFromHotbar(entry.itemId);
-    } else if (entry.kind === 'consumable' && entry.consumableId === 'lantern') {
-      this._removeLanternFromHotbar();
-      if (ex.leftHandItem === 'lantern') {
-        ex.leftHandItem = (ex.glowsticks || 0) > 0 ? 'glowstick' : 'none';
+    } else if (
+      entry.kind === 'consumable' &&
+      (entry.consumableId === 'lantern' || entry.consumableId === 'flashlight' || entry.consumableId === 'compass')
+    ) {
+      this._removeUniqueConsumableFromHotbar(entry.consumableId);
+      if (ex.leftHandItem === entry.consumableId) {
+        ex.leftHandItem = this._pickDefaultLeftHandItem();
+        if (ex.leftHandItem === entry.consumableId) ex.leftHandItem = 'none';
       }
     }
 
@@ -1687,11 +1821,22 @@ class GameStateManager {
     if (drop.kind === 'consumable' && drop.consumableId) {
       if (drop.consumableId === 'lantern') {
         this.state.exploration.hasLantern = true;
+      } else if (drop.consumableId === 'flashlight') {
+        this.state.exploration.hasFlashlight = true;
+      } else if (drop.consumableId === 'compass') {
+        this.state.exploration.hasCompass = true;
       }
       this._placeEntryIntoHotbar({ kind: 'consumable', consumableId: drop.consumableId }, pref);
       this.save();
       this.emit();
-      const labels = { lantern: 'Đèn Dầu', glowstick: 'Gậy Sáng', oil_bottle: 'Chai Dầu Lửa', medkit: 'Bộ Sơ Cứu' };
+      const labels = {
+        lantern: 'Đèn Dầu',
+        flashlight: 'Đèn Pin Quay Tay',
+        compass: 'La Bàn',
+        glowstick: 'Gậy Sáng',
+        oil_bottle: 'Chai Dầu Lửa',
+        medkit: 'Bộ Sơ Cứu',
+      };
       return { ok: true, kind: 'consumable', label: labels[drop.consumableId] || 'Vật phẩm', autoStowed: autoStowedPreview };
     }
     if (drop.kind === 'weapon' && drop.itemData) {
@@ -1757,15 +1902,28 @@ class GameStateManager {
 
   equipConsumableFromBag(consumableId) {
     const ex = this.state.exploration;
-    const labels = { lantern: 'Đèn Dầu', glowstick: 'Gậy Sáng', oil_bottle: 'Chai Dầu Lửa', medkit: 'Bộ Sơ Cứu' };
+    const labels = {
+      lantern: 'Đèn Dầu',
+      flashlight: 'Đèn Pin Quay Tay',
+      compass: 'La Bàn',
+      glowstick: 'Gậy Sáng',
+      oil_bottle: 'Chai Dầu Lửa',
+      medkit: 'Bộ Sơ Cứu',
+    };
     if (consumableId === 'lantern') {
       if (!ex.hasLantern) return { ok: false, reason: 'Bạn chưa sở hữu Đèn Dầu!' };
       this._placeEntryIntoHotbar({ kind: 'consumable', consumableId: 'lantern' }, this.state.activeSlot);
+    } else if (consumableId === 'flashlight') {
+      if (!ex.hasFlashlight) return { ok: false, reason: 'Bạn chưa sở hữu Đèn Pin Quay Tay!' };
+      this._placeEntryIntoHotbar({ kind: 'consumable', consumableId: 'flashlight' }, this.state.activeSlot);
+    } else if (consumableId === 'compass') {
+      if (!ex.hasCompass) return { ok: false, reason: 'Bạn chưa sở hữu La Bàn!' };
+      this._placeEntryIntoHotbar({ kind: 'consumable', consumableId: 'compass' }, this.state.activeSlot);
     } else if (consumableId === 'glowstick') {
       if ((ex.glowsticks || 0) <= 0) return { ok: false, reason: 'Hết Gậy Phát Sáng!' };
       ex.glowsticks -= 1;
       if (ex.glowsticks <= 0 && ex.leftHandItem === 'glowstick') {
-        ex.leftHandItem = ex.hasLantern && !this.isLanternInHotbar() ? 'lantern' : 'none';
+        ex.leftHandItem = this._pickDefaultLeftHandItem();
       }
       this._placeEntryIntoHotbar({ kind: 'consumable', consumableId: 'glowstick' }, this.state.activeSlot);
     } else if (consumableId === 'oil_bottle') {
@@ -1815,13 +1973,31 @@ class GameStateManager {
       if (cId === 'lantern') {
         this.state.exploration.hasLantern = false;
         if (this.state.exploration.leftHandItem === 'lantern') {
-          this.state.exploration.leftHandItem = this.state.exploration.glowsticks > 0 ? 'glowstick' : 'none';
+          this.state.exploration.leftHandItem = this._pickDefaultLeftHandItem();
+        }
+      } else if (cId === 'flashlight') {
+        this.state.exploration.hasFlashlight = false;
+        this.state.exploration.flashlightOn = false;
+        if (this.state.exploration.leftHandItem === 'flashlight') {
+          this.state.exploration.leftHandItem = this._pickDefaultLeftHandItem();
+        }
+      } else if (cId === 'compass') {
+        this.state.exploration.hasCompass = false;
+        if (this.state.exploration.leftHandItem === 'compass') {
+          this.state.exploration.leftHandItem = this._pickDefaultLeftHandItem();
         }
       }
       this._syncActiveHandFromHotbar();
       this.save();
       this.emit();
-      const labels = { lantern: 'Đèn Dầu', glowstick: 'Gậy Sáng', oil_bottle: 'Chai Dầu Lửa', medkit: 'Bộ Sơ Cứu' };
+      const labels = {
+        lantern: 'Đèn Dầu',
+        flashlight: 'Đèn Pin Quay Tay',
+        compass: 'La Bàn',
+        glowstick: 'Gậy Sáng',
+        oil_bottle: 'Chai Dầu Lửa',
+        medkit: 'Bộ Sơ Cứu',
+      };
       return { kind: 'consumable', consumableId: cId, label: labels[cId] || 'Vật phẩm' };
     }
     if (slot.kind === 'weapon' && slot.itemId) {
