@@ -224,6 +224,10 @@ export class GameUI {
 
   showDeathOverlay(cause = 'burn') {
     this.closeAllModals(true);
+    this.testPanelDrawer?.classList.add('hidden');
+    this.toastEl?.classList.add('hidden');
+    this.dangerAlertBanner?.classList.add('hidden');
+    this.dangerVignette?.classList.add('hidden');
     if (!this.deathOverlay) return;
     if (this.deathCauseSub) {
       if (cause === 'oxygen') {

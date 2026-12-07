@@ -299,5 +299,11 @@ export function createGltfWeaponGroup({
 
   root.scale.set(baseScale * wScale, baseScale * lScale, baseScale * tScale);
   root.position.set(offsetX * wScale, offsetY * lScale, offsetZ * tScale);
+  root.traverse((o) => {
+    if (o.isMesh) {
+      o.castShadow = true;
+      o.receiveShadow = true;
+    }
+  });
   return root;
 }

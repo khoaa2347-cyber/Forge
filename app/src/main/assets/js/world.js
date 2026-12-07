@@ -244,6 +244,16 @@ export class GameWorld {
 
     this.dirLight = new THREE.DirectionalLight('#FFD9B3', 0.72);
     this.dirLight.position.set(4.5, 9.5, 4.2);
+    this.dirLight.castShadow = true;
+    this.dirLight.shadow.mapSize.set(1024, 1024);
+    this.dirLight.shadow.camera.near = 0.5;
+    this.dirLight.shadow.camera.far = 26;
+    this.dirLight.shadow.camera.left = -9.5;
+    this.dirLight.shadow.camera.right = 9.5;
+    this.dirLight.shadow.camera.top = 9.5;
+    this.dirLight.shadow.camera.bottom = -9.5;
+    this.dirLight.shadow.bias = -0.0008;
+    this.dirLight.shadow.normalBias = 0.025;
     this.scene.add(this.dirLight);
 
     this.fillDir = new THREE.DirectionalLight('#93C5FD', 0.28);
@@ -252,6 +262,11 @@ export class GameWorld {
 
     this.forgeLight = new THREE.PointLight('#FF7A28', 8.5, 17, 1.25);
     this.forgeLight.position.set(0, 2.05, -1.75);
+    this.forgeLight.castShadow = true;
+    this.forgeLight.shadow.mapSize.set(512, 512);
+    this.forgeLight.shadow.camera.near = 0.25;
+    this.forgeLight.shadow.camera.far = 14;
+    this.forgeLight.shadow.bias = -0.0012;
     this.scene.add(this.forgeLight);
 
     const workshopCenterLight = new THREE.PointLight('#FFE8C8', 5.2, 20, 1.18);
@@ -757,6 +772,16 @@ export class GameWorld {
     }
 
     this.scene.add(elev);
+    elev.traverse((o) => {
+      if (o.isMesh && !o.material?.transparent) {
+        o.castShadow = true;
+        o.receiveShadow = true;
+      }
+    });
+    for (const m of [tunnelFloor, tunnelCeil, tWallL, tWallR, endFrameL, endFrameR, endFrameTop]) {
+      m.receiveShadow = true;
+      if (m !== tunnelFloor) m.castShadow = true;
+    }
 
     this._addCollider(-2.1, -1.52, 16.0, 19.6);
     this._addCollider(1.52, 2.1, 16.0, 19.6);
@@ -970,6 +995,28 @@ export class GameWorld {
           this.rackDisplays[i].glbNode = rackObj;
         }
       }
+    }
+
+    // Enable realistic shadows across workshop architecture & forge props
+    glbScene.traverse((o) => {
+      if (o.isMesh && o.visible && !o.material?.transparent) {
+        o.castShadow = true;
+        o.receiveShadow = true;
+      }
+    });
+    this.workshopRoot.traverse((o) => {
+      if (o.isMesh && !o.material?.transparent) {
+        o.castShadow = true;
+        o.receiveShadow = true;
+      }
+    });
+    if (this.workshopDoor.group) {
+      this.workshopDoor.group.traverse((o) => {
+        if (o.isMesh && !o.material?.transparent) {
+          o.castShadow = true;
+          o.receiveShadow = true;
+        }
+      });
     }
 
     // Re-sync workshop visibility cleanly in case player entered mine before load finished
@@ -1539,6 +1586,8 @@ export class GameWorld {
     this.inMine = true;
     this.workshopRoot.visible = false;
     if (this.workshopDoor.group) this.workshopDoor.group.visible = false;
+    if (this.dirLight) this.dirLight.castShadow = false;
+    if (this.forgeLight) this.forgeLight.castShadow = false;
 
     this._applyCaveLighting(tierNum);
     this.screamerManager.onEnterTier(tierNum, tierState);
@@ -1550,6 +1599,8 @@ export class GameWorld {
     this.inMine = false;
     this.workshopRoot.visible = true;
     if (this.workshopDoor.group) this.workshopDoor.group.visible = true;
+    if (this.dirLight) this.dirLight.castShadow = true;
+    if (this.forgeLight) this.forgeLight.castShadow = true;
 
     while (this.mineContainer.children.length > 0) {
       this.mineContainer.remove(this.mineContainer.children[0]);
@@ -1777,6 +1828,131 @@ export class GameWorld {
     return getCaveCeilingYAtWorld(caveData, wx, wz);
   }
 
+  getRockSurfaceY(rock, wx, wz) {
+    if (!rock || !rock.alive || !rock.group) return null;
+    const dx = wx - rock.basePos.x;
+    const dz = wz - rock.basePos.z;
+    const maxR = (rock.colliderRadius || 1.06) + 0.35;
+    if (dx * dx + dz * dz > maxR * maxR) return null;
+
+    const ray = this._surfaceRay || (this._surfaceRay = new THREE.Raycaster());
+    const down = this._surfaceDown || (this._surfaceDown = new THREE.Vector3(0, -1, 0));
+    const origin = this._surfaceOrigin || (this._surfaceOrigin = new THREE.Vector3());
+    const wNorm = this._surfaceNorm || (this._surfaceNorm = new THREE.Vector3());
+    const nMat = this._surfaceNormMat || (this._surfaceNormMat = new THREE.Matrix3());
+
+    rock.group.updateMatrixWorld(true);
+    origin.set(wx, rock.basePos.y + (rock.colliderHeight || 1.4) + 1.8, wz);
+    ray.set(origin, down);
+    ray.near = 0.02;
+    ray.far = 4.5;
+    const hits = ray.intersectObject(rock.group, true);
+    let topY = null;
+    for (let i = 0; i < hits.length; i++) {
+      const h = hits[i];
+      if (!h.face || !h.object.visible) continue;
+      nMat.getNormalMatrix(h.object.matrixWorld);
+      wNorm.copy(h.face.normal).applyMatrix3(nMat).normalize();
+      if (wNorm.y > 0.34 && (topY === null || h.point.y > topY)) {
+        topY = h.point.y;
+      }
+    }
+    return topY;
+  }
+
+  getSurfaceGroundY(wx, wz, refFeetY = 0) {
+    if (!this.inMine || wz < ORIGIN_Z - 0.1) return 0;
+    const caveData = this.getActiveCaveData();
+    const baseFloor = caveData ? getCaveFloorYAtWorld(caveData, wx, wz) : 0;
+    const ts = this.getActiveTierState();
+    if (!ts) return baseFloor;
+
+    const ray = this._surfaceRay || (this._surfaceRay = new THREE.Raycaster());
+    const down = this._surfaceDown || (this._surfaceDown = new THREE.Vector3(0, -1, 0));
+    const origin = this._surfaceOrigin || (this._surfaceOrigin = new THREE.Vector3());
+    const wNorm = this._surfaceNorm || (this._surfaceNorm = new THREE.Vector3());
+    const nMat = this._surfaceNormMat || (this._surfaceNormMat = new THREE.Matrix3());
+
+    const maxAllowedY = refFeetY + 0.64;
+    const rayStartY = Math.max(refFeetY + 0.92, baseFloor + 2.65);
+    origin.set(wx, rayStartY, wz);
+    ray.set(origin, down);
+    ray.near = 0.02;
+    ray.far = Math.max(3.6, rayStartY - baseFloor + 2.4);
+
+    const targets = this._surfaceTargets || (this._surfaceTargets = []);
+    targets.length = 0;
+
+    if (ts.voxelGroup) {
+      const ch = ts.voxelGroup.children;
+      for (let i = 0; i < ch.length; i++) {
+        const m = ch[i];
+        const bb = m.geometry?.boundingBox;
+        if (bb) {
+          if (wx >= bb.min.x - 0.25 && wx <= bb.max.x + 0.25 && wz >= bb.min.z - 0.25 && wz <= bb.max.z + 0.25) {
+            targets.push(m);
+          }
+        } else if (m.isMesh) {
+          targets.push(m);
+        }
+      }
+    }
+
+    for (let i = 0; i < this.rocks.length; i++) {
+      const r = this.rocks[i];
+      if (!r.alive) continue;
+      const rad = (r.colliderRadius || 1.06) + 0.45;
+      const dx = wx - r.basePos.x;
+      const dz = wz - r.basePos.z;
+      if (dx * dx + dz * dz <= rad * rad) {
+        targets.push(r.group);
+      }
+    }
+
+    if (ts.stalagmites?.length) {
+      for (let i = 0; i < ts.stalagmites.length; i++) {
+        const sg = ts.stalagmites[i];
+        const rad = sg.rad + 0.4;
+        const dx = wx - sg.x;
+        const dz = wz - sg.z;
+        if (dx * dx + dz * dz <= rad * rad && sg.mesh) {
+          targets.push(sg.mesh);
+        }
+      }
+    }
+
+    let bestY = baseFloor;
+    if (targets.length > 0) {
+      const hits = ray.intersectObjects(targets, true);
+      for (let i = 0; i < hits.length; i++) {
+        const h = hits[i];
+        if (!h.face || !h.object.visible) continue;
+        if (h.point.y > maxAllowedY || h.point.y < baseFloor - 0.22) continue;
+        nMat.getNormalMatrix(h.object.matrixWorld);
+        wNorm.copy(h.face.normal).applyMatrix3(nMat).normalize();
+        if (wNorm.y > 0.36 && h.point.y > bestY) {
+          bestY = h.point.y;
+        }
+      }
+    }
+    return bestY;
+  }
+
+  getCaveWallPushout(wx, wz, minClear = 0.4) {
+    if (!this.inMine || wz < ORIGIN_Z - 0.2) return null;
+    if (wz < ORIGIN_Z + 1.35 && Math.abs(wx) < 1.32) return null;
+    const caveData = this.getActiveCaveData();
+    if (!caveData) return null;
+    const sdf = getCaveSdfAtWorld(caveData, wx, wz);
+    if (sdf >= minClear) return null;
+    const grad = getCaveSdfGradAtWorld(caveData, wx, wz);
+    return {
+      pen: minClear - sdf,
+      nx: grad.nx,
+      nz: grad.nz,
+    };
+  }
+
   resolveCollision(nextX, nextZ, r = 0.42, currentFeetY = 0) {
     let x = nextX;
     let z = nextZ;
@@ -1825,7 +2001,7 @@ export class GameWorld {
       if (z - r < 16.25) z = 16.25 + r;
     }
 
-    // 5. Continuous Chamfer SDF Cave Wall Sliding + Living Rock Vein Colliders
+    // 5. Continuous Chamfer SDF Cave Wall Sliding + Living Rock Vein Colliders (with 0.60m step-up & jump-on-top)
     if (this.inMine && z >= ORIGIN_Z - r) {
       const caveData = this.getActiveCaveData();
       if (caveData) {
@@ -1844,16 +2020,22 @@ export class GameWorld {
           }
         }
 
-        // Smooth cylindrical push around unbroken ore vein boulders (scaled to actual rock size)
+        // Smooth cylindrical push around unbroken ore vein boulders (allows standing on top or stepping <= 0.60m ledges)
         for (const rock of this.rocks) {
           if (!rock.alive) continue;
           const colH = rock.colliderHeight || 1.32;
-          if (currentFeetY >= rock.basePos.y + colH) continue;
           const dx = x - rock.basePos.x;
           const dz = z - rock.basePos.z;
           const minDist = (rock.colliderRadius || 1.04) + r;
           const dSq = dx * dx + dz * dz;
           if (dSq > 0.0001 && dSq < minDist * minDist) {
+            const sampledTop = this.getRockSurfaceY(rock, x, z);
+            const rockTop = sampledTop !== null ? sampledTop : rock.basePos.y + colH;
+            const innerRockTop = rock.basePos.y + colH;
+            // Allow climbing/walking when already above boulder surface, or stepping up a <=0.60m outer ledge
+            if (currentFeetY >= rockTop - 0.14) continue;
+            if (sampledTop !== null && rockTop - currentFeetY <= 0.60 && currentFeetY >= innerRockTop - 0.65) continue;
+
             const d = Math.sqrt(dSq);
             const push = minDist - d;
             x += (dx / d) * push;
@@ -1861,11 +2043,12 @@ export class GameWorld {
           }
         }
 
-        // Physical collision cylinders for Dripstone floor Stalagmites
+        // Physical collision cylinders for Dripstone floor Stalagmites (also supports jump-clear / <=0.60m step-up)
         const activeTs = this.getActiveTierState();
         if (activeTs?.stalagmites?.length) {
           for (const sg of activeTs.stalagmites) {
-            if (currentFeetY >= sg.y + sg.h + 0.1) continue;
+            const sgTop = sg.y + sg.h;
+            if (currentFeetY >= sgTop - 0.12 || sgTop - currentFeetY <= 0.60) continue;
             const dx = x - sg.x;
             const dz = z - sg.z;
             const minDist = sg.rad + r;

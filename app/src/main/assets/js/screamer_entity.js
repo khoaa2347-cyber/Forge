@@ -1461,6 +1461,14 @@ export function createScreamerEntity({ onFootstep = null, scale = 1.0 } = {}) {
   rig.root.scale.setScalar(scale);
   entityGroup.add(rig.root);
 
+  entityGroup.traverse((obj) => {
+    if (obj.isMesh) {
+      const isAdditiveHalo = obj.material?.blending === THREE.AdditiveBlending;
+      obj.castShadow = !isAdditiveHalo;
+      obj.receiveShadow = !isAdditiveHalo;
+    }
+  });
+
   const animator = new ScreamerAnimator(rig, onFootstep);
 
   const state = {
@@ -1472,6 +1480,7 @@ export function createScreamerEntity({ onFootstep = null, scale = 1.0 } = {}) {
   };
 
   const headWorldTmp = new THREE.Vector3();
+  const chestWorldTmp = new THREE.Vector3();
 
   return {
     root: entityGroup,
@@ -1501,6 +1510,10 @@ export function createScreamerEntity({ onFootstep = null, scale = 1.0 } = {}) {
     },
     getWorldHeadPosition(out = headWorldTmp) {
       rig.head.getWorldPosition(out);
+      return out;
+    },
+    getWorldChestPosition(out = chestWorldTmp) {
+      rig.chest.getWorldPosition(out);
       return out;
     },
     dispose() {

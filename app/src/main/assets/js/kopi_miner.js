@@ -875,6 +875,13 @@ export function createKopiMinerRig({ localPlayer = false, anisotropy = 4 } = {})
   const legL = buildLeg(1);
   const legR = buildLeg(-1);
 
+  root.traverse((o) => {
+    if (o.isMesh && !o.material?.transparent) {
+      o.castShadow = true;
+      o.receiveShadow = true;
+    }
+  });
+
   if (localPlayer) {
     root.traverse((o) => {
       o.userData.isLocalPlayer = true;
@@ -1713,19 +1720,23 @@ export function createRagdollState(cause = 'burn', opts = {}) {
   };
 }
 
-export function stepRagdollState(ragState, pose, dt, worldPos = null, world = null) {
+const _ragPartWorldTmp = new THREE.Vector3();
+
+export function stepRagdollState(ragState, pose, dt, worldPos = null, world = null, rig = null) {
   if (!ragState || !pose) return;
   const hDt = Math.min(0.035, Math.max(0.001, dt));
   ragState.age += hDt;
 
-  // 1. World-space ballistic XZ slide + wall bounce + sloped floor contact
+  // 1. World-space ballistic XZ slide + wall bounce + sloped surface contact
   if (worldPos && world) {
-    const curFloorY = world.getGroundY(worldPos.x, worldPos.z);
+    const curSurfaceY = world.getSurfaceGroundY
+      ? world.getSurfaceGroundY(worldPos.x, worldPos.z, worldPos.y + 0.25)
+      : world.getGroundY(worldPos.x, worldPos.z);
     const curSpeed = Math.hypot(ragState.vx, ragState.vz);
     if (curSpeed > 0.015) {
       const nextX = worldPos.x + ragState.vx * hDt;
       const nextZ = worldPos.z + ragState.vz * hDt;
-      const resolved = world.resolveCollision(nextX, nextZ, 0.46, Math.max(curFloorY, worldPos.y));
+      const resolved = world.resolveCollision(nextX, nextZ, 0.46, Math.max(curSurfaceY, worldPos.y));
       if (Math.abs(resolved.x - nextX) > 0.008) {
         ragState.vx *= -0.32;
         ragState.vels.spinePitch = (ragState.vels.spinePitch || 0) + ragState.fallSign * 1.4;
@@ -1737,7 +1748,7 @@ export function stepRagdollState(ragState, pose, dt, worldPos = null, world = nu
       worldPos.x = resolved.x;
       worldPos.z = resolved.z;
 
-      const drag = Math.exp((ragState.isGrounded ? -7.2 : -1.6) * hDt);
+      const drag = Math.exp((ragState.isGrounded ? -7.4 : -1.6) * hDt);
       ragState.vx *= drag;
       ragState.vz *= drag;
       if (Math.hypot(ragState.vx, ragState.vz) < 0.04) {
@@ -1746,7 +1757,21 @@ export function stepRagdollState(ragState, pose, dt, worldPos = null, world = nu
       }
     }
 
-    const groundY = world.getGroundY(worldPos.x, worldPos.z);
+    // Continuous cave SDF pushout so limbs & pelvis never sink into rock walls
+    const wallPush = world.getCaveWallPushout?.(worldPos.x, worldPos.z, 0.44);
+    if (wallPush) {
+      worldPos.x += wallPush.nx * wallPush.pen;
+      worldPos.z += wallPush.nz * wallPush.pen;
+      const vn = ragState.vx * wallPush.nx + ragState.vz * wallPush.nz;
+      if (vn < 0) {
+        ragState.vx -= 1.3 * vn * wallPush.nx;
+        ragState.vz -= 1.3 * vn * wallPush.nz;
+      }
+    }
+
+    const groundY = world.getSurfaceGroundY
+      ? world.getSurfaceGroundY(worldPos.x, worldPos.z, worldPos.y + 0.35)
+      : world.getGroundY(worldPos.x, worldPos.z);
     ragState.vy -= 18.0 * hDt;
     worldPos.y += ragState.vy * hDt;
     if (worldPos.y <= groundY) {
@@ -1767,8 +1792,8 @@ export function stepRagdollState(ragState, pose, dt, worldPos = null, world = nu
       ragState.isGrounded = false;
     }
 
-    // Smoothly drop pelvis pivot down onto ground plane once airborne drop settles
-    const desiredRootY = ragState.isGrounded ? -0.74 : -0.45;
+    // Smoothly lower pelvis toward rock contact plane once drop settles
+    const desiredRootY = ragState.isGrounded ? -0.72 : -0.45;
     pose.rootY = damp(pose.rootY, desiredRootY, ragState.isGrounded ? 16 : 5, hDt);
   } else {
     // Legacy fallback vertical drop if no world passed
@@ -1810,6 +1835,77 @@ export function stepRagdollState(ragState, pose, dt, worldPos = null, world = nu
     }
     ragState.vels[k] = nextVel;
     pose[k] = nextVal;
+  }
+
+  // 3. Multi-Part Ground & Wall Raycast Clearance (Head, Chest, Hands, Knees, Feet) -> zero mesh clipping
+  if (worldPos && world && rig) {
+    rig.root.position.copy(worldPos);
+    rig.applyPose(pose);
+    rig.root.updateMatrixWorld(true);
+
+    const samplePartFloor = (node, pad) => {
+      if (!node) return 0;
+      node.getWorldPosition(_ragPartWorldTmp);
+      const wall = world.getCaveWallPushout?.(_ragPartWorldTmp.x, _ragPartWorldTmp.z, pad + 0.08);
+      if (wall) {
+        worldPos.x += wall.nx * wall.pen * 0.45;
+        worldPos.z += wall.nz * wall.pen * 0.45;
+      }
+      const floorY = world.getSurfaceGroundY
+        ? world.getSurfaceGroundY(_ragPartWorldTmp.x, _ragPartWorldTmp.z, worldPos.y + 0.55)
+        : world.getGroundY(_ragPartWorldTmp.x, _ragPartWorldTmp.z);
+      return floorY + pad - _ragPartWorldTmp.y;
+    };
+
+    const headPen = samplePartFloor(rig.head, 0.16);
+    const chestPen = samplePartFloor(rig.spine, 0.17);
+    const handLPen = samplePartFloor(rig.handL, 0.11);
+    const handRPen = samplePartFloor(rig.handR, 0.11);
+    const kneeLPen = samplePartFloor(rig.kneeL, 0.11);
+    const kneeRPen = samplePartFloor(rig.kneeR, 0.11);
+    const footLPen = samplePartFloor(rig.ankleL, 0.11);
+    const footRPen = samplePartFloor(rig.ankleR, 0.11);
+
+    const torsoPen = Math.max(0, headPen, chestPen);
+    if (torsoPen > 0.002) {
+      const lift = Math.min(0.45, torsoPen);
+      pose.rootY = clamp(pose.rootY + lift, -0.78, 0.25);
+      if (headPen > 0.01) {
+        pose.headPitch = clamp(pose.headPitch - ragState.fallSign * headPen * 0.9, -0.75, 0.75);
+        ragState.vels.headPitch = (ragState.vels.headPitch || 0) * 0.4;
+      }
+      if (chestPen > 0.01) {
+        pose.spinePitch = clamp(pose.spinePitch - ragState.fallSign * chestPen * 0.75, -0.65, 0.75);
+        ragState.vels.spinePitch = (ragState.vels.spinePitch || 0) * 0.4;
+      }
+    }
+
+    if (handLPen > 0.005) {
+      pose.armLPitch = clamp(pose.armLPitch - handLPen * 1.6, -2.4, 1.1);
+      pose.armLRoll = clamp(pose.armLRoll + handLPen * 0.9, -0.2, 1.55);
+      ragState.vels.armLPitch = (ragState.vels.armLPitch || 0) * 0.3;
+    }
+    if (handRPen > 0.005) {
+      pose.armRPitch = clamp(pose.armRPitch - handRPen * 1.6, -2.4, 1.1);
+      pose.armRRoll = clamp(pose.armRRoll - handRPen * 0.9, -1.55, 0.2);
+      ragState.vels.armRPitch = (ragState.vels.armRPitch || 0) * 0.3;
+    }
+
+    const legLPen = Math.max(0, kneeLPen, footLPen);
+    if (legLPen > 0.005) {
+      pose.thighLPitch = clamp(pose.thighLPitch - legLPen * 1.35, -1.25, 0.85);
+      pose.kneeLPitch = clamp(pose.kneeLPitch + legLPen * 0.65, 0.05, 1.85);
+      ragState.vels.thighLPitch = (ragState.vels.thighLPitch || 0) * 0.35;
+    }
+    const legRPen = Math.max(0, kneeRPen, footRPen);
+    if (legRPen > 0.005) {
+      pose.thighRPitch = clamp(pose.thighRPitch - legRPen * 1.35, -1.25, 0.85);
+      pose.kneeRPitch = clamp(pose.kneeRPitch + legRPen * 0.65, 0.05, 1.85);
+      ragState.vels.thighRPitch = (ragState.vels.thighRPitch || 0) * 0.35;
+    }
+
+    rig.root.position.copy(worldPos);
+    rig.applyPose(pose);
   }
 }
 

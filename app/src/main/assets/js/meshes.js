@@ -12,25 +12,169 @@ import { DUAL_SABERS_GLTF_DATA } from './dual_sabers_asset.js';
 import { DOUBLE_SCYTHE_GLTF_DATA } from './double_scythe_asset.js';
 import { GREATSWORD_GLTF_DATA } from './greatsword_asset.js';
 
+let _pbrTextures = null;
+
+function makeProceduralCanvasTex(size, drawFn) {
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  drawFn(ctx, size);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = 4;
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+export function getProceduralPBRTextures() {
+  if (_pbrTextures) return _pbrTextures;
+
+  let seed = 918273;
+  const rand = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+
+  const stoneBump = makeProceduralCanvasTex(256, (ctx, s) => {
+    ctx.fillStyle = 'rgb(128,128,128)';
+    ctx.fillRect(0, 0, s, s);
+    for (let i = 0; i < 1600; i++) {
+      const x = rand() * s;
+      const y = rand() * s;
+      const r = 1 + rand() * 7;
+      const v = Math.floor(72 + rand() * 118);
+      ctx.fillStyle = `rgba(${v},${v},${v},0.42)`;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.strokeStyle = 'rgba(40,40,40,0.48)';
+    for (let c = 0; c < 28; c++) {
+      let cx = rand() * s;
+      let cy = rand() * s;
+      ctx.lineWidth = 0.8 + rand() * 1.4;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      for (let seg = 0; seg < 6; seg++) {
+        cx += (rand() - 0.5) * 32;
+        cy += (rand() - 0.5) * 32;
+        ctx.lineTo(cx, cy);
+      }
+      ctx.stroke();
+    }
+  });
+
+  const stoneRough = makeProceduralCanvasTex(256, (ctx, s) => {
+    ctx.fillStyle = 'rgb(228,228,228)';
+    ctx.fillRect(0, 0, s, s);
+    for (let i = 0; i < 1200; i++) {
+      const v = Math.floor(175 + rand() * 72);
+      ctx.fillStyle = `rgba(${v},${v},${v},0.35)`;
+      ctx.fillRect(rand() * s, rand() * s, 2 + rand() * 8, 2 + rand() * 8);
+    }
+  });
+
+  const woodBump = makeProceduralCanvasTex(256, (ctx, s) => {
+    ctx.fillStyle = 'rgb(128,128,128)';
+    ctx.fillRect(0, 0, s, s);
+    for (let x = 0; x < s; x += 3) {
+      const v = Math.floor(96 + Math.sin(x * 0.19) * 26 + rand() * 24);
+      ctx.fillStyle = `rgba(${v},${v},${v},0.5)`;
+      ctx.fillRect(x, 0, 2, s);
+    }
+  });
+
+  const woodRough = makeProceduralCanvasTex(256, (ctx, s) => {
+    ctx.fillStyle = 'rgb(208,208,208)';
+    ctx.fillRect(0, 0, s, s);
+    for (let x = 0; x < s; x += 4) {
+      const v = Math.floor(175 + rand() * 58);
+      ctx.fillStyle = `rgba(${v},${v},${v},0.4)`;
+      ctx.fillRect(x, 0, 3, s);
+    }
+  });
+
+  const metalBump = makeProceduralCanvasTex(256, (ctx, s) => {
+    ctx.fillStyle = 'rgb(128,128,128)';
+    ctx.fillRect(0, 0, s, s);
+    for (let i = 0; i < 420; i++) {
+      const y = rand() * s;
+      const v = Math.floor(104 + rand() * 48);
+      ctx.fillStyle = `rgba(${v},${v},${v},0.32)`;
+      ctx.fillRect(0, y, s, 1 + rand() * 1.5);
+    }
+    for (let i = 0; i < 160; i++) {
+      const v = Math.floor(98 + rand() * 56);
+      ctx.fillStyle = `rgba(${v},${v},${v},0.22)`;
+      ctx.beginPath();
+      ctx.arc(rand() * s, rand() * s, 3 + rand() * 9, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  });
+
+  const metalRough = makeProceduralCanvasTex(256, (ctx, s) => {
+    ctx.fillStyle = 'rgb(72,72,72)';
+    ctx.fillRect(0, 0, s, s);
+    for (let i = 0; i < 360; i++) {
+      const v = Math.floor(45 + rand() * 68);
+      ctx.fillStyle = `rgba(${v},${v},${v},0.3)`;
+      ctx.fillRect(0, rand() * s, s, 1.5);
+    }
+  });
+
+  _pbrTextures = {
+    stoneBump,
+    stoneRough,
+    woodBump,
+    woodRough,
+    metalBump,
+    metalRough,
+  };
+  return _pbrTextures;
+}
+
+export function enableGroupShadows(root, cast = true, receive = true) {
+  if (!root) return root;
+  root.traverse((o) => {
+    if (o.isMesh && !o.userData?.noShadow && !o.material?.transparent) {
+      o.castShadow = cast;
+      o.receiveShadow = receive;
+    }
+  });
+  return root;
+}
+
 export function flatMat(color, opts = {}) {
-  return new THREE.MeshStandardMaterial({
+  const params = {
     color,
     roughness: opts.roughness ?? 0.52,
     metalness: opts.metalness ?? 0.2,
     emissive: opts.emissive ?? 0x000000,
     emissiveIntensity: opts.emissiveIntensity ?? 0,
-    flatShading: true,
+    flatShading: opts.flatShading ?? true,
     transparent: opts.transparent ?? false,
     opacity: opts.opacity ?? 1,
-  });
+  };
+  if (opts.bumpMap) {
+    params.bumpMap = opts.bumpMap;
+    params.bumpScale = opts.bumpScale ?? 0.04;
+  }
+  if (opts.roughnessMap) {
+    params.roughnessMap = opts.roughnessMap;
+  }
+  return new THREE.MeshStandardMaterial(params);
 }
 
 export function createPickaxeMesh() {
   const g = new THREE.Group();
+  const pbr = getProceduralPBRTextures();
   // Wooden handle
   const handle = new THREE.Mesh(
     new THREE.CylinderGeometry(0.02, 0.025, 0.72, 6),
-    flatMat('#8B5A2B', { roughness: 0.82 })
+    flatMat('#8B5A2B', { roughness: 0.82, bumpMap: pbr.woodBump, bumpScale: 0.024, roughnessMap: pbr.woodRough })
   );
   handle.position.y = 0.14;
   g.add(handle);
@@ -38,7 +182,7 @@ export function createPickaxeMesh() {
   // Leather grip wrap at bottom
   const grip = new THREE.Mesh(
     new THREE.CylinderGeometry(0.027, 0.027, 0.2, 6),
-    flatMat('#451A03', { roughness: 0.9 })
+    flatMat('#451A03', { roughness: 0.9, bumpMap: pbr.woodBump, bumpScale: 0.02 })
   );
   grip.position.y = -0.12;
   g.add(grip);
@@ -46,7 +190,7 @@ export function createPickaxeMesh() {
   // Forged collar & gold band
   const collar = new THREE.Mesh(
     new THREE.BoxGeometry(0.085, 0.08, 0.085),
-    flatMat('#475569', { metalness: 0.82, roughness: 0.3 })
+    flatMat('#475569', { metalness: 0.85, roughness: 0.25, bumpMap: pbr.metalBump, bumpScale: 0.014 })
   );
   collar.position.y = 0.45;
   g.add(collar);
@@ -54,7 +198,10 @@ export function createPickaxeMesh() {
   // Sleek dual-prong pickaxe head
   const headMat = flatMat('#CBD5E1', {
     metalness: 0.88,
-    roughness: 0.22,
+    roughness: 0.24,
+    bumpMap: pbr.metalBump,
+    bumpScale: 0.018,
+    roughnessMap: pbr.metalRough,
     emissive: '#38BDF8',
     emissiveIntensity: 0.14,
   });
@@ -73,35 +220,44 @@ export function createPickaxeMesh() {
   g.add(rightAdze);
 
   g.scale.setScalar(0.76);
-  return g;
+  return enableGroupShadows(g);
 }
 
 export function createHammerMesh() {
   const g = new THREE.Group();
+  const pbr = getProceduralPBRTextures();
   const handle = new THREE.Mesh(
     new THREE.CylinderGeometry(0.022, 0.028, 0.65, 6),
-    flatMat('#7C4724', { roughness: 0.82 })
+    flatMat('#7C4724', { roughness: 0.82, bumpMap: pbr.woodBump, bumpScale: 0.024, roughnessMap: pbr.woodRough })
   );
   handle.position.y = 0.14;
   g.add(handle);
 
   const grip = new THREE.Mesh(
     new THREE.CylinderGeometry(0.03, 0.03, 0.18, 6),
-    flatMat('#3B1D0A', { roughness: 0.9 })
+    flatMat('#3B1D0A', { roughness: 0.9, bumpMap: pbr.woodBump, bumpScale: 0.02 })
   );
   grip.position.y = -0.09;
   g.add(grip);
 
   const head = new THREE.Mesh(
     new THREE.BoxGeometry(0.24, 0.13, 0.13),
-    flatMat('#94A3B8', { metalness: 0.86, roughness: 0.26, emissive: '#F97316', emissiveIntensity: 0.16 })
+    flatMat('#94A3B8', {
+      metalness: 0.86,
+      roughness: 0.25,
+      bumpMap: pbr.metalBump,
+      bumpScale: 0.018,
+      roughnessMap: pbr.metalRough,
+      emissive: '#F97316',
+      emissiveIntensity: 0.16,
+    })
   );
   head.position.y = 0.44;
   g.add(head);
 
   const capL = new THREE.Mesh(
     new THREE.CylinderGeometry(0.065, 0.072, 0.035, 6),
-    flatMat('#FBBF24', { metalness: 0.88, roughness: 0.22 })
+    flatMat('#FBBF24', { metalness: 0.88, roughness: 0.22, bumpMap: pbr.metalBump, bumpScale: 0.012 })
   );
   capL.rotation.z = Math.PI / 2;
   capL.position.set(0.13, 0.44, 0);
@@ -110,7 +266,7 @@ export function createHammerMesh() {
   g.add(capL, capR);
 
   g.scale.setScalar(0.76);
-  return g;
+  return enableGroupShadows(g);
 }
 
 export function createForgedItemMesh(item) {
@@ -122,9 +278,13 @@ export function createForgedItemMesh(item) {
   const glowIntensity = item.isScrap ? 0 : Math.min(0.3, alloyGlow + enhance * 0.015);
   const auraColor = enhance >= 8 ? '#F43F5E' : enhance >= 5 ? '#E879F9' : enhance >= 1 ? '#FBBF24' : item.emissiveColor;
 
+  const pbr = getProceduralPBRTextures();
   const primaryMat = flatMat(item.isScrap ? '#57534E' : item.primaryColor, {
-    metalness: item.isScrap ? 0.2 : (item.alloyMetalness ?? 0.84),
-    roughness: item.isScrap ? 0.9 : (item.alloyRoughness ?? 0.24),
+    metalness: item.isScrap ? 0.2 : (item.alloyMetalness ?? 0.85),
+    roughness: item.isScrap ? 0.9 : (item.alloyRoughness ?? 0.25),
+    bumpMap: item.isScrap ? pbr.stoneBump : pbr.metalBump,
+    bumpScale: item.isScrap ? 0.03 : 0.016,
+    roughnessMap: item.isScrap ? pbr.stoneRough : pbr.metalRough,
     emissive: item.isScrap ? '#000000' : (item.emissiveColor || '#1E293B'),
     emissiveIntensity: glowIntensity,
   });
@@ -133,12 +293,20 @@ export function createForgedItemMesh(item) {
   const secondaryMat = flatMat(item.isScrap ? '#44403C' : item.secondaryColor, {
     metalness: item.isScrap ? 0.15 : Math.max(0.6, (item.alloyMetalness ?? 0.78) - 0.06),
     roughness: item.isScrap ? 0.9 : Math.min(0.45, (item.alloyRoughness ?? 0.28) + 0.06),
+    bumpMap: pbr.metalBump,
+    bumpScale: 0.012,
+    roughnessMap: pbr.metalRough,
     emissive: item.isScrap ? '#000000' : (item.emissiveColor || '#1E293B'),
     emissiveIntensity: glowIntensity * 0.65,
   });
   secondaryMat.userData.materialRole = 'accent';
 
-  const gripMat = flatMat('#6B4423', { roughness: 0.8 });
+  const gripMat = flatMat('#6B4423', {
+    roughness: 0.8,
+    bumpMap: pbr.woodBump,
+    bumpScale: 0.025,
+    roughnessMap: pbr.woodRough,
+  });
   gripMat.userData.materialRole = 'grip';
 
   const sp = item.shapeProfile || { lengthScale: 1, widthScale: 1, thicknessScale: 1 };
@@ -338,7 +506,7 @@ export function createForgedItemMesh(item) {
     g.add(ring);
   }
 
-  return g;
+  return enableGroupShadows(g);
 }
 
 export function createDualSaberSingleMesh(item, side = 'right') {
@@ -365,7 +533,7 @@ export function createDualSaberSingleMesh(item, side = 'right') {
     saber.scale.x *= -1;
   }
   g.add(saber);
-  return g;
+  return enableGroupShadows(g);
 }
 
 // Helper to build a faceted hexagonal crystal spire (shaft + sharp tip)
@@ -476,12 +644,22 @@ export function createRockMesh(tierConfig, seedIdx) {
     pal = NODE_VEIN_PALETTES[palIdx];
   }
 
+  const pbr = getProceduralPBRTextures();
   const isMeteor = pal.archetype === 'meteor';
   const stoneMat = flatMat(pal.rock, {
     roughness: isMeteor ? 0.72 : 0.88,
     metalness: isMeteor ? 0.28 : 0.08,
+    bumpMap: pbr.stoneBump,
+    bumpScale: isMeteor ? 0.075 : 0.06,
+    roughnessMap: pbr.stoneRough,
   });
-  const baseMat = flatMat(pal.base, { roughness: 0.94, metalness: 0.05 });
+  const baseMat = flatMat(pal.base, {
+    roughness: 0.94,
+    metalness: 0.05,
+    bumpMap: pbr.stoneBump,
+    bumpScale: 0.065,
+    roughnessMap: pbr.stoneRough,
+  });
 
   // 1. Stepped Rocky Pedestal with deep skirt so veins stay planted on slopes
   const plinth = new THREE.Mesh(
@@ -657,7 +835,7 @@ export function createRockMesh(tierConfig, seedIdx) {
     detachables,
   };
 
-  return g;
+  return enableGroupShadows(g);
 }
 
 // Progressively fracture & asymmetrically chip rock vein vertices + detach shards as HP drops
@@ -1004,10 +1182,19 @@ export function createAmethystClusterMesh() {
 }
 
 export function createStalactiteMesh(len = 0.7, rad = 0.16, colorHex = '#64748B') {
-  const mat = flatMat(colorHex, { roughness: 0.9, metalness: 0.08 });
+  const pbr = getProceduralPBRTextures();
+  const mat = flatMat(colorHex, {
+    roughness: 0.9,
+    metalness: 0.08,
+    bumpMap: pbr.stoneBump,
+    bumpScale: 0.045,
+    roughnessMap: pbr.stoneRough,
+  });
   const cone = new THREE.Mesh(new THREE.ConeGeometry(rad, len, 5), mat);
   cone.rotation.x = Math.PI;
   cone.position.y = -len * 0.5;
+  cone.castShadow = true;
+  cone.receiveShadow = true;
   return cone;
 }
 
@@ -1015,18 +1202,28 @@ export function createStalactiteMesh(len = 0.7, rad = 0.16, colorHex = '#64748B'
 export function createRoughOreNuggetMesh(oreId) {
   const ore = ORE_MAP[oreId] || ORE_MAP.dong;
   const g = new THREE.Group();
+  const pbr = getProceduralPBRTextures();
 
   const isCrystal = ['thach_anh', 'ngoc_luc_bao', 'hong_ngoc', 'kim_cuong', 'tinh_the_loi', 'obsidian'].includes(ore.id);
-  const metalness = isCrystal ? 0.38 : 0.72;
-  const roughness = isCrystal ? 0.24 : 0.4;
+  const metalness = isCrystal ? 0.42 : 0.78;
+  const roughness = isCrystal ? 0.22 : 0.34;
 
   const mainMat = flatMat(ore.color, {
     roughness,
     metalness,
+    bumpMap: isCrystal ? pbr.metalBump : pbr.stoneBump,
+    bumpScale: isCrystal ? 0.015 : 0.038,
+    roughnessMap: isCrystal ? pbr.metalRough : pbr.stoneRough,
     emissive: '#000000',
     emissiveIntensity: 0,
   });
-  const crustMat = flatMat('#4B5563', { roughness: 0.92, metalness: 0.08 });
+  const crustMat = flatMat('#4B5563', {
+    roughness: 0.92,
+    metalness: 0.08,
+    bumpMap: pbr.stoneBump,
+    bumpScale: 0.045,
+    roughnessMap: pbr.stoneRough,
+  });
 
   // Seed hash from oreId for distinct mineral silhouette per ore type
   let seed = 13;
@@ -1065,7 +1262,7 @@ export function createRoughOreNuggetMesh(oreId) {
 
   g.userData.oreMats = [mainMat];
   g.userData.oreColor = ore.color;
-  return g;
+  return enableGroupShadows(g);
 }
 
 export function createOilBottleMesh() {
@@ -1434,8 +1631,21 @@ export function createBlacksmithBedMesh() {
 
 export function createDripstoneSpireMesh(rad, height, isStalactite = false) {
   const g = new THREE.Group();
-  const baseMat = flatMat('#6F4E32', { roughness: 0.9, metalness: 0.05 });
-  const tipMat = flatMat('#8B6644', { roughness: 0.85, metalness: 0.06 });
+  const pbr = getProceduralPBRTextures();
+  const baseMat = flatMat('#6F4E32', {
+    roughness: 0.9,
+    metalness: 0.05,
+    bumpMap: pbr.stoneBump,
+    bumpScale: 0.05,
+    roughnessMap: pbr.stoneRough,
+  });
+  const tipMat = flatMat('#8B6644', {
+    roughness: 0.85,
+    metalness: 0.06,
+    bumpMap: pbr.stoneBump,
+    bumpScale: 0.04,
+    roughnessMap: pbr.stoneRough,
+  });
 
   const hLower = height * 0.54;
   const hUpper = height * 0.46;
@@ -1453,7 +1663,7 @@ export function createDripstoneSpireMesh(rad, height, isStalactite = false) {
   }
 
   g.add(lower, upper);
-  return g;
+  return enableGroupShadows(g);
 }
 
 export function createIcicleMesh(rad, len) {

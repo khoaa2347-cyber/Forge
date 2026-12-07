@@ -13,6 +13,8 @@ import {
   hashSeedString,
 } from './voxel_cave.js';
 
+const FLASHLIGHT_STUN_COS = Math.cos((25 * Math.PI) / 180); // ~0.9063
+
 export function getScreamerTierForSeed(worldSeed) {
   return hashSeedString(worldSeed) % 2 === 0 ? 3 : 4;
 }
@@ -93,7 +95,6 @@ export class ScreamerManager {
 
   spawnAhead(playerPos, playerYaw, tierKey, tierState) {
     if (!tierState?.caveData) return null;
-    // Remove previous manual/existing Screamer on this tier if needed, or allow fresh summon cleanly
     const fx = -Math.sin(playerYaw || 0);
     const fz = -Math.cos(playerYaw || 0);
     let best = null;
@@ -109,7 +110,6 @@ export class ScreamerManager {
     }
 
     if (!best) {
-      // Spiral search around 10m ahead for nearest walkable cave floor
       const baseX = playerPos.x + fx * 9.5;
       const baseZ = playerPos.z + fz * 9.5;
       let bestScore = Infinity;
@@ -147,6 +147,18 @@ export class ScreamerManager {
     return Boolean(cave.lavaCells?.has(key) || cave.sulfurCells?.has(key));
   }
 
+  _isBlockedByRock(rocks, wx, wz, margin = 0.72) {
+    if (!rocks || !rocks.length) return false;
+    for (let i = 0; i < rocks.length; i++) {
+      const r = rocks[i];
+      if (!r.alive) continue;
+      if (Math.hypot(r.basePos.x - wx, r.basePos.z - wz) < (r.colliderRadius || 1.04) + margin) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   _findDeepSpawnSpot(tierState) {
     const cave = tierState.caveData;
     const rng = createRng(`${this.worldSeed}_screamer_${tierState.tier}`);
@@ -163,10 +175,7 @@ export class ScreamerManager {
         const sdf = getCaveSdfAtWorld(cave, wx, wz);
         if (sdf < 0.72) continue;
         if (this._isHazardCell(cave, wx, wz)) continue;
-        const blockedByRock = (tierState.rocks || []).some(
-          (r) => r.alive && Math.hypot(r.basePos.x - wx, r.basePos.z - wz) < (r.colliderRadius || 1.1) + 0.9
-        );
-        if (blockedByRock) continue;
+        if (this._isBlockedByRock(tierState.rocks, wx, wz, 0.9)) continue;
         const distFromEntrance = Math.hypot(wx - entX, wz - entZ);
         if (distFromEntrance < 34) continue;
         candidates.push({ x: wx, z: wz, dist: distFromEntrance, sdf });
@@ -174,7 +183,6 @@ export class ScreamerManager {
     }
 
     if (candidates.length === 0) {
-      // Fallback: pick farthest open walkable cell
       let farthest = null;
       let maxD = -1;
       for (let ix = 2; ix < cave.nx - 2; ix++) {
@@ -206,38 +214,143 @@ export class ScreamerManager {
     return Math.hypot(x - entX, z - entZ);
   }
 
-  _buildPatrolWaypoints(cave, cx, cz) {
-    const pts = [];
-    if (this._distFromElevator(cx, cz) >= 15.0) {
-      pts.push({ x: cx, z: cz });
-    }
-    const angles = [0, 1.57, 3.14, 4.71, 0.78, 2.35, 3.92, 5.49];
-    for (const a of angles) {
-      if (pts.length >= 4) break;
-      for (const dist of [7.5, 5.0, 3.2]) {
-        const px = cx + Math.cos(a) * dist;
-        const pz = cz + Math.sin(a) * dist;
-        if (
-          this._distFromElevator(px, pz) >= 15.0 &&
-          getCaveSdfAtWorld(cave, px, pz) >= 0.6 &&
-          !this._isHazardCell(cave, px, pz)
-        ) {
-          if (!pts.some((p) => Math.hypot(p.x - px, p.z - pz) < 2.6)) {
-            pts.push({ x: px, z: pz });
-            break;
+  _buildPatrolWaypoints(cave, cx, cz, rocks = null, preferredHeading = null) {
+    const wideCandidates = [];
+    const fallbackCandidates = [];
+
+    for (let ix = 3; ix < cave.nx - 3; ix += 2) {
+      for (let iz = 4; iz < cave.nz - 3; iz += 2) {
+        const idx = iz * cave.nx + ix;
+        if (!cave.floorMask[idx]) continue;
+        const wx = ORIGIN_X + (ix + 0.5) * VOXEL_SIZE;
+        const wz = ORIGIN_Z + (iz + 0.5) * VOXEL_SIZE;
+        if (this._distFromElevator(wx, wz) < 15.0) continue;
+        const sdf = getCaveSdfAtWorld(cave, wx, wz);
+        if (sdf < 0.62) continue;
+        if (this._isHazardCell(cave, wx, wz)) continue;
+        if (this._isBlockedByRock(rocks, wx, wz, 0.72)) continue;
+
+        const dCur = Math.hypot(wx - cx, wz - cz);
+        if (dCur >= 20.0 && dCur <= 45.0) {
+          let dirAlign = 0;
+          if (preferredHeading !== null && dCur > 0.1) {
+            const hx = Math.sin(preferredHeading);
+            const hz = Math.cos(preferredHeading);
+            dirAlign = ((wx - cx) / dCur) * hx + ((wz - cz) / dCur) * hz;
           }
+          wideCandidates.push({ x: wx, z: wz, dist: dCur, sdf, dirAlign });
+        } else if (dCur >= 10.0) {
+          fallbackCandidates.push({ x: wx, z: wz, dist: dCur, sdf, dirAlign: 0 });
         }
       }
     }
+
+    const pool = wideCandidates.length > 0 ? wideCandidates : fallbackCandidates;
+    const pts = [];
+    if (pool.length > 0) {
+      // Sort first by corridor clearance/heading preference while retaining stochasticity
+      if (preferredHeading !== null && wideCandidates.length > 0) {
+        pool.sort((a, b) => (b.dirAlign * 1.4 + b.sdf * 0.4) - (a.dirAlign * 1.4 + a.sdf * 0.4));
+      } else {
+        // Shuffle pool cleanly
+        for (let i = pool.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          const tmp = pool[i];
+          pool[i] = pool[j];
+          pool[j] = tmp;
+        }
+      }
+
+      for (let i = 0; i < pool.length && pts.length < 4; i++) {
+        const cand = pool[i];
+        if (!pts.some((p) => Math.hypot(p.x - cand.x, p.z - cand.z) < 12.0)) {
+          pts.push({ x: cand.x, z: cand.z });
+        }
+      }
+      if (pts.length === 0) {
+        pts.push({ x: pool[0].x, z: pool[0].z });
+      }
+    }
+
     if (pts.length === 0) {
       const entX = ORIGIN_X + (ELEVATOR_DOOR_IX + 0.5) * VOXEL_SIZE;
       const entZ = ORIGIN_Z + 1.5 * VOXEL_SIZE;
       const ang = Math.atan2(cx - entX, cz - entZ) || 0;
-      const rx = entX + Math.sin(ang) * 18.0;
-      const rz = entZ + Math.cos(ang) * 18.0;
-      pts.push({ x: rx, z: rz });
+      pts.push({ x: entX + Math.sin(ang) * 22.0, z: entZ + Math.cos(ang) * 22.0 });
     }
     return pts;
+  }
+
+  _pickClearHeadingWaypoint(cave, rocks, sx, sz, currentYaw) {
+    const sign = Math.random() < 0.5 ? -1 : 1;
+    const rotRad = ((90 + Math.random() * 60) * Math.PI) / 180;
+    const baseYaw = normalizeAngle(currentYaw + sign * rotRad);
+
+    // Search angles around the rotated heading for a long, unobstructed corridor 20..45m away
+    const offsets = [0, 0.28 * sign, -0.28 * sign, 0.55 * sign, -0.55 * sign];
+    for (const off of offsets) {
+      const ang = baseYaw + off;
+      const dirX = Math.sin(ang);
+      const dirZ = Math.cos(ang);
+      for (let dist = 36; dist >= 16; dist -= 4) {
+        const tx = sx + dirX * dist;
+        const tz = sz + dirZ * dist;
+        if (this._distFromElevator(tx, tz) < 15.0) continue;
+        if (getCaveSdfAtWorld(cave, tx, tz) < 0.62) continue;
+        if (this._isHazardCell(cave, tx, tz)) continue;
+        if (this._isBlockedByRock(rocks, tx, tz, 0.72)) continue;
+        return { yaw: ang, wp: { x: tx, z: tz } };
+      }
+    }
+
+    const wide = this._buildPatrolWaypoints(cave, sx, sz, rocks, baseYaw);
+    return { yaw: baseYaw, wp: wide[0] || { x: sx + Math.sin(baseYaw) * 22, z: sz + Math.cos(baseYaw) * 22 } };
+  }
+
+  _findStealthTeleportSpot(cave, rocks, playerPos, camDir) {
+    if (!cave || !playerPos) return null;
+    const candidates = [];
+    const hasCamDir = Boolean(camDir && (camDir.x !== 0 || camDir.z !== 0));
+    const dirLenXZ = hasCamDir ? Math.hypot(camDir.x, camDir.z) || 1 : 1;
+    const lookX = hasCamDir ? camDir.x / dirLenXZ : 0;
+    const lookZ = hasCamDir ? camDir.z / dirLenXZ : -1;
+
+    for (let ix = 3; ix < cave.nx - 3; ix += 2) {
+      for (let iz = 4; iz < cave.nz - 3; iz += 2) {
+        const idx = iz * cave.nx + ix;
+        if (!cave.floorMask[idx]) continue;
+        const wx = ORIGIN_X + (ix + 0.5) * VOXEL_SIZE;
+        const wz = ORIGIN_Z + (iz + 0.5) * VOXEL_SIZE;
+        if (this._distFromElevator(wx, wz) < 15.0) continue;
+        if (getCaveSdfAtWorld(cave, wx, wz) < 0.65) continue;
+        if (this._isHazardCell(cave, wx, wz)) continue;
+        if (this._isBlockedByRock(rocks, wx, wz, 0.78)) continue;
+
+        const dx = wx - playerPos.x;
+        const dz = wz - playerPos.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist < 14.0 || dist > 22.0) continue;
+
+        const wy = getCaveFloorYAtWorld(cave, wx, wz);
+        // Must have NO line of sight to/from player so Screamer spawns hidden & stays in patrol
+        const hasLos = this._hasLineOfSight(cave, rocks, wx, wz, wy + 2.55, playerPos.x, playerPos.z, playerPos.y - 0.15);
+        if (hasLos) continue;
+
+        const dotPlayerLook = (dx / dist) * lookX + (dz / dist) * lookZ;
+        const outsideFov = dotPlayerLook < 0.35;
+        candidates.push({
+          x: wx,
+          y: wy,
+          z: wz,
+          score: (outsideFov ? 10 : 0) + (18 - Math.abs(dist - 18)),
+        });
+      }
+    }
+
+    if (candidates.length === 0) return null;
+    candidates.sort((a, b) => b.score - a.score);
+    const pool = candidates.slice(0, Math.min(8, candidates.length));
+    return pool[Math.floor(Math.random() * pool.length)];
   }
 
   _createScreamerAt(tierKey, tierState, x, z, yaw = 0) {
@@ -257,9 +370,12 @@ export class ScreamerManager {
       stunTimer: 0,
       stunBuildTimer: 0,
       immunityTimer: 0,
-      patrolWaypoints: this._buildPatrolWaypoints(cave, x, z),
+      patrolWaypoints: this._buildPatrolWaypoints(cave, x, z, tierState.rocks),
       patrolIndex: 0,
       patrolPauseTimer: 0.4,
+      stuckCheckTimer: 0,
+      stuckCheckPos: new THREE.Vector3(x, y, z),
+      timeSinceLastSeen: 0,
       entity: null,
     };
 
@@ -337,17 +453,32 @@ export class ScreamerManager {
     return this._hasLineOfSight(cave, rocks, s.pos.x, s.pos.z, eyeY, playerPos.x, playerPos.z, targetY);
   }
 
+  _isFlashlightTargetIlluminated(cave, rocks, camPos, camDir, targetPos) {
+    if (!targetPos) return false;
+    const dx = targetPos.x - camPos.x;
+    const dy = targetPos.y - camPos.y;
+    const dz = targetPos.z - camPos.z;
+    const dist = Math.hypot(dx, dy, dz);
+    if (dist >= 10.0 || dist < 0.15) return false;
+    const dot = (dx * camDir.x + dy * camDir.y + dz * camDir.z) / dist;
+    if (dot < FLASHLIGHT_STUN_COS) return false;
+    return this._hasLineOfSight(cave, rocks, camPos.x, camPos.z, camPos.y, targetPos.x, targetPos.z, targetPos.y);
+  }
+
   _isFlashlightShiningOnEyes(s, cave, rocks, options) {
     if (!options?.hasFlashlightBeam || !options.camPos || !options.camDir || !s.entity) return false;
+    s.entity.root.updateMatrixWorld(true);
     const headPos = s.entity.getWorldHeadPosition();
-    const dx = headPos.x - options.camPos.x;
-    const dy = headPos.y - options.camPos.y;
-    const dz = headPos.z - options.camPos.z;
-    const dist = Math.hypot(dx, dy, dz);
-    if (dist > 8.5 || dist < 0.2) return false;
-    const dot = (dx * options.camDir.x + dy * options.camDir.y + dz * options.camDir.z) / dist;
-    if (dot < 0.9) return false;
-    return this._hasLineOfSight(cave, rocks, options.camPos.x, options.camPos.z, options.camPos.y, headPos.x, headPos.z, headPos.y);
+    if (this._isFlashlightTargetIlluminated(cave, rocks, options.camPos, options.camDir, headPos)) {
+      return true;
+    }
+    if (typeof s.entity.getWorldChestPosition === 'function') {
+      const chestPos = s.entity.getWorldChestPosition();
+      if (this._isFlashlightTargetIlluminated(cave, rocks, options.camPos, options.camDir, chestPos)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   _steerAndMove(s, cave, rocks, desiredAngle, speed, dt, minElevatorDist = 0) {
@@ -408,7 +539,7 @@ export class ScreamerManager {
     const sprintSpeed = playerMoveSpeed * 1.48;
     // Exact 92% of Player Sprint Speed
     const chaseSpeed = sprintSpeed * 0.92;
-    const patrolSpeed = 2.15;
+    const patrolSpeed = 2.25;
     let attackHit = null;
 
     for (let i = 0; i < this.screamers.length; i++) {
@@ -423,10 +554,10 @@ export class ScreamerManager {
         s.entity.setStunImmunityVisual(false, 0);
       }
 
-      // Let FPSController drive Screamer placement & finisher animation during 3rd-person execution
       if (options.finisherEntity === s.entity) {
         s.state = 'finisher';
         s.stunBuildTimer = 0;
+        s.timeSinceLastSeen = 0;
         continue;
       }
 
@@ -434,21 +565,22 @@ export class ScreamerManager {
       const dz = playerPos ? playerPos.z - s.pos.z : 999;
       const distToPlayer = Math.hypot(dx, dz);
 
-      // Hand-Crank Flashlight Stun accumulation (when not already stunned & not immune)
+      // Hand-Crank Flashlight Stun (aim < 25 deg, dist < 10m, unobstructed 0.4s -> 2.5s Stun, then 25s immunity)
       if (s.state !== 'stunned' && s.immunityTimer <= 0 && !options.ignorePlayer && playerPos) {
         if (this._isFlashlightShiningOnEyes(s, cave, rocks, options)) {
           s.stunBuildTimer += dt;
-          if (s.stunBuildTimer >= 0.45) {
+          if (s.stunBuildTimer >= 0.4) {
             s.state = 'stunned';
             s.stunTimer = 2.5;
             s.stunBuildTimer = 0;
             s.lostLosTimer = 0;
+            s.timeSinceLastSeen = 0;
             s.entity.setAnim('stunned', 'recoil', 1.0);
             sound.playScreamerBlinded(s.pos);
-            this.onAlert?.('ĐÈN PIN LÀM CHOÁNG KẺ HÉT (2.5s) — CHẠY NGAY!', 'warn', 2200);
+            this.onAlert?.('Kẻ Hét đã bị lóa mắt!', 'warn', 2400);
           }
         } else {
-          s.stunBuildTimer = Math.max(0, s.stunBuildTimer - dt * 1.6);
+          s.stunBuildTimer = Math.max(0, s.stunBuildTimer - dt * 1.4);
         }
       } else if (s.state !== 'stunned') {
         s.stunBuildTimer = 0;
@@ -456,6 +588,7 @@ export class ScreamerManager {
 
       if (s.state === 'stunned') {
         s.stunTimer -= dt;
+        s.timeSinceLastSeen = 0;
         s.entity.setAnim('stunned', 'recoil', 1.0);
         if (s.stunTimer <= 0) {
           s.immunityTimer = 25.0;
@@ -467,8 +600,10 @@ export class ScreamerManager {
             sound.playScreamerRoar(s.pos);
           } else {
             s.state = 'patrol';
-            s.patrolWaypoints = this._buildPatrolWaypoints(cave, s.pos.x, s.pos.z);
+            s.patrolWaypoints = this._buildPatrolWaypoints(cave, s.pos.x, s.pos.z, rocks);
             s.patrolIndex = 0;
+            s.stuckCheckTimer = 0;
+            s.stuckCheckPos.copy(s.pos);
             s.entity.setAnim('walk', 'auto', 0.95);
           }
         }
@@ -478,30 +613,74 @@ export class ScreamerManager {
           s.state = 'roar';
           s.roarTimer = 0.8;
           s.lostLosTimer = 0;
+          s.timeSinceLastSeen = 0;
           s.yaw = Math.atan2(dx, dz);
           s.entity.setAnim('roar', 'roar', 1.25);
           sound.playScreamerRoar(s.pos);
           this.onAlert?.('KẺ HÉT ĐÃ PHÁT HIỆN BẠN — CHẠY NGAY!', 'stinger', 2200);
-        } else if (s.patrolPauseTimer > 0) {
-          s.patrolPauseTimer -= dt;
-          s.entity.setAnim('idle', 'stalker', 1.0);
         } else {
-          const wp = s.patrolWaypoints[s.patrolIndex] || s.pos;
-          const wdx = wp.x - s.pos.x;
-          const wdz = wp.z - s.pos.z;
-          const wDist = Math.hypot(wdx, wdz);
-          if (wDist < 0.85) {
-            s.patrolIndex = (s.patrolIndex + 1) % Math.max(1, s.patrolWaypoints.length);
-            s.patrolPauseTimer = 0.75;
+          // Track time unseen for 120s stealth repositioning
+          if (playerPos && !options.ignorePlayer) {
+            s.timeSinceLastSeen += dt;
+            if (s.timeSinceLastSeen >= 120.0) {
+              const spot = this._findStealthTeleportSpot(cave, rocks, playerPos, options.camDir);
+              if (spot) {
+                s.pos.set(spot.x, spot.y, spot.z);
+                s.yaw = Math.random() * Math.PI * 2;
+                s.patrolWaypoints = this._buildPatrolWaypoints(cave, spot.x, spot.z, rocks, s.yaw);
+                s.patrolIndex = 0;
+                s.patrolPauseTimer = 0.35;
+                s.stuckCheckTimer = 0;
+                s.stuckCheckPos.copy(s.pos);
+              }
+              s.timeSinceLastSeen = 0;
+            }
+          }
+
+          if (s.patrolPauseTimer > 0) {
+            s.patrolPauseTimer -= dt;
+            s.stuckCheckTimer = 0;
+            s.stuckCheckPos.copy(s.pos);
+            s.entity.setAnim('idle', 'stalker', 1.0);
           } else {
-            const targetAngle = Math.atan2(wdx, wdz);
-            const movedAngle = this._steerAndMove(s, cave, rocks, targetAngle, patrolSpeed, dt, 15.0);
-            s.yaw = approachAngle(s.yaw, movedAngle, dt * 4.5);
-            s.entity.setAnim('walk', 'auto', 0.95);
+            const wp = s.patrolWaypoints[s.patrolIndex] || s.pos;
+            const wdx = wp.x - s.pos.x;
+            const wdz = wp.z - s.pos.z;
+            const wDist = Math.hypot(wdx, wdz);
+            if (wDist < 1.1) {
+              s.patrolIndex += 1;
+              if (s.patrolIndex >= s.patrolWaypoints.length) {
+                s.patrolWaypoints = this._buildPatrolWaypoints(cave, s.pos.x, s.pos.z, rocks, s.yaw);
+                s.patrolIndex = 0;
+              }
+              s.patrolPauseTimer = 0.65;
+              s.stuckCheckTimer = 0;
+              s.stuckCheckPos.copy(s.pos);
+            } else {
+              const targetAngle = Math.atan2(wdx, wdz);
+              const movedAngle = this._steerAndMove(s, cave, rocks, targetAngle, patrolSpeed, dt, 15.0);
+              s.yaw = approachAngle(s.yaw, movedAngle, dt * 4.5);
+              s.entity.setAnim('walk', 'auto', 0.95);
+
+              // Anti-wall stuck detection: < 0.5m moved over 1.5s -> turn 90..150 deg into clear path
+              s.stuckCheckTimer += dt;
+              if (s.stuckCheckTimer >= 1.5) {
+                const movedDist = Math.hypot(s.pos.x - s.stuckCheckPos.x, s.pos.z - s.stuckCheckPos.z);
+                if (movedDist < 0.5) {
+                  const turn = this._pickClearHeadingWaypoint(cave, rocks, s.pos.x, s.pos.z, s.yaw);
+                  s.yaw = turn.yaw;
+                  s.patrolWaypoints = [turn.wp, ...this._buildPatrolWaypoints(cave, s.pos.x, s.pos.z, rocks, turn.yaw).slice(0, 3)];
+                  s.patrolIndex = 0;
+                }
+                s.stuckCheckTimer = 0;
+                s.stuckCheckPos.copy(s.pos);
+              }
+            }
           }
         }
       } else if (s.state === 'roar') {
         s.roarTimer -= dt;
+        s.timeSinceLastSeen = 0;
         if (playerPos) {
           s.yaw = approachAngle(s.yaw, Math.atan2(dx, dz), dt * 6.5);
         }
@@ -509,8 +688,10 @@ export class ScreamerManager {
         if (s.roarTimer <= 0) {
           if (!playerPos || options.ignorePlayer || distToPlayer > 16.0) {
             s.state = 'patrol';
-            s.patrolWaypoints = this._buildPatrolWaypoints(cave, s.pos.x, s.pos.z);
+            s.patrolWaypoints = this._buildPatrolWaypoints(cave, s.pos.x, s.pos.z, rocks);
             s.patrolIndex = 0;
+            s.stuckCheckTimer = 0;
+            s.stuckCheckPos.copy(s.pos);
             s.entity.setAnim('walk', 'auto', 0.95);
           } else {
             s.state = 'chase';
@@ -519,6 +700,7 @@ export class ScreamerManager {
           }
         }
       } else if (s.state === 'chase') {
+        s.timeSinceLastSeen = 0;
         const hasLos =
           playerPos &&
           this._hasLineOfSight(cave, rocks, s.pos.x, s.pos.z, s.pos.y + 2.55, playerPos.x, playerPos.z, playerPos.y - 0.15);
@@ -531,15 +713,17 @@ export class ScreamerManager {
         if (!playerPos || options.ignorePlayer || distToPlayer > 16.0 || s.lostLosTimer >= 4.0) {
           s.state = 'patrol';
           s.lostLosTimer = 0;
-          s.patrolWaypoints = this._buildPatrolWaypoints(cave, s.pos.x, s.pos.z);
+          s.patrolWaypoints = this._buildPatrolWaypoints(cave, s.pos.x, s.pos.z, rocks);
           s.patrolIndex = 0;
           s.patrolPauseTimer = 0.6;
+          s.stuckCheckTimer = 0;
+          s.stuckCheckPos.copy(s.pos);
           s.entity.setAnim('walk', 'auto', 0.95);
         } else if (distToPlayer <= 2.5 && s.attackCooldown <= 0) {
           s.state = 'attack';
           s.attackTimer = 0;
           s.attackHitDone = false;
-          s.attackCooldown = 1.55;
+          s.attackCooldown = 1.65;
           s.yaw = Math.atan2(dx, dz);
           s.entity.setAnim('attack', 'snarl', 1.25);
           sound.playScreamerWhoosh(s.pos);
@@ -550,6 +734,7 @@ export class ScreamerManager {
           s.entity.setAnim('lunge', 'frenzy', 1.18);
         }
       } else if (s.state === 'attack') {
+        s.timeSinceLastSeen = 0;
         s.attackTimer += dt;
         if (playerPos) {
           s.yaw = approachAngle(s.yaw, Math.atan2(dx, dz), dt * 7.5);
@@ -572,6 +757,7 @@ export class ScreamerManager {
             hitDot >= -0.15 &&
             Math.abs(playerPos.y - s.pos.y) < 3.5
           ) {
+            s.attackCooldown = Math.max(s.attackCooldown, 2.9); // >= 2.8s anti-stun-lock cooldown
             attackHit = {
               damage: 35,
               entity: s.entity,
@@ -584,8 +770,10 @@ export class ScreamerManager {
           if (!playerPos || options.ignorePlayer || distToPlayer > 16.0 || s.lostLosTimer >= 4.0) {
             s.state = 'patrol';
             s.lostLosTimer = 0;
-            s.patrolWaypoints = this._buildPatrolWaypoints(cave, s.pos.x, s.pos.z);
+            s.patrolWaypoints = this._buildPatrolWaypoints(cave, s.pos.x, s.pos.z, rocks);
             s.patrolIndex = 0;
+            s.stuckCheckTimer = 0;
+            s.stuckCheckPos.copy(s.pos);
             s.entity.setAnim('walk', 'auto', 0.95);
           } else {
             s.state = 'chase';

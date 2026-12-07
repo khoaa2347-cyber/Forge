@@ -14,12 +14,15 @@ import { GameWorld } from './world.js';
 function bootGame() {
   const container = document.getElementById('webgl-container');
   const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
   let world = null;
 
   const applyGraphicsQuality = (quality = 'high') => {
     const dpr = window.devicePixelRatio || 1;
     let baseExposure = 1.02;
+    renderer.shadowMap.enabled = quality !== 'low';
     if (quality === 'low') {
       renderer.setPixelRatio(Math.min(dpr, 0.9));
       baseExposure = 0.96;

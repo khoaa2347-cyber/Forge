@@ -1,4 +1,5 @@
 import * as THREE from '../vendor/three.module.min.js';
+import { getProceduralPBRTextures } from './meshes.js';
 
 export const VOXEL_SIZE = 1.6;
 export const VOXEL_Y = 0.8; // Vertical grid step (0.8m)
@@ -950,12 +951,16 @@ function computeGeologicalVertexColor(tierKey, wx, wy, wz, groundY, seedNum, lav
 }
 
 function getCaveRockMaterial(tierKey) {
+  const { stoneBump, stoneRough } = getProceduralPBRTextures();
   if (tierKey === 5) {
     return new THREE.MeshStandardMaterial({
       vertexColors: true,
       flatShading: true,
       roughness: 0.86,
       metalness: 0.12,
+      bumpMap: stoneBump,
+      bumpScale: 0.068,
+      roughnessMap: stoneRough,
       emissive: '#3D0D05',
       emissiveIntensity: 0.28,
     });
@@ -966,6 +971,9 @@ function getCaveRockMaterial(tierKey) {
       flatShading: true,
       roughness: 0.34,
       metalness: 0.18,
+      bumpMap: stoneBump,
+      bumpScale: 0.032,
+      roughnessMap: stoneRough,
     });
   }
   return new THREE.MeshStandardMaterial({
@@ -973,6 +981,9 @@ function getCaveRockMaterial(tierKey) {
     flatShading: true,
     roughness: tierKey === 4 || tierKey === 'deep_dark' ? 0.84 : 0.91,
     metalness: tierKey >= 4 || tierKey === 'deep_dark' ? 0.14 : 0.06,
+    bumpMap: stoneBump,
+    bumpScale: 0.068,
+    roughnessMap: stoneRough,
   });
 }
 
@@ -1473,9 +1484,36 @@ export function buildCulledCaveMeshes(caveData) {
         geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
         geo.setIndex(index);
         geo.computeVertexNormals();
+
+        // Generate dominant-axis planar world UVs for seamless cave PBR bump/roughness maps
+        const normAttr = geo.attributes.normal;
+        const vCount = pos.length / 3;
+        const uvArr = new Float32Array(vCount * 2);
+        for (let vi = 0; vi < vCount; vi++) {
+          const vx = pos[vi * 3];
+          const vy = pos[vi * 3 + 1];
+          const vz = pos[vi * 3 + 2];
+          const nx = Math.abs(normAttr.getX(vi));
+          const ny = Math.abs(normAttr.getY(vi));
+          const nz = Math.abs(normAttr.getZ(vi));
+          if (ny >= nx && ny >= nz) {
+            uvArr[vi * 2] = vx * 0.42;
+            uvArr[vi * 2 + 1] = vz * 0.42;
+          } else if (nx >= nz) {
+            uvArr[vi * 2] = vz * 0.42;
+            uvArr[vi * 2 + 1] = vy * 0.42;
+          } else {
+            uvArr[vi * 2] = vx * 0.42;
+            uvArr[vi * 2 + 1] = vy * 0.42;
+          }
+        }
+        geo.setAttribute('uv', new THREE.BufferAttribute(uvArr, 2));
+        geo.computeBoundingBox();
         geo.computeBoundingSphere();
 
         const mesh = new THREE.Mesh(geo, sharedMat);
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
         group.add(mesh);
       }
     }
