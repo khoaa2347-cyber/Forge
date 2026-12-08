@@ -16,7 +16,8 @@ import {
 const FLASHLIGHT_STUN_COS = Math.cos((25 * Math.PI) / 180); // ~0.9063
 const SCREAMER_WALL_CLEARANCE = 0.64; // Keeps 1.46x body + shoulders clear of voxel walls
 const SCREAMER_ROCK_CLEARANCE = 0.54;
-const CHASE_BREAK_DIST = 8.0; // Shake-off distance (8m)
+const CHASE_BREAK_DIST = 13.0; // Shake-off distance (13m)
+const CHASE_STAMINA_BREAK_SPENT = 150.0; // Must spend 150 sprint stamina during chase to shake off
 const PATROL_MIN_DIST = 60.0;
 const PATROL_MAX_DIST = 120.0;
 
@@ -122,6 +123,7 @@ export class ScreamerManager {
     s.lostLosTimer = 0;
     s.farBreakTimer = 0;
     s.chaseDuration = 0;
+    s.chaseStaminaStart = null;
     s.wasWithinCloseChase = false;
     s.chasePath = null;
     s.chasePathIndex = 0;
@@ -157,6 +159,7 @@ export class ScreamerManager {
         s.lostLosTimer = 0;
         s.farBreakTimer = 0;
         s.chaseDuration = 0;
+        s.chaseStaminaStart = null;
         s.wasWithinCloseChase = false;
         s.chasePath = null;
         s.chasePathIndex = 0;
@@ -735,6 +738,7 @@ export class ScreamerManager {
       lostLosTimer: 0,
       farBreakTimer: 0,
       chaseDuration: 0,
+      chaseStaminaStart: null,
       wasWithinCloseChase: false,
       reaggroCooldown: 0,
       chasePath: null,
@@ -807,10 +811,10 @@ export class ScreamerManager {
     const dist = Math.hypot(dx, dz);
     const anyBrightLight = Boolean(options.hasLanternLight || options.hasFlashlightBeam);
     const maxRange = anyBrightLight
-      ? 12.0
+      ? 17.0
       : options.isCrouching && !options.hasGlowstickLight
-        ? 6.0
-        : 10.0;
+        ? 11.0
+        : 15.0;
     if (dist > maxRange) return false;
     if (dist < 0.35) {
       return Math.abs(playerPos.y - s.pos.y) < 3.6;
@@ -1032,10 +1036,15 @@ export class ScreamerManager {
       const dz = playerPos ? playerPos.z - s.pos.z : 999;
       const distToPlayer = Math.hypot(dx, dz);
 
-      const staminaSpentShakeOff =
-        Boolean(options.playerSprinting) &&
-        typeof options.staminaRatio === 'number' &&
-        options.staminaRatio <= 0.25;
+      const currentSprintSpent = typeof options.sprintStaminaSpent === 'number' ? options.sprintStaminaSpent : 0;
+      if (s.state !== 'patrol' && (s.chaseStaminaStart === null || s.chaseStaminaStart === undefined)) {
+        s.chaseStaminaStart = currentSprintSpent;
+      }
+      const sprintSpentInChase =
+        s.state !== 'patrol' && typeof s.chaseStaminaStart === 'number'
+          ? Math.max(0, currentSprintSpent - s.chaseStaminaStart)
+          : 0;
+      const staminaSpentShakeOff = sprintSpentInChase >= CHASE_STAMINA_BREAK_SPENT;
 
       // Hand-Crank Flashlight Stun (aim < 25 deg, dist < 10m, unobstructed 0.4s -> 2.5s Stun, then 25s immunity)
       if (s.state !== 'stunned' && s.immunityTimer <= 0 && !options.ignorePlayer && playerPos) {
@@ -1072,6 +1081,7 @@ export class ScreamerManager {
             s.lostLosTimer = 0;
             s.farBreakTimer = 0;
             s.chaseDuration = 0;
+            s.chaseStaminaStart = currentSprintSpent;
             s.wasWithinCloseChase = true;
             s.chasePath = null;
             s.chasePathTimer = 0;
@@ -1090,7 +1100,7 @@ export class ScreamerManager {
         }
         s.entity.setAnim('idle', 'snarl', 0.95);
         if (s.hitFreezeTimer <= 0) {
-          if (!playerPos || options.ignorePlayer || distToPlayer > 14.0 || staminaSpentShakeOff) {
+          if (!playerPos || options.ignorePlayer || distToPlayer > 19.0 || staminaSpentShakeOff) {
             this._resetToPatrol(s, cave, rocks, 3.5);
           } else {
             s.state = 'chase';
@@ -1098,6 +1108,7 @@ export class ScreamerManager {
             s.lostLosTimer = 0;
             s.farBreakTimer = 0;
             s.chaseDuration = 0;
+            s.chaseStaminaStart = currentSprintSpent;
             s.wasWithinCloseChase = distToPlayer <= CHASE_BREAK_DIST;
             s.chasePath = null;
             s.chasePathTimer = 0;
@@ -1110,7 +1121,6 @@ export class ScreamerManager {
           s.reaggroCooldown <= 0 &&
           playerPos &&
           !options.ignorePlayer &&
-          !staminaSpentShakeOff &&
           this._canSeePlayer(s, cave, rocks, playerPos, options)
         ) {
           s.state = 'roar';
@@ -1119,6 +1129,7 @@ export class ScreamerManager {
           s.lostLosTimer = 0;
           s.farBreakTimer = 0;
           s.chaseDuration = 0;
+          s.chaseStaminaStart = currentSprintSpent;
           s.wasWithinCloseChase = distToPlayer <= CHASE_BREAK_DIST;
           s.timeSinceLastSeen = 0;
           s.yaw = Math.atan2(dx, dz);
@@ -1210,7 +1221,7 @@ export class ScreamerManager {
         }
         s.entity.setAnim('roar', 'roar', 1.25);
         if (s.roarTimer <= 0) {
-          if (!playerPos || options.ignorePlayer || distToPlayer > 16.0 || staminaSpentShakeOff) {
+          if (!playerPos || options.ignorePlayer || distToPlayer > 21.0 || staminaSpentShakeOff) {
             this._resetToPatrol(s, cave, rocks, 3.5);
           } else {
             s.state = 'chase';
@@ -1238,7 +1249,7 @@ export class ScreamerManager {
           playerPos &&
           this._hasLineOfSight(cave, rocks, s.pos.x, s.pos.z, s.pos.y + 2.55, playerPos.x, playerPos.z, playerPos.y - 0.15);
 
-        // Only refresh lock timer while within 8m and visible
+        // Only refresh lock timer while within 13m and visible
         if (hasLos && distToPlayer <= CHASE_BREAK_DIST) {
           s.lostLosTimer = 0;
           s.targetLockTimer = Math.max(s.targetLockTimer, 2.5);
@@ -1253,14 +1264,14 @@ export class ScreamerManager {
           }
         }
 
-        // Break chase if player opens > 8m gap OR spends 3/4 of stamina bar while sprinting
+        // Break chase if player opens > 13m gap OR spends >= 150 sprint stamina during chase
         const escapedByDistance =
           distToPlayer > CHASE_BREAK_DIST &&
           (
             (s.wasWithinCloseChase && s.farBreakTimer >= 0.25) ||
             (!hasLos && s.lostLosTimer >= 0.55) ||
             s.targetLockTimer <= 0 ||
-            (distToPlayer > 14.0 && s.chaseDuration >= 0.9)
+            (distToPlayer > 19.0 && s.chaseDuration >= 0.9)
           );
         const escapedByStamina = staminaSpentShakeOff && s.chaseDuration >= 0.3;
 
@@ -1364,7 +1375,7 @@ export class ScreamerManager {
         }
 
         if (s.state === 'attack' && s.attackTimer >= 0.62) {
-          if (!playerPos || options.ignorePlayer || distToPlayer > 14.0 || staminaSpentShakeOff) {
+          if (!playerPos || options.ignorePlayer || distToPlayer > 19.0 || staminaSpentShakeOff) {
             this._resetToPatrol(s, cave, rocks, 4.0);
           } else {
             s.state = 'chase';

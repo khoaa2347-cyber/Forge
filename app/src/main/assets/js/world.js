@@ -3361,6 +3361,7 @@ export class GameWorld {
           playerInvulnerable: Boolean(lightContext?.playerInvulnerable),
           isCrouching: Boolean(lightContext?.isCrouching),
           staminaRatio: typeof lightContext?.staminaRatio === 'number' ? lightContext.staminaRatio : 1,
+          sprintStaminaSpent: typeof lightContext?.sprintStaminaSpent === 'number' ? lightContext.sprintStaminaSpent : 0,
           playerSprinting: Boolean(lightContext?.playerSprinting),
           hasLanternLight: Boolean(lightContext?.hasLanternLight),
           hasFlashlightBeam: Boolean(lightContext?.hasFlashlightBeam),

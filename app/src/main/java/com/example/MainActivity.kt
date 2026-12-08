@@ -9,6 +9,7 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
@@ -32,6 +33,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.example.ui.theme.MyApplicationTheme
+import java.io.File
 import java.io.IOException
 
 class MainActivity : ComponentActivity() {
@@ -41,6 +43,7 @@ class MainActivity : ComponentActivity() {
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+    ensureWebViewCacheDirectories(this)
     enableEdgeToEdge()
 
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -88,8 +91,13 @@ class MainActivity : ComponentActivity() {
   }
 
   override fun onDestroy() {
-    gameWebView?.destroy()
+    val webView = gameWebView
     gameWebView = null
+    if (webView != null) {
+      (webView.parent as? ViewGroup)?.removeView(webView)
+      webView.stopLoading()
+      webView.destroy()
+    }
     super.onDestroy()
   }
 
@@ -170,6 +178,7 @@ fun GameWebViewScreen(
     AndroidView(
       modifier = Modifier.fillMaxSize(),
       factory = { context ->
+        ensureWebViewCacheDirectories(context)
         WebView(context).apply {
           setBackgroundColor(Color.BLACK)
           overScrollMode = View.OVER_SCROLL_NEVER
@@ -187,7 +196,7 @@ fun GameWebViewScreen(
             setSupportZoom(false)
             builtInZoomControls = false
             displayZoomControls = false
-            cacheMode = WebSettings.LOAD_NO_CACHE
+            cacheMode = WebSettings.LOAD_DEFAULT
           }
 
           addJavascriptInterface(bridge, "AndroidBridge")
@@ -249,5 +258,36 @@ private fun guessMimeType(path: String): String {
     path.endsWith(".mp3", ignoreCase = true) -> "audio/mpeg"
     path.endsWith(".ogg", ignoreCase = true) -> "audio/ogg"
     else -> "application/octet-stream"
+  }
+}
+
+private fun ensureWebViewCacheDirectories(context: Context) {
+  try {
+    val cacheRoot = context.cacheDir ?: return
+    if (!cacheRoot.exists()) {
+      cacheRoot.mkdirs()
+    }
+    val cacheTargets = listOf(
+      File(cacheRoot, "WebView/Default/HTTP Cache/Cache_Data"),
+      File(cacheRoot, "WebView/Default/HTTP Cache/Code Cache/js"),
+      File(cacheRoot, "WebView/Default/HTTP Cache/Code Cache/wasm"),
+    )
+    for (target in cacheTargets) {
+      val chain = mutableListOf<File>()
+      var cur: File? = target
+      while (cur != null && cur != cacheRoot) {
+        chain.add(cur)
+        cur = cur.parentFile
+      }
+      for (node in chain.asReversed()) {
+        if (node.exists() && !node.isDirectory) {
+          node.delete()
+        }
+      }
+      if (!target.exists()) {
+        target.mkdirs()
+      }
+    }
+  } catch (_: SecurityException) {
   }
 }

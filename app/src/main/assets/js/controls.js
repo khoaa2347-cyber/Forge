@@ -75,6 +75,7 @@ export class FPSController {
     this.hpSaveTimer = 0;
     this.stamina = 200;
     this.maxStamina = 200;
+    this.totalSprintStaminaSpent = 0;
     this.staminaExhausted = false;
     this.jumpStaminaToastCooldown = 0;
     this.oxygenRemaining = gameState.getMaxOxygenSec();
@@ -296,6 +297,7 @@ export class FPSController {
       hasFlashlightBeam,
       isCrouching: Boolean(this.isCrouching),
       staminaRatio: this.stamina / Math.max(1, this.maxStamina),
+      sprintStaminaSpent: this.totalSprintStaminaSpent,
       playerSprinting: Boolean(this.isActuallySprinting),
       camPos: this.camera.position,
       dir,
@@ -1941,7 +1943,9 @@ export class FPSController {
     this.isActuallySprinting = isActuallySprinting;
 
     if (isActuallySprinting) {
-      this.stamina = Math.max(0, this.stamina - 15 * dt);
+      const prevStamina = this.stamina;
+      this.stamina = Math.max(0, prevStamina - 15 * dt);
+      this.totalSprintStaminaSpent += prevStamina - this.stamina;
       if (this.stamina <= 0) {
         this.staminaExhausted = true;
         if (this.sprinting) this.setSprinting(false);
