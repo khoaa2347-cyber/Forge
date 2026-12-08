@@ -140,8 +140,29 @@ body {
   pointer-events: auto;
 }
 
-#top-hud > .hud-group:first-child {
-  max-width: calc(100% - 210px);
+#top-hud > .hud-group.hud-top-bar {
+  max-width: calc(100% - 196px);
+  flex-wrap: nowrap;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: rgba(10, 8, 6, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+#top-hud > .hud-group.hud-top-bar::-webkit-scrollbar {
+  display: none;
+}
+
+.hud-bar-sep {
+  color: rgba(229, 224, 216, 0.34);
+  font-size: 9px;
+  line-height: 1;
+  flex-shrink: 0;
 }
 
 #top-hud > .hud-group:last-child {
@@ -151,21 +172,33 @@ body {
 }
 
 .hud-pill {
-  background:
-    radial-gradient(circle at 5px 5px, var(--brass-bright) 1.2px, transparent 1.8px),
-    radial-gradient(circle at calc(100% - 5px) 5px, var(--brass-bright) 1.2px, transparent 1.8px),
-    linear-gradient(180deg, rgba(43, 29, 20, 0.92), rgba(20, 14, 10, 0.95));
-  border: 1.5px solid var(--brass);
+  background: linear-gradient(180deg, rgba(43, 29, 20, 0.85), rgba(20, 14, 10, 0.9));
+  border: 1px solid var(--brass);
   border-radius: 5px;
-  padding: 3px 8px;
-  font-size: 11px;
+  padding: 2px 7px;
+  font-size: 10px;
   font-weight: 700;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
   white-space: nowrap;
-  box-shadow: 0 2px 0 rgba(8, 5, 3, 0.9), 0 4px 10px rgba(0, 0, 0, 0.55);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
   text-shadow: 0 1px 2px #000;
+}
+
+.hud-top-bar .hud-pill {
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  padding: 0;
+  box-shadow: none;
+  font-size: 9px;
+  gap: 3px;
+}
+
+.hud-top-bar .hud-pill .ui-ico {
+  width: 11px;
+  height: 11px;
 }
 
 .hud-pill.gold {
@@ -175,34 +208,22 @@ body {
 
 .hud-pill.debt {
   color: #fca5a5;
-  border-color: rgba(185, 28, 28, 0.8);
-  background:
-    radial-gradient(circle at 6px 6px, #b91c1c 1.5px, transparent 2px),
-    linear-gradient(180deg, rgba(45, 16, 14, 0.94), rgba(22, 9, 8, 0.96));
   font-family: 'Courier Prime', monospace;
 }
 
 .hud-pill.time-pill {
   color: #fde68a;
-  border-color: rgba(217, 119, 6, 0.82);
-  background:
-    radial-gradient(circle at 6px 6px, #f59e0b 1.5px, transparent 2px),
-    linear-gradient(180deg, rgba(52, 34, 14, 0.94), rgba(24, 15, 7, 0.96));
   font-family: 'Courier Prime', monospace;
-  gap: 5px;
+  gap: 3px;
 }
 
 .hud-pill.time-pill.is-night {
   color: #c7d2fe;
-  border-color: rgba(99, 102, 241, 0.85);
-  background:
-    radial-gradient(circle at 6px 6px, #818cf8 1.5px, transparent 2px),
-    linear-gradient(180deg, rgba(20, 24, 52, 0.95), rgba(10, 12, 28, 0.97));
 }
 
-.hud-pill.time-pill.urgent {
-  border-color: #ef4444;
-  box-shadow: 0 3px 0 rgba(8, 5, 3, 0.9), 0 0 14px rgba(239, 68, 68, 0.55);
+.hud-pill.time-pill.urgent #hud-deadline-text {
+  color: #f87171;
+  text-shadow: 0 0 8px rgba(239, 68, 68, 0.75);
 }
 
 .hud-pill.time-pill.special-open #hud-day-text {
@@ -210,7 +231,7 @@ body {
 }
 
 .hud-time-sep {
-  opacity: 0.55;
+  opacity: 0.45;
 }
 
 #hud-deadline-text {
@@ -220,26 +241,27 @@ body {
 
 .hud-pill.zone {
   color: #d6efc7;
-  border-color: rgba(101, 163, 13, 0.62);
 }
 
-.hud-pill.seed {
-  color: #c7d2c0;
-  border-color: rgba(132, 146, 128, 0.55);
+#hud-seed {
+  color: #cbd5e1;
+  opacity: 0.85;
   font-family: 'Courier Prime', monospace;
-  font-size: 11px;
+  font-size: 9px;
 }
 
-.hud-pill.mp-pill {
-  border-color: rgba(56, 189, 248, 0.65);
+.hud-top-bar .hud-pill.mp-pill {
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid rgba(56, 189, 248, 0.45);
   color: #bae6fd;
-  background: linear-gradient(180deg, rgba(22, 42, 54, 0.94), rgba(11, 22, 30, 0.96));
+  background: rgba(16, 36, 48, 0.62);
   cursor: pointer;
 }
 
 .hud-pill.tool-pill {
   border-color: var(--iron-edge);
-  background: linear-gradient(180deg, rgba(58, 61, 66, 0.92), rgba(27, 29, 32, 0.95));
+  background: linear-gradient(180deg, rgba(58, 61, 66, 0.86), rgba(27, 29, 32, 0.9));
   color: #f4ece0;
 }
 
@@ -381,17 +403,17 @@ body {
 }
 
 /* ============================================================================
-   CURVED VITALS GAUGE (Health + Stamina Silhouette Widget)
+   CURVED VITALS GAUGE (Compact Top-Left Health + Stamina Silhouette Widget)
    ============================================================================ */
 #vitals-gauge {
   position: fixed;
-  top: max(58px, calc(env(safe-area-inset-top) + 52px));
+  top: max(30px, calc(env(safe-area-inset-top) + 27px));
   left: max(8px, env(safe-area-inset-left));
-  width: 92px;
-  height: 92px;
+  width: 64px;
+  height: 64px;
   z-index: 19;
   pointer-events: none;
-  filter: drop-shadow(0 3px 6px rgba(0, 0, 0, 0.85));
+  filter: drop-shadow(0 2px 5px rgba(0, 0, 0, 0.85));
 }
 
 .vitals-svg {
@@ -460,14 +482,14 @@ body {
 
 .vitals-readout {
   position: absolute;
-  right: 2px;
-  bottom: 2px;
-  padding: 1px 6px;
-  border-radius: 4px;
-  background: rgba(15, 11, 8, 0.86);
-  border: 1px solid rgba(255, 94, 26, 0.65);
+  right: 0;
+  bottom: 0;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: rgba(12, 9, 7, 0.72);
+  border: 1px solid rgba(255, 94, 26, 0.45);
   font-family: 'Courier Prime', monospace;
-  font-size: 11px;
+  font-size: 9px;
   font-weight: 800;
   color: #fdba74;
   line-height: 1.2;
@@ -477,9 +499,9 @@ body {
 }
 
 .vitals-readout small {
-  font-size: 8px;
+  font-size: 7px;
   color: #e5e0d8;
-  opacity: 0.75;
+  opacity: 0.72;
 }
 
 #vitals-gauge.hp-low .vitals-arc-fill.hp-fill {
@@ -511,40 +533,46 @@ body {
 }
 
 /* ============================================================================
-   SURVIVAL GAUGES — Tactile Brass Pressure Tube (O2) & Amber Lantern Flask
+   COMPACT SURVIVAL CLUSTER — Slim Borderless Progress Bars Beside Vitals
    ============================================================================ */
 #survival-hud {
   position: fixed;
-  top: max(74px, calc(env(safe-area-inset-top) + 68px));
-  left: max(106px, calc(env(safe-area-inset-left) + 98px));
+  top: max(35px, calc(env(safe-area-inset-top) + 32px));
+  left: max(76px, calc(env(safe-area-inset-left) + 68px));
   z-index: 19;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   justify-content: flex-start;
-  gap: 5px;
+  gap: 3px;
   flex-wrap: nowrap;
   pointer-events: none;
-  max-width: 240px;
+  max-width: 210px;
 }
 
 .surv-pill {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 3px 8px;
-  border-radius: 5px;
-  background: linear-gradient(180deg, rgba(35, 29, 25, 0.92), rgba(16, 13, 11, 0.95));
-  border: 1.5px solid var(--iron-edge);
-  font-size: 10px;
+  padding: 1px 3px;
+  border-radius: 3px;
+  background: transparent;
+  border: none;
+  font-size: 9.5px;
   font-weight: 800;
   color: #e5e0d8;
   white-space: nowrap;
-  box-shadow: 0 2px 0 rgba(8, 5, 3, 0.9), 0 4px 10px rgba(0, 0, 0, 0.5);
+  box-shadow: none;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.95);
+}
+
+.surv-pill .ui-ico {
+  width: 12px;
+  height: 12px;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.9));
 }
 
 .surv-pill.oxygen {
-  border-color: #7d6431;
   color: #d6eef8;
 }
 
@@ -553,7 +581,6 @@ body {
 }
 
 .surv-pill.oxygen.low {
-  border-color: #dc2626;
   color: #fecaca;
   animation: oxyWarnPulse 0.65s infinite alternate;
 }
@@ -564,15 +591,14 @@ body {
 
 @keyframes oxyWarnPulse {
   from {
-    box-shadow: 0 2px 0 #1f0505, 0 0 8px rgba(139, 0, 0, 0.65);
+    filter: drop-shadow(0 0 3px rgba(220, 38, 38, 0.4));
   }
   to {
-    box-shadow: 0 2px 0 #1f0505, 0 0 18px rgba(220, 38, 38, 0.95);
+    filter: drop-shadow(0 0 8px rgba(220, 38, 38, 0.95));
   }
 }
 
 .surv-pill.lantern {
-  border-color: var(--brass);
   color: #fde68a;
 }
 
@@ -581,10 +607,12 @@ body {
 }
 
 .surv-pill.burn {
-  border-color: #ef4444;
-  background: linear-gradient(180deg, rgba(127, 29, 29, 0.92), rgba(55, 10, 10, 0.95));
+  padding: 2px 6px;
+  border-radius: 4px;
+  border: 1px solid rgba(239, 68, 68, 0.78);
+  background: rgba(127, 29, 29, 0.76);
   color: #fed7aa;
-  box-shadow: 0 2px 0 #260606, 0 0 14px rgba(255, 94, 26, 0.72);
+  box-shadow: 0 0 10px rgba(255, 94, 26, 0.55);
   animation: oxyAlarm 0.55s infinite alternate;
 }
 
@@ -592,41 +620,32 @@ body {
   color: #ff6b1a;
 }
 
-/* Pressure-Tube Gauge Track with Brass Endcaps */
+/* Slim Minimal Progress Track */
 .oxy-bar-wrap {
   position: relative;
-  width: 52px;
+  width: 86px;
   height: 8px;
-  border-radius: 3px;
-  background: #0d1014;
-  border: 1px solid #6b5324;
-  box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.9);
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.52);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.7);
   overflow: hidden;
 }
 
 .oxy-bar-wrap::before,
 .oxy-bar-wrap::after {
-  content: '';
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  width: 2px;
-  background: var(--brass-bright);
-  z-index: 2;
+  display: none;
 }
-.oxy-bar-wrap::before { left: 0; }
-.oxy-bar-wrap::after { right: 0; }
 
 .oxy-bar-wrap.lantern-wrap {
-  width: 48px;
-  border-color: #8b5e14;
+  width: 86px;
+  border-color: rgba(251, 191, 36, 0.25);
   border-radius: 999px;
 }
 
 .oxy-bar-fill {
   height: 100%;
   background: linear-gradient(90deg, #0284c7, #38bdf8, #34d399);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);
   transition: width 0.2s;
 }
 
@@ -639,14 +658,21 @@ body {
 }
 
 .surv-pill.flashlight {
-  border-color: #38bdf8;
+  position: relative;
   color: #e0f2fe;
   pointer-events: auto;
   cursor: pointer;
-  min-height: 44px;
-  padding: 4px 8px;
+  min-height: 20px;
+  padding: 2px 3px;
   touch-action: manipulation;
   user-select: none;
+}
+
+/* Invisible 44px touch expansion so visual stays slim while thumb-tap stays effortless */
+.surv-pill.flashlight::after {
+  content: '';
+  position: absolute;
+  inset: -12px -8px;
 }
 
 .surv-pill.flashlight .ui-ico {
@@ -654,7 +680,6 @@ body {
 }
 
 .surv-pill.flashlight.off {
-  border-color: #475569;
   color: #94a3b8;
 }
 
@@ -663,14 +688,9 @@ body {
 }
 
 .oxy-bar-wrap.flashlight-wrap {
-  width: 50px;
-  border-color: #0284c7;
+  width: 86px;
+  border-color: rgba(56, 189, 248, 0.25);
   border-radius: 999px;
-}
-
-.oxy-bar-wrap.flashlight-wrap::before,
-.oxy-bar-wrap.flashlight-wrap::after {
-  display: none;
 }
 
 .oxy-bar-fill.flashlight-fill {
@@ -682,12 +702,17 @@ body {
 }
 
 .surv-pill.compass {
-  border-color: #d97706;
-  color: #fef3c7;
+  padding: 1px 2px;
+  margin-top: 1px;
+  font-size: 9.5px;
+  color: #fde68a;
+  opacity: 0.92;
 }
 
 .surv-pill.compass .ui-ico {
   color: #fbbf24;
+  width: 11px;
+  height: 11px;
 }
 
 #oxy-text,
@@ -695,6 +720,7 @@ body {
 #flashlight-text,
 #compass-text {
   font-family: 'Courier Prime', monospace;
+  font-size: 9.5px;
 }
 
 /* ============================================================================
@@ -3970,9 +3996,18 @@ body.in-main-menu #target-hud {
    RESPONSIVE BREAKPOINTS (No vh units!)
    ============================================================================ */
 @media (max-height: 440px) {
-  .hud-pill {
+  #top-hud > .hud-group.hud-top-bar {
+    max-width: calc(100% - 178px);
     padding: 2px 7px;
-    font-size: 10px;
+    gap: 4px;
+  }
+  .hud-pill {
+    padding: 2px 6px;
+    font-size: 9.5px;
+  }
+  .hud-top-bar .hud-pill {
+    padding: 0;
+    font-size: 8.5px;
   }
   .hud-btn {
     min-height: 44px;
@@ -3987,14 +4022,20 @@ body.in-main-menu #target-hud {
     padding: 0;
   }
   #vitals-gauge {
-    top: max(70px, calc(env(safe-area-inset-top) + 64px));
-    width: 80px;
-    height: 80px;
+    top: max(28px, calc(env(safe-area-inset-top) + 25px));
+    width: 58px;
+    height: 58px;
   }
   #survival-hud {
-    top: max(70px, calc(env(safe-area-inset-top) + 64px));
-    left: max(94px, calc(env(safe-area-inset-left) + 86px));
-    max-width: 225px;
+    top: max(31px, calc(env(safe-area-inset-top) + 28px));
+    left: max(70px, calc(env(safe-area-inset-left) + 64px));
+    max-width: 195px;
+  }
+  .oxy-bar-wrap,
+  .oxy-bar-wrap.lantern-wrap,
+  .oxy-bar-wrap.flashlight-wrap {
+    width: 78px;
+    height: 8px;
   }
   .test-panel-fab {
     top: max(96px, calc(env(safe-area-inset-top) + 92px));
@@ -4249,59 +4290,60 @@ body.cutscene-active .bodycam-overlay {
 
 .bodycam-corner {
   position: absolute;
-  width: 18px;
-  height: 18px;
-  border-color: rgba(229, 224, 216, 0.26);
+  width: 14px;
+  height: 14px;
+  border-color: rgba(229, 224, 216, 0.16);
   border-style: solid;
 }
 
 .bodycam-corner.tl {
-  top: max(10px, env(safe-area-inset-top));
-  left: max(10px, env(safe-area-inset-left));
-  border-width: 2px 0 0 2px;
+  top: max(8px, env(safe-area-inset-top));
+  left: max(8px, env(safe-area-inset-left));
+  border-width: 1.5px 0 0 1.5px;
 }
 
 .bodycam-corner.tr {
-  top: max(10px, env(safe-area-inset-top));
-  right: max(10px, env(safe-area-inset-right));
-  border-width: 2px 2px 0 0;
+  top: max(8px, env(safe-area-inset-top));
+  right: max(8px, env(safe-area-inset-right));
+  border-width: 1.5px 1.5px 0 0;
 }
 
 .bodycam-corner.bl {
-  bottom: max(10px, env(safe-area-inset-bottom));
-  left: max(10px, env(safe-area-inset-left));
-  border-width: 0 0 2px 2px;
+  bottom: max(8px, env(safe-area-inset-bottom));
+  left: max(8px, env(safe-area-inset-left));
+  border-width: 0 0 1.5px 1.5px;
 }
 
 .bodycam-corner.br {
-  bottom: max(10px, env(safe-area-inset-bottom));
-  right: max(10px, env(safe-area-inset-right));
-  border-width: 0 2px 2px 0;
+  bottom: max(8px, env(safe-area-inset-bottom));
+  right: max(8px, env(safe-area-inset-right));
+  border-width: 0 1.5px 1.5px 0;
 }
 
 .bodycam-tag {
   position: absolute;
-  left: max(20px, calc(env(safe-area-inset-left) + 14px));
-  bottom: max(14px, calc(env(safe-area-inset-bottom) + 10px));
+  left: max(8px, env(safe-area-inset-left));
+  bottom: max(4px, env(safe-area-inset-bottom));
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 2px 7px;
-  border-radius: 4px;
-  background: rgba(14, 11, 9, 0.42);
-  border: 1px solid rgba(229, 224, 216, 0.16);
+  gap: 4px;
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: rgba(10, 8, 6, 0.25);
+  border: none;
   font-family: 'Courier Prime', monospace;
-  font-size: 10px;
-  letter-spacing: 0.08em;
-  color: rgba(229, 224, 216, 0.64);
+  font-size: 8px;
+  letter-spacing: 0.06em;
+  color: rgba(229, 224, 216, 0.34);
+  opacity: 0.55;
 }
 
 .bodycam-tag .rec-dot {
-  width: 6px;
-  height: 6px;
+  width: 4px;
+  height: 4px;
   border-radius: 50%;
-  background: #ef4444;
-  box-shadow: 0 0 6px rgba(239, 68, 68, 0.85);
+  background: rgba(239, 68, 68, 0.7);
+  box-shadow: 0 0 4px rgba(239, 68, 68, 0.55);
   animation: bodycamPulse 1.4s ease-in-out infinite;
 }
 

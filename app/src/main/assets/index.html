@@ -14,19 +14,19 @@
 
   <!-- Top HUD -->
   <header id="top-hud">
-    <div class="hud-group">
+    <div class="hud-group hud-top-bar">
       <div class="hud-pill gold"><span class="svg-slot" data-ico="gold"></span><span id="hud-gold">150 G</span></div>
-      <div class="hud-pill debt"><span class="svg-slot" data-ico="debt"></span><span id="hud-debt">Nợ: 10,000 G</span></div>
+      <span class="hud-bar-sep" aria-hidden="true">|</span>
+      <div class="hud-pill debt"><span class="svg-slot" data-ico="debt"></span><span id="hud-debt">Nợ: 10,000 G</span><span class="hud-time-sep">/</span><span id="hud-deadline-text">Hạn N3</span></div>
+      <span class="hud-bar-sep" aria-hidden="true">|</span>
       <div class="hud-pill time-pill" id="hud-time-pill">
         <span id="hud-time-icon" class="svg-slot" data-ico="sun"></span>
-        <span id="hud-day-text">Ngày 1</span>
+        <span id="hud-day-text">N1</span>
         <span class="hud-time-sep">•</span>
         <span id="hud-clock-text">06:00 (10:00)</span>
-        <span class="hud-time-sep">•</span>
-        <span id="hud-deadline-text">Hạn: Ngày 3</span>
       </div>
-      <div class="hud-pill zone"><span id="hud-zone"><span class="svg-slot" data-ico="flame"></span> Xưởng Rèn</span></div>
-      <div class="hud-pill seed"><span class="svg-slot" data-ico="seed"></span><span id="hud-seed">#000000</span></div>
+      <span class="hud-bar-sep" aria-hidden="true">|</span>
+      <div class="hud-pill zone"><span id="hud-zone"><span class="svg-slot" data-ico="flame"></span> Xưởng Rèn</span><span class="hud-time-sep">•</span><span id="hud-seed">#000000</span></div>
       <button class="hud-pill mp-pill hidden" id="hud-mp-badge" aria-label="Trạng thái chơi mạng">
         <span class="svg-slot" data-ico="globe"></span><span id="hud-mp-text">Phòng: 1</span>
       </button>
@@ -71,14 +71,14 @@
     </div>
   </div>
 
-  <!-- Survival & Left-Hand HUD (Oxygen Pressure Gauge + Oil Lantern Vessel) -->
+  <!-- Compact Left-Side Survival & Held-Item Gauges -->
   <div id="survival-hud" class="hidden">
-    <div class="surv-pill oxygen" id="oxy-pill">
+    <div class="surv-pill oxygen hidden" id="oxy-pill">
       <span id="oxy-icon" class="svg-slot" data-ico="oxygen"></span>
       <div class="oxy-bar-wrap">
         <div class="oxy-bar-fill" id="oxy-bar-fill" style="width:100%"></div>
       </div>
-      <span id="oxy-text">Không khí sạch</span>
+      <span id="oxy-text">100%</span>
     </div>
     <div class="surv-pill lantern hidden" id="lantern-pill">
       <span class="svg-slot" data-ico="lantern"></span>
@@ -92,7 +92,7 @@
       <div class="oxy-bar-wrap flashlight-wrap">
         <div class="oxy-bar-fill flashlight-fill" id="flashlight-bar-fill" style="width:100%"></div>
       </div>
-      <span id="flashlight-text">115/115 • BẬT</span>
+      <span id="flashlight-text">115 • BẬT</span>
     </button>
     <div class="surv-pill compass hidden" id="compass-pill">
       <span class="svg-slot" data-ico="compass"></span>

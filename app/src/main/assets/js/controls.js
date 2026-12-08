@@ -295,6 +295,8 @@ export class FPSController {
       hasGlowstickLight: Boolean(hasGlowstick),
       hasFlashlightBeam,
       isCrouching: Boolean(this.isCrouching),
+      staminaRatio: this.stamina / Math.max(1, this.maxStamina),
+      playerSprinting: Boolean(this.isActuallySprinting),
       camPos: this.camera.position,
       dir,
       finisherEntity: this.finisherState?.screamerEntity || null,
@@ -753,6 +755,8 @@ export class FPSController {
     this.joyInput.y = 0;
     this.joyTouchId = null;
     this.lookTouchId = null;
+    this.flashlightCrankHeld = false;
+    this.flashlightCrankTimer = 0;
     this.keys = {};
   }
 
@@ -762,6 +766,8 @@ export class FPSController {
     this.joyInput.y = 0;
     this.joyTouchId = null;
     this.lookTouchId = null;
+    this.flashlightCrankHeld = false;
+    this.flashlightCrankTimer = 0;
     this.keys = {};
   }
 
@@ -790,6 +796,8 @@ export class FPSController {
     this.joyInput.y = 0;
     this.joyTouchId = null;
     this.lookTouchId = null;
+    this.flashlightCrankHeld = false;
+    this.flashlightCrankTimer = 0;
     this.keys = {};
   }
 
@@ -797,6 +805,8 @@ export class FPSController {
     this.elevatorRiding = Boolean(riding);
     if (riding) {
       this.pulleySoundTimer = 0.18;
+      this.flashlightCrankHeld = false;
+      this.flashlightCrankTimer = 0;
       if (this.medkitState.active) {
         this.cancelMedkitUse(false);
       }
@@ -1151,6 +1161,8 @@ export class FPSController {
 
   swapLeftHand() {
     if (this.medkitState.active || this.bandageState.active) return gameState.state.exploration.leftHandItem;
+    this.flashlightCrankHeld = false;
+    this.flashlightCrankTimer = 0;
     const next = gameState.cycleLeftHandItem();
     this.refreshViewmodel();
     this.refreshLeftHandViewmodel();
@@ -1370,6 +1382,8 @@ export class FPSController {
       } else if (e.code === 'Digit1' || e.code === 'Digit2' || e.code === 'Digit3' || e.code === 'Digit4') {
         if (this.medkitState.active) this.cancelMedkitUse(true);
         if (this.bandageState.active) this.cancelBandageUse(true);
+        this.flashlightCrankHeld = false;
+        this.flashlightCrankTimer = 0;
         const slotIdx = Number(e.code.slice(-1)) - 1;
         gameState.selectHotbarSlot(slotIdx);
         sound.playUiSelect();
@@ -1379,6 +1393,8 @@ export class FPSController {
       } else if (e.code === 'KeyQ') {
         if (this.medkitState.active) this.cancelMedkitUse(true);
         if (this.bandageState.active) this.cancelBandageUse(true);
+        this.flashlightCrankHeld = false;
+        this.flashlightCrankTimer = 0;
         gameState.cycleHotbarSlot(1);
         sound.playUiSelect();
         this.refreshViewmodel();
@@ -1410,6 +1426,8 @@ export class FPSController {
         if (Math.abs(e.deltaY) < 4) return;
         if (this.medkitState.active) this.cancelMedkitUse(true);
         if (this.bandageState.active) this.cancelBandageUse(true);
+        this.flashlightCrankHeld = false;
+        this.flashlightCrankTimer = 0;
         gameState.cycleHotbarSlot(e.deltaY > 0 ? 1 : -1);
         sound.playUiSelect();
         this.refreshViewmodel();
@@ -2313,8 +2331,13 @@ export class FPSController {
     const maxFlashEnergy = EXPLORATION_SHOP.FLASHLIGHT_MAX_ENERGY || 115;
     const flashDrainRate = maxFlashEnergy / (EXPLORATION_SHOP.FLASHLIGHT_DURATION_SEC || 12);
     const flashCrankRate = EXPLORATION_SHOP.FLASHLIGHT_CRANK_RATE || 25;
+    if (!this.isFlashlightCrankPrimary() || this._isInputBlocked() || this.elevatorRiding) {
+      this.flashlightCrankHeld = false;
+      this.flashlightCrankTimer = 0;
+    }
     const isCrankingFlashlight =
       holdingFlashlight &&
+      this.isFlashlightCrankPrimary() &&
       !this._isInputBlocked() &&
       !this.elevatorRiding &&
       (this.flashlightCrankHeld || this.flashlightCrankTimer > 0 || Boolean(this.keys['KeyG']));
@@ -2347,6 +2370,7 @@ export class FPSController {
             ex.flashlightOn = false;
             sound.playFlashlightClick();
             gameState.save();
+            this.callbacks.onToolChanged?.();
             this.callbacks.onToast?.(`${svgIcon('flashlight')} Đèn Pin Quay Tay đã hết năng lượng! Giữ nút Dùng Đồ để quay sạc.`, '#F59E0B');
           }
         } else if (isCrankingFlashlight) {

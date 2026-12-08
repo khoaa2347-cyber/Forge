@@ -2579,6 +2579,8 @@ export class GameWorld {
       mesh = createConsumableMesh(spec.consumableId);
       const names = {
         lantern: 'Đèn Dầu',
+        flashlight: 'Đèn Pin Quay Tay',
+        compass: 'La Bàn Thợ Mỏ',
         glowstick: 'Gậy Phát Sáng',
         oil_bottle: 'Chai Dầu Lửa',
         medkit: 'Bộ Sơ Cứu',
@@ -3358,6 +3360,8 @@ export class GameWorld {
           ignorePlayer: Boolean(lightContext?.ignoreScreamer),
           playerInvulnerable: Boolean(lightContext?.playerInvulnerable),
           isCrouching: Boolean(lightContext?.isCrouching),
+          staminaRatio: typeof lightContext?.staminaRatio === 'number' ? lightContext.staminaRatio : 1,
+          playerSprinting: Boolean(lightContext?.playerSprinting),
           hasLanternLight: Boolean(lightContext?.hasLanternLight),
           hasFlashlightBeam: Boolean(lightContext?.hasFlashlightBeam),
           hasGlowstickLight: Boolean(lightContext?.hasGlowstickLight),

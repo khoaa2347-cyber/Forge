@@ -1441,13 +1441,13 @@ export function createCrankFlashlightMesh() {
     roughness: 0.1,
     metalness: 0.15,
     emissive: '#7DD3FC',
-    emissiveIntensity: 1.9,
+    emissiveIntensity: 0.08,
   });
   const energyMat = flatMat('#38BDF8', {
     roughness: 0.2,
     metalness: 0.2,
     emissive: '#0EA5E9',
-    emissiveIntensity: 1.1,
+    emissiveIntensity: 0.85,
   });
 
   // Main barrel along +Z
@@ -1492,20 +1492,21 @@ export function createCrankFlashlightMesh() {
   g.add(crankPivot);
   g.userData.crankPivot = crankPivot;
 
-  // Translucent forward light beam cone along +Z (wider outdoor spotlight visual)
-  const coneGeo = new THREE.ConeGeometry(0.92, 4.0, 16, 1, true);
-  coneGeo.translate(0, -2.0, 0);
-  coneGeo.rotateX(Math.PI / 2);
+  // Translucent forward light beam cone along +Z (rotateX(-PI/2) aims apex at lens, base forward +Z)
+  const coneGeo = new THREE.ConeGeometry(0.56, 3.0, 16, 1, true);
+  coneGeo.translate(0, -1.5, 0);
+  coneGeo.rotateX(-Math.PI / 2);
   const coneMat = new THREE.MeshBasicMaterial({
     color: '#BAE6FD',
     transparent: true,
-    opacity: 0.11,
+    opacity: 0.065,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
     side: THREE.DoubleSide,
   });
   const beamCone = new THREE.Mesh(coneGeo, coneMat);
   beamCone.position.z = 0.158;
+  beamCone.visible = false;
   beamCone.userData.isFlashlightBeamCone = true;
   g.add(beamCone);
 

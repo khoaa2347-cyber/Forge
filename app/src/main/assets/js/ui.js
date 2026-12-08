@@ -296,13 +296,13 @@ export class GameUI {
     this.timePill.classList.toggle('special-open', Boolean(info.specialOpen));
 
     if (this.dayText) {
-      this.dayText.textContent = info.specialOpen ? `Ngày ${info.dayNumber} (ĐB)` : `Ngày ${info.dayNumber}`;
+      this.dayText.textContent = info.specialOpen ? `N${info.dayNumber}(ĐB)` : `N${info.dayNumber}`;
     }
     if (this.clockText) {
       this.clockText.textContent = `${info.clockText} (${info.countdownText})`;
     }
     if (this.deadlineText) {
-      this.deadlineText.textContent = debtRem > 0 ? `Hạn: N${info.debtDeadlineDay}` : 'Đủ nợ';
+      this.deadlineText.textContent = debtRem > 0 ? `Hạn N${info.debtDeadlineDay}` : 'Đủ nợ';
     }
   }
 
@@ -563,6 +563,8 @@ export class GameUI {
     this.hotbarSlots.forEach((slotBtn) => {
       this._bindActionTap(slotBtn, () => {
         const idx = Number(slotBtn.dataset.slot);
+        this.controller.setFlashlightCrankHeld(false);
+        this.controller.flashlightCrankTimer = 0;
         gameState.selectHotbarSlot(idx);
         this.controller.refreshViewmodel();
         this.controller.refreshLeftHandViewmodel();
@@ -734,8 +736,8 @@ export class GameUI {
   refreshHUD() {
     const st = gameState.state;
     const ms = gameState.getCurrentDebtMilestone();
-    if (this.goldEl) this.goldEl.textContent = `${st.gold.toLocaleString()} G`;
-    if (this.debtEl) this.debtEl.textContent = `Nợ: ${st.debtRemaining.toLocaleString()} / ${ms.amount.toLocaleString()} G`;
+    if (this.goldEl) this.goldEl.textContent = `${st.gold.toLocaleString()}G`;
+    if (this.debtEl) this.debtEl.textContent = `Nợ: ${st.debtRemaining.toLocaleString()}/${ms.amount.toLocaleString()}G`;
     if (this.seedEl) this.seedEl.textContent = `#${st.worldSeed}`;
 
     const consLabels = {
@@ -817,47 +819,58 @@ export class GameUI {
     if (!this.survivalHud) return;
     const st = gameState.state;
     const ex = st.exploration || {};
-    const inMine = this.world.inMine;
+    const inMine = Boolean(this.world.inMine);
     const isBurning = (this.controller?.burnRemaining || 0) > 0.05;
-    const showHud = inMine || ex.hasLantern || ex.hasFlashlight || ex.hasCompass || (ex.glowsticks || 0) > 0 || isBurning;
+
+    const isHoldingLantern =
+      Boolean(ex.hasLantern) &&
+      ((ex.leftHandItem === 'lantern' && !gameState.isUniqueConsumableInHotbar('lantern')) ||
+        (st.heldTool === 'consumable' && st.heldConsumableId === 'lantern'));
+    const isHoldingFlashlight =
+      Boolean(ex.hasFlashlight) && Boolean(this.controller?.isFlashlightActiveInHands?.());
+
+    const showHud = inMine || isHoldingLantern || isHoldingFlashlight || isBurning;
     this.survivalHud.classList.toggle('hidden', !showHud);
     this.updateBurnHUD(this.controller?.burnRemaining || 0);
     if (!showHud) return;
 
-    const maxO2 = gameState.getMaxOxygenSec();
-    const curO2 = this.controller ? this.controller.oxygenRemaining : maxO2;
-    const needsO2 = inMine && (typeof this.world.activeTier === 'string' || Number(this.world.activeTier) >= 2);
-    const o2Pct = needsO2 ? Math.max(0, Math.min(100, (curO2 / maxO2) * 100)) : 100;
-    if (this.oxyBarFill) this.oxyBarFill.style.width = `${o2Pct.toFixed(1)}%`;
-    if (this.oxyText) {
-      this.oxyText.textContent = needsO2 ? `Oxy ${formatMmSs(curO2)}` : 'Không khí sạch';
-    }
     if (this.oxyPill) {
-      const isLow = needsO2 && (curO2 <= 20 || o2Pct <= 20);
-      this.oxyPill.classList.toggle('low', isLow);
+      this.oxyPill.classList.toggle('hidden', !inMine);
+      if (inMine) {
+        const maxO2 = gameState.getMaxOxygenSec();
+        const curO2 = this.controller ? this.controller.oxygenRemaining : maxO2;
+        const needsO2 = typeof this.world.activeTier === 'string' || Number(this.world.activeTier) >= 2;
+        const o2Pct = needsO2 ? Math.max(0, Math.min(100, (curO2 / maxO2) * 100)) : 100;
+        if (this.oxyBarFill) this.oxyBarFill.style.width = `${o2Pct.toFixed(1)}%`;
+        if (this.oxyText) {
+          this.oxyText.textContent = needsO2 ? formatMmSs(curO2) : '100%';
+        }
+        const isLow = needsO2 && (curO2 <= 20 || o2Pct <= 20);
+        this.oxyPill.classList.toggle('low', isLow);
+      }
     }
 
     if (this.lanternPill) {
-      this.lanternPill.classList.toggle('hidden', !ex.hasLantern);
-      if (ex.hasLantern) {
+      this.lanternPill.classList.toggle('hidden', !isHoldingLantern);
+      if (isHoldingLantern) {
         const fuelPct = Math.max(0, Math.min(100, (ex.lanternFuelSec / EXPLORATION_SHOP.LANTERN_MAX_SEC) * 100));
         if (this.lanternBarFill) this.lanternBarFill.style.width = `${fuelPct.toFixed(1)}%`;
         if (this.lanternText) {
-          const lTxt = ex.lanternFuelSec > 0 ? formatMmSs(ex.lanternFuelSec) : 'Hết dầu!';
+          const lTxt = ex.lanternFuelSec > 0 ? formatMmSs(ex.lanternFuelSec) : '00:00';
           if (this.lanternText.textContent !== lTxt) this.lanternText.textContent = lTxt;
         }
       }
     }
 
     if (this.flashlightPill) {
-      this.flashlightPill.classList.toggle('hidden', !ex.hasFlashlight);
-      if (ex.hasFlashlight) {
+      this.flashlightPill.classList.toggle('hidden', !isHoldingFlashlight);
+      if (isHoldingFlashlight) {
         const maxE = EXPLORATION_SHOP.FLASHLIGHT_MAX_ENERGY || 115;
         const curE = Math.max(0, Math.min(maxE, Number(ex.flashlightEnergy) || 0));
         const flashPct = (curE / maxE) * 100;
         if (this.flashlightBarFill) this.flashlightBarFill.style.width = `${flashPct.toFixed(1)}%`;
         if (this.flashlightText) {
-          const fTxt = `${Math.round(curE)}/${maxE} • ${ex.flashlightOn ? 'BẬT' : 'TẮT'}`;
+          const fTxt = `${Math.round(curE)} • ${ex.flashlightOn ? 'BẬT' : 'TẮT'}`;
           if (this.flashlightText.textContent !== fTxt) this.flashlightText.textContent = fTxt;
         }
         this.flashlightPill.classList.toggle('off', !ex.flashlightOn);
@@ -866,8 +879,9 @@ export class GameUI {
     }
 
     if (this.compassPill) {
-      this.compassPill.classList.toggle('hidden', !ex.hasCompass);
-      if (ex.hasCompass && this.compassText) {
+      const showCompass = inMine && Boolean(ex.hasCompass);
+      this.compassPill.classList.toggle('hidden', !showCompass);
+      if (showCompass && this.compassText) {
         const info = this.controller?.getCompassBearingInfo?.() || { distMeters: 0, dirLabel: '--' };
         const cTxt = `Thang máy: ${Math.round(info.distMeters)}m • ${info.dirLabel}`;
         if (this.compassText.textContent !== cTxt) this.compassText.textContent = cTxt;
