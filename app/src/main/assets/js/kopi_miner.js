@@ -1637,14 +1637,14 @@ export function dampPose(currentPose, targetPose, lambda, dt) {
 export function createRagdollState(cause = 'burn', opts = {}) {
   const dirX = Number.isFinite(opts.knockX) ? opts.knockX : 0;
   const dirZ = Number.isFinite(opts.knockZ) ? opts.knockZ : 0;
-  const knockSpeed = Number.isFinite(opts.knockSpeed) ? opts.knockSpeed : (cause === 'screamer' ? 7.6 : 1.4);
+  const knockSpeed = Number.isFinite(opts.knockSpeed) ? opts.knockSpeed : (cause === 'screamer' ? 13.8 : 1.4);
   const fallSign = typeof opts.fallSign === 'number'
     ? opts.fallSign
     : (cause === 'screamer' || cause === 'screamer_finisher' ? -1 : (Math.random() < 0.65 ? -1 : 1));
   const sideSign = Math.random() < 0.5 ? -1 : 1;
 
   // Compute initial upward pop + backward fling velocity
-  const baseUp = cause === 'screamer' ? 3.2 : cause === 'screamer_finisher' ? 2.1 : 1.1;
+  const baseUp = cause === 'screamer' ? 4.25 : cause === 'screamer_finisher' ? 2.1 : 1.1;
 
   const targets = {
     pelvisPitch: fallSign * (Math.PI * 0.48 + (Math.random() - 0.5) * 0.08),
@@ -1734,21 +1734,30 @@ export function stepRagdollState(ragState, pose, dt, worldPos = null, world = nu
       : world.getGroundY(worldPos.x, worldPos.z);
     const curSpeed = Math.hypot(ragState.vx, ragState.vz);
     if (curSpeed > 0.015) {
-      const nextX = worldPos.x + ragState.vx * hDt;
-      const nextZ = worldPos.z + ragState.vz * hDt;
-      const resolved = world.resolveCollision(nextX, nextZ, 0.46, Math.max(curSurfaceY, worldPos.y));
-      if (Math.abs(resolved.x - nextX) > 0.008) {
-        ragState.vx *= -0.32;
-        ragState.vels.spinePitch = (ragState.vels.spinePitch || 0) + ragState.fallSign * 1.4;
+      const totalMove = curSpeed * hDt;
+      const subSteps = Math.max(1, Math.min(8, Math.ceil(totalMove / 0.18)));
+      const subDt = hDt / subSteps;
+      for (let s = 0; s < subSteps; s++) {
+        const subSurfaceY = world.getSurfaceGroundY
+          ? world.getSurfaceGroundY(worldPos.x, worldPos.z, worldPos.y + 0.35)
+          : world.getGroundY(worldPos.x, worldPos.z);
+        const nextX = worldPos.x + ragState.vx * subDt;
+        const nextZ = worldPos.z + ragState.vz * subDt;
+        const resolved = world.resolveCollision(nextX, nextZ, 0.46, Math.max(subSurfaceY, worldPos.y));
+        if (Math.abs(resolved.x - nextX) > 0.006) {
+          ragState.vx *= -0.32;
+          ragState.vels.spinePitch = (ragState.vels.spinePitch || 0) + ragState.fallSign * 1.1;
+        }
+        if (Math.abs(resolved.z - nextZ) > 0.006) {
+          ragState.vz *= -0.32;
+          ragState.vels.spinePitch = (ragState.vels.spinePitch || 0) + ragState.fallSign * 1.1;
+        }
+        worldPos.x = resolved.x;
+        worldPos.z = resolved.z;
       }
-      if (Math.abs(resolved.z - nextZ) > 0.008) {
-        ragState.vz *= -0.32;
-        ragState.vels.spinePitch = (ragState.vels.spinePitch || 0) + ragState.fallSign * 1.4;
-      }
-      worldPos.x = resolved.x;
-      worldPos.z = resolved.z;
 
-      const drag = Math.exp((ragState.isGrounded ? -7.4 : -1.6) * hDt);
+      const groundFriction = ragState.cause === 'screamer' ? -5.4 : -7.4;
+      const drag = Math.exp((ragState.isGrounded ? groundFriction : -1.45) * hDt);
       ragState.vx *= drag;
       ragState.vz *= drag;
       if (Math.hypot(ragState.vx, ragState.vz) < 0.04) {
@@ -1758,7 +1767,7 @@ export function stepRagdollState(ragState, pose, dt, worldPos = null, world = nu
     }
 
     // Continuous cave SDF pushout so limbs & pelvis never sink into rock walls
-    const wallPush = world.getCaveWallPushout?.(worldPos.x, worldPos.z, 0.44);
+    const wallPush = world.getCaveWallPushout?.(worldPos.x, worldPos.z, 0.48);
     if (wallPush) {
       worldPos.x += wallPush.nx * wallPush.pen;
       worldPos.z += wallPush.nz * wallPush.pen;
@@ -1770,7 +1779,7 @@ export function stepRagdollState(ragState, pose, dt, worldPos = null, world = nu
     }
 
     const groundY = world.getSurfaceGroundY
-      ? world.getSurfaceGroundY(worldPos.x, worldPos.z, worldPos.y + 0.35)
+      ? world.getSurfaceGroundY(worldPos.x, worldPos.z, worldPos.y + 0.45)
       : world.getGroundY(worldPos.x, worldPos.z);
     ragState.vy -= 18.0 * hDt;
     worldPos.y += ragState.vy * hDt;
@@ -1902,6 +1911,18 @@ export function stepRagdollState(ragState, pose, dt, worldPos = null, world = nu
       pose.thighRPitch = clamp(pose.thighRPitch - legRPen * 1.35, -1.25, 0.85);
       pose.kneeRPitch = clamp(pose.kneeRPitch + legRPen * 0.65, 0.05, 1.85);
       ragState.vels.thighRPitch = (ragState.vels.thighRPitch || 0) * 0.35;
+    }
+
+    const postPush = world.getCaveWallPushout?.(worldPos.x, worldPos.z, 0.46);
+    if (postPush) {
+      worldPos.x += postPush.nx * postPush.pen;
+      worldPos.z += postPush.nz * postPush.pen;
+    }
+    const postGroundY = world.getSurfaceGroundY
+      ? world.getSurfaceGroundY(worldPos.x, worldPos.z, worldPos.y + 0.45)
+      : world.getGroundY(worldPos.x, worldPos.z);
+    if (worldPos.y < postGroundY) {
+      worldPos.y = postGroundY;
     }
 
     rig.root.position.copy(worldPos);

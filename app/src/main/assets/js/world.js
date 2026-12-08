@@ -1953,6 +1953,102 @@ export class GameWorld {
     };
   }
 
+  clampThirdPersonCamera(anchorPos, camPos) {
+    if (!anchorPos || !camPos) return camPos;
+
+    // Outside mine (Workshop): keep XZ out of walls and Y safely above floor / below roof
+    if (!this.inMine || camPos.z < ORIGIN_Z - 0.1) {
+      const cl = this.resolveCollision(camPos.x, camPos.z, 0.34, anchorPos.y);
+      camPos.x = cl.x;
+      camPos.z = cl.z;
+      camPos.y = THREE.MathUtils.clamp(camPos.y, 0.42, 3.85);
+      return camPos;
+    }
+
+    // 1. Clamp camera XZ inside cave SDF + boulder colliders
+    const cl = this.resolveCollision(camPos.x, camPos.z, 0.36, Math.max(anchorPos.y, camPos.y));
+    camPos.x = cl.x;
+    camPos.z = cl.z;
+    const wallPush = this.getCaveWallPushout(camPos.x, camPos.z, 0.44);
+    if (wallPush) {
+      camPos.x += wallPush.nx * wallPush.pen;
+      camPos.z += wallPush.nz * wallPush.pen;
+    }
+
+    // 2. Clamp initial Y strictly between local floor and ceiling
+    const camFloor0 = this.getSurfaceGroundY(camPos.x, camPos.z, Math.max(anchorPos.y, camPos.y) + 0.6);
+    const camCeil0 = this.getCeilingY(camPos.x, camPos.z);
+    const minY0 = camFloor0 + 0.42;
+    const maxY0 = Math.max(minY0 + 0.14, camCeil0 - 0.34);
+    camPos.y = THREE.MathUtils.clamp(camPos.y, minY0, maxY0);
+
+    // 3. 3D Raycast from corpse torso toward camera to prevent looking through backface walls/floors
+    const ts = this.getActiveTierState();
+    if (ts) {
+      const anchorFloor = this.getSurfaceGroundY(anchorPos.x, anchorPos.z, anchorPos.y + 0.5);
+      const rayStart = this._camClampStart || (this._camClampStart = new THREE.Vector3());
+      const rayDir = this._camClampDir || (this._camClampDir = new THREE.Vector3());
+      rayStart.set(anchorPos.x, Math.max(anchorPos.y + 0.55, anchorFloor + 0.55), anchorPos.z);
+      rayDir.subVectors(camPos, rayStart);
+      const dist = rayDir.length();
+
+      if (dist > 0.18) {
+        rayDir.divideScalar(dist);
+        const ray = this._camClampRay || (this._camClampRay = new THREE.Raycaster());
+        ray.set(rayStart, rayDir);
+        ray.near = 0.08;
+        ray.far = dist;
+
+        const targets = this._camClampTargets || (this._camClampTargets = []);
+        targets.length = 0;
+        if (ts.voxelGroup) targets.push(ts.voxelGroup);
+        for (let i = 0; i < this.rocks.length; i++) {
+          const r = this.rocks[i];
+          if (!r.alive || !r.group) continue;
+          const dx = r.basePos.x - anchorPos.x;
+          const dz = r.basePos.z - anchorPos.z;
+          if (dx * dx + dz * dz <= 36) targets.push(r.group);
+        }
+        if (ts.stalagmites?.length) {
+          for (let i = 0; i < ts.stalagmites.length; i++) {
+            const sg = ts.stalagmites[i];
+            if (!sg.mesh) continue;
+            const dx = sg.x - anchorPos.x;
+            const dz = sg.z - anchorPos.z;
+            if (dx * dx + dz * dz <= 36) targets.push(sg.mesh);
+          }
+        }
+
+        if (targets.length > 0) {
+          const hits = ray.intersectObjects(targets, true);
+          let nearestDist = Infinity;
+          for (let i = 0; i < hits.length; i++) {
+            if (hits[i].object.visible && hits[i].distance < nearestDist) {
+              nearestDist = hits[i].distance;
+            }
+          }
+          if (nearestDist < dist) {
+            const safeDist = Math.max(0.42, nearestDist - 0.34);
+            camPos.copy(rayStart).addScaledVector(rayDir, safeDist);
+          }
+        }
+      }
+    }
+
+    // 4. Final guarantee camera stays inside cave SDF and above local ground
+    const finalPush = this.getCaveWallPushout(camPos.x, camPos.z, 0.38);
+    if (finalPush) {
+      camPos.x += finalPush.nx * finalPush.pen;
+      camPos.z += finalPush.nz * finalPush.pen;
+    }
+    const camFloor1 = this.getSurfaceGroundY(camPos.x, camPos.z, Math.max(anchorPos.y, camPos.y) + 0.6);
+    const camCeil1 = this.getCeilingY(camPos.x, camPos.z);
+    const minY1 = camFloor1 + 0.38;
+    const maxY1 = Math.max(minY1 + 0.14, camCeil1 - 0.30);
+    camPos.y = THREE.MathUtils.clamp(camPos.y, minY1, maxY1);
+    return camPos;
+  }
+
   resolveCollision(nextX, nextZ, r = 0.42, currentFeetY = 0) {
     let x = nextX;
     let z = nextZ;
@@ -3043,6 +3139,7 @@ export class GameWorld {
         screamerHit = this.screamerManager.update(dt, this.activeTier, ts, playerPos, gameState.getMoveSpeed(), {
           finisherEntity: lightContext?.finisherEntity || null,
           ignorePlayer: Boolean(lightContext?.ignoreScreamer),
+          playerInvulnerable: Boolean(lightContext?.playerInvulnerable),
           isCrouching: Boolean(lightContext?.isCrouching),
           hasLanternLight: Boolean(lightContext?.hasLanternLight),
           hasFlashlightBeam: Boolean(lightContext?.hasFlashlightBeam),

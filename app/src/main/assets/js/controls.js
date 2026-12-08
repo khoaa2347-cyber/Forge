@@ -297,6 +297,11 @@ export class FPSController {
       camPos: this.camera.position,
       dir,
       finisherEntity: this.finisherState?.screamerEntity || null,
+      playerInvulnerable: Boolean(
+        this.postRagdollInvulnTimer > 0 ||
+        this.knockbackRagdoll?.active ||
+        this.godMode
+      ),
       ignoreScreamer: Boolean(
         this.deadState?.active ||
         this.finisherState?.active ||
@@ -384,7 +389,7 @@ export class FPSController {
     this.callbacks.onDeathStarted?.(cause);
   }
 
-  triggerKnockbackRagdoll(fromPos = null, stunDuration = 2.0, knockSpeed = 7.4) {
+  triggerKnockbackRagdoll(fromPos = null, stunDuration = 1.75, knockSpeed = 13.8) {
     if (this.deadState?.active || this.finisherState?.active) return;
     if (this.medkitState.active) this.cancelMedkitUse(false);
     if (this.bandageState.active) this.cancelBandageUse(false);
@@ -614,8 +619,8 @@ export class FPSController {
       this.callbacks.onDangerAlert?.('KẺ HÉT ĐÃ KẾT LIỄU BẠN!', 'stinger', 2500);
       this.triggerScreamerFinisher(screamerEntity, fromPos);
     } else {
-      this.callbacks.onDangerAlert?.(`BỊ KẺ HÉT ĐÁNH VĂNG! (-${damage} HP • Choáng 2s)`, 'stinger', 2200);
-      this.triggerKnockbackRagdoll(fromPos, 2.0, 7.6);
+      this.callbacks.onDangerAlert?.(`BỊ KẺ HÉT ĐÁNH VĂNG! (-${damage} HP • Choáng 1.75s)`, 'stinger', 2200);
+      this.triggerKnockbackRagdoll(fromPos, 1.75, 13.8);
     }
   }
 
@@ -1443,7 +1448,7 @@ export class FPSController {
         'touchstart',
         (e) => {
           if (this._isInputBlocked()) return;
-          if (e.target && e.target.closest?.('button, .touch-btn, .hotbar-slot, .hud-pill, .hud-card')) {
+          if (e.target && e.target.closest?.('button, .touch-btn, .hotbar-slot, .hud-pill, .hud-card, .test-panel-drawer, .test-panel-fab')) {
             return;
           }
           e.preventDefault();
@@ -1653,19 +1658,16 @@ export class FPSController {
       const orbitT = Math.min(1, fs.elapsed / 1.9);
       const easeIn = Math.min(1, fs.elapsed / 0.45);
       const orbitAngle = fs.orbitStartYaw + orbitT * 2.15;
-      let camX = fs.corpsePos.x + Math.sin(orbitAngle) * 3.1;
-      let camZ = fs.corpsePos.z + Math.cos(orbitAngle) * 3.1;
-      if (this.world.inMine && !this.elevatorRiding) {
-        const clamped = this.world.resolveCollision(camX, camZ, 0.35, fs.corpsePos.y);
-        camX = clamped.x;
-        camZ = clamped.z;
-      }
-      const ceilAtCam = this.world.getCeilingY(camX, camZ);
-      const desiredY = Math.min(fs.corpsePos.y + 1.95, ceilAtCam - 0.35);
-      const desiredCamPos = new THREE.Vector3(camX, desiredY, camZ);
+      const desiredCamPos = new THREE.Vector3(
+        fs.corpsePos.x + Math.sin(orbitAngle) * 3.1,
+        fs.corpsePos.y + 1.95,
+        fs.corpsePos.z + Math.cos(orbitAngle) * 3.1
+      );
+      this.world.clampThirdPersonCamera?.(fs.corpsePos, desiredCamPos);
       const lookTarget = new THREE.Vector3(fs.corpsePos.x, fs.corpsePos.y + 0.65, fs.corpsePos.z);
 
       this.camera.position.lerpVectors(fs.startCamPos, desiredCamPos, easeIn);
+      this.world.clampThirdPersonCamera?.(fs.corpsePos, this.camera.position);
       const curLook = new THREE.Vector3().lerpVectors(fs.startCamLook, lookTarget, easeIn);
       this.camera.lookAt(curLook);
       sound.updateListener?.(this.camera);
@@ -1678,7 +1680,7 @@ export class FPSController {
       return;
     }
 
-    // 0B. Recoverable 2.0s Physics Ragdoll Stun (after surviving Kẻ Hét swipe)
+    // 0B. Recoverable 1.75s Physics Ragdoll Stun (after surviving Kẻ Hét swipe)
     if (this.knockbackRagdoll?.active) {
       const kr = this.knockbackRagdoll;
       kr.elapsed += dt;
@@ -1689,21 +1691,18 @@ export class FPSController {
         this.playerRig.root.rotation.y = this.yaw + Math.PI;
         this.playerRig.applyPose(this.pose);
 
-        // Angled low 3rd-person tumble cam clamped safely inside cave
+        // Angled low 3rd-person tumble cam clamped & raycasted safely inside cave
         const pullT = Math.min(1, kr.elapsed / 0.32);
         const backAng = this.yaw + 0.42;
-        let camX = kr.worldPos.x + Math.sin(backAng) * 2.15;
-        let camZ = kr.worldPos.z + Math.cos(backAng) * 2.15;
-        if (this.world.inMine && !this.elevatorRiding) {
-          const clamped = this.world.resolveCollision(camX, camZ, 0.32, kr.worldPos.y);
-          camX = clamped.x;
-          camZ = clamped.z;
-        }
-        const ceilAtCam = this.world.getCeilingY(camX, camZ);
-        const desiredY = Math.min(kr.worldPos.y + 2.1, ceilAtCam - 0.36);
-        const desiredCam = new THREE.Vector3(camX, desiredY, camZ);
+        const desiredCam = new THREE.Vector3(
+          kr.worldPos.x + Math.sin(backAng) * 2.15,
+          kr.worldPos.y + 2.05,
+          kr.worldPos.z + Math.cos(backAng) * 2.15
+        );
+        this.world.clampThirdPersonCamera?.(kr.worldPos, desiredCam);
         const corpseCenter = new THREE.Vector3(kr.worldPos.x, kr.worldPos.y + 0.35, kr.worldPos.z);
         this.camera.position.lerpVectors(kr.startCamPos, desiredCam, pullT);
+        this.world.clampThirdPersonCamera?.(kr.worldPos, this.camera.position);
         const curLook = new THREE.Vector3().lerpVectors(kr.startCamLook, corpseCenter, pullT);
         this.camera.lookAt(curLook);
         sound.updateListener?.(this.camera);
@@ -1736,6 +1735,7 @@ export class FPSController {
         kr.worldPos.z + fwdZ * 0.18
       );
       this.camera.position.lerpVectors(kr.recoverStartCamPos, targetCam, easeRec);
+      this.world.clampThirdPersonCamera?.(kr.worldPos, this.camera.position);
       const eyeLook = targetCam.clone().add(new THREE.Vector3(fwdX, Math.sin(this.pitch), fwdZ));
       this.camera.lookAt(eyeLook);
       sound.updateListener?.(this.camera);
@@ -1781,19 +1781,16 @@ export class FPSController {
       const pullT = Math.min(1, this.deadState.elapsed / 1.45);
       const easeOut = 1 - Math.pow(1 - pullT, 3);
       const backAng = this.yaw + 0.48;
-      let desiredX = cPos.x + Math.sin(backAng) * 2.25;
-      let desiredZ = cPos.z + Math.cos(backAng) * 2.25;
-      if (this.world.inMine && !this.elevatorRiding) {
-        const cl = this.world.resolveCollision(desiredX, desiredZ, 0.32, cPos.y);
-        desiredX = cl.x;
-        desiredZ = cl.z;
-      }
-      const ceilAtCam = this.world.getCeilingY(desiredX, desiredZ);
-      const desiredY = Math.min(cPos.y + 2.75, ceilAtCam - 0.42);
-      const desiredCamPos = new THREE.Vector3(desiredX, desiredY, desiredZ);
+      const desiredCamPos = new THREE.Vector3(
+        cPos.x + Math.sin(backAng) * 2.25,
+        cPos.y + 2.65,
+        cPos.z + Math.cos(backAng) * 2.25
+      );
+      this.world.clampThirdPersonCamera?.(cPos, desiredCamPos);
       const corpseCenter = new THREE.Vector3(cPos.x, cPos.y + 0.25, cPos.z);
 
       this.camera.position.lerpVectors(this.deadState.startCamPos, desiredCamPos, easeOut);
+      this.world.clampThirdPersonCamera?.(cPos, this.camera.position);
       const curLook = new THREE.Vector3().lerpVectors(this.deadState.startCamLook, corpseCenter, easeOut);
       this.camera.lookAt(curLook);
       sound.updateListener?.(this.camera);
@@ -1850,7 +1847,7 @@ export class FPSController {
     const onIceFloor = this.world.inMine && this.world.activeTier === 'frozen' && !this.elevatorRiding && this.isGrounded;
     const medkitMul = this.medkitState.active ? 0.55 : this.bandageState.active ? 0.62 : 1.0;
     const crouchMul = this.isCrouching ? 0.55 : 1.0;
-    const moveSpeed = gameState.getMoveSpeed() * (isActuallySprinting ? 1.48 : 1.0) * medkitMul * crouchMul;
+    const moveSpeed = gameState.getMoveSpeed() * (isActuallySprinting ? 1.8 : 1.0) * medkitMul * crouchMul;
     const sin = Math.sin(this.yaw);
     const cos = Math.cos(this.yaw);
 
@@ -1888,12 +1885,23 @@ export class FPSController {
       this.iceVelZ = desiredVz * 0.5;
     }
 
-    if (Math.hypot(dx, dz) > 0.0001) {
+    const stepDist = Math.hypot(dx, dz);
+    if (stepDist > 0.0001) {
       if (this.elevatorRiding) {
         this.position.x = THREE.MathUtils.clamp(this.position.x + dx, -1.16, 1.16);
         this.position.z = THREE.MathUtils.clamp(this.position.z + dz, 16.65, 19.05);
       } else {
-        let resolved = this.world.resolveCollision(this.position.x + dx, this.position.z + dz, 0.42, curFeetY);
+        const subSteps = Math.max(1, Math.min(6, Math.ceil(stepDist / 0.22)));
+        const subDx = dx / subSteps;
+        const subDz = dz / subSteps;
+        let rx = this.position.x;
+        let rz = this.position.z;
+        for (let s = 0; s < subSteps; s++) {
+          const stepRes = this.world.resolveCollision(rx + subDx, rz + subDz, 0.42, curFeetY);
+          rx = stepRes.x;
+          rz = stepRes.z;
+        }
+        let resolved = { x: rx, z: rz };
 
         // Crouch Edge Safe-Guard: prevent slipping into lava/sulfur/cliffs while crouching
         if (this.isCrouching && this.isGrounded && this.world.inMine) {
