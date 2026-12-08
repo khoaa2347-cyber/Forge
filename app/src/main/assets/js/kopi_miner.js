@@ -1925,18 +1925,6 @@ export function stepRagdollState(ragState, pose, dt, worldPos = null, world = nu
       worldPos.y = postGroundY;
     }
 
-    const postPush = world.getCaveWallPushout?.(worldPos.x, worldPos.z, 0.46);
-    if (postPush) {
-      worldPos.x += postPush.nx * postPush.pen;
-      worldPos.z += postPush.nz * postPush.pen;
-    }
-    const postGroundY = world.getSurfaceGroundY
-      ? world.getSurfaceGroundY(worldPos.x, worldPos.z, worldPos.y + 0.45)
-      : world.getGroundY(worldPos.x, worldPos.z);
-    if (worldPos.y < postGroundY) {
-      worldPos.y = postGroundY;
-    }
-
     rig.root.position.copy(worldPos);
     rig.applyPose(pose);
   }
