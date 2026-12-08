@@ -16,7 +16,7 @@ import {
 const FLASHLIGHT_STUN_COS = Math.cos((25 * Math.PI) / 180); // ~0.9063
 const SCREAMER_WALL_CLEARANCE = 0.64; // Keeps 1.46x body + shoulders clear of voxel walls
 const SCREAMER_ROCK_CLEARANCE = 0.54;
-const CHASE_BREAK_DIST = 13.0; // Shake-off distance (13m)
+const CHASE_BREAK_DIST = 30.0; // Shake-off distance (30m)
 const CHASE_STAMINA_BREAK_SPENT = 150.0; // Must spend 150 sprint stamina during chase to shake off
 const PATROL_MIN_DIST = 60.0;
 const PATROL_MAX_DIST = 120.0;
@@ -811,10 +811,10 @@ export class ScreamerManager {
     const dist = Math.hypot(dx, dz);
     const anyBrightLight = Boolean(options.hasLanternLight || options.hasFlashlightBeam);
     const maxRange = anyBrightLight
-      ? 17.0
+      ? 27.0
       : options.isCrouching && !options.hasGlowstickLight
-        ? 11.0
-        : 15.0;
+        ? 21.0
+        : 25.0;
     if (dist > maxRange) return false;
     if (dist < 0.35) {
       return Math.abs(playerPos.y - s.pos.y) < 3.6;
@@ -1002,8 +1002,8 @@ export class ScreamerManager {
     if (!tierState?.caveData) return null;
     const cave = tierState.caveData;
     const rocks = tierState.rocks || [];
-    // +40% faster than player walking speed (7.84 m/s base), slower than player sprint (1.80x = 10.08 m/s)
-    const chaseSpeed = playerMoveSpeed * 1.40;
+    // +60% faster than player walking speed (8.96 m/s base) — 25% below player sprint boost (1.80x = 10.08 m/s) instead of 50% (1.40x)
+    const chaseSpeed = playerMoveSpeed * 1.60;
     const patrolSpeed = 2.35;
     let attackHit = null;
 
@@ -1085,7 +1085,7 @@ export class ScreamerManager {
             s.wasWithinCloseChase = true;
             s.chasePath = null;
             s.chasePathTimer = 0;
-            s.entity.setAnim('lunge', 'frenzy', 1.18);
+            s.entity.setAnim('lunge', 'frenzy', 1.26);
             sound.playScreamerRoar(s.pos);
           } else {
             this._resetToPatrol(s, cave, rocks, 2.5);
@@ -1100,7 +1100,7 @@ export class ScreamerManager {
         }
         s.entity.setAnim('idle', 'snarl', 0.95);
         if (s.hitFreezeTimer <= 0) {
-          if (!playerPos || options.ignorePlayer || distToPlayer > 19.0 || staminaSpentShakeOff) {
+          if (!playerPos || options.ignorePlayer || distToPlayer > 36.0 || staminaSpentShakeOff) {
             this._resetToPatrol(s, cave, rocks, 3.5);
           } else {
             s.state = 'chase';
@@ -1112,7 +1112,7 @@ export class ScreamerManager {
             s.wasWithinCloseChase = distToPlayer <= CHASE_BREAK_DIST;
             s.chasePath = null;
             s.chasePathTimer = 0;
-            s.entity.setAnim('lunge', 'frenzy', 1.18);
+            s.entity.setAnim('lunge', 'frenzy', 1.26);
           }
         }
       } else if (s.state === 'patrol') {
@@ -1221,7 +1221,7 @@ export class ScreamerManager {
         }
         s.entity.setAnim('roar', 'roar', 1.25);
         if (s.roarTimer <= 0) {
-          if (!playerPos || options.ignorePlayer || distToPlayer > 21.0 || staminaSpentShakeOff) {
+          if (!playerPos || options.ignorePlayer || distToPlayer > 38.0 || staminaSpentShakeOff) {
             this._resetToPatrol(s, cave, rocks, 3.5);
           } else {
             s.state = 'chase';
@@ -1232,7 +1232,7 @@ export class ScreamerManager {
             s.wasWithinCloseChase = distToPlayer <= CHASE_BREAK_DIST;
             s.chasePath = null;
             s.chasePathTimer = 0;
-            s.entity.setAnim('lunge', 'frenzy', 1.18);
+            s.entity.setAnim('lunge', 'frenzy', 1.26);
           }
         }
       } else if (s.state === 'chase') {
@@ -1249,7 +1249,7 @@ export class ScreamerManager {
           playerPos &&
           this._hasLineOfSight(cave, rocks, s.pos.x, s.pos.z, s.pos.y + 2.55, playerPos.x, playerPos.z, playerPos.y - 0.15);
 
-        // Only refresh lock timer while within 13m and visible
+        // Only refresh lock timer while within 30m and visible
         if (hasLos && distToPlayer <= CHASE_BREAK_DIST) {
           s.lostLosTimer = 0;
           s.targetLockTimer = Math.max(s.targetLockTimer, 2.5);
@@ -1264,14 +1264,14 @@ export class ScreamerManager {
           }
         }
 
-        // Break chase if player opens > 13m gap OR spends >= 150 sprint stamina during chase
+        // Break chase if player opens > 30m gap OR spends >= 150 sprint stamina during chase
         const escapedByDistance =
           distToPlayer > CHASE_BREAK_DIST &&
           (
             (s.wasWithinCloseChase && s.farBreakTimer >= 0.25) ||
             (!hasLos && s.lostLosTimer >= 0.55) ||
             s.targetLockTimer <= 0 ||
-            (distToPlayer > 19.0 && s.chaseDuration >= 0.9)
+            (distToPlayer > 36.0 && s.chaseDuration >= 0.9)
           );
         const escapedByStamina = staminaSpentShakeOff && s.chaseDuration >= 0.3;
 
@@ -1327,7 +1327,7 @@ export class ScreamerManager {
             1.35
           );
           s.yaw = approachAngle(s.yaw, steerRes.angle, dt * 10.5);
-          s.entity.setAnim('lunge', 'frenzy', 1.18);
+          s.entity.setAnim('lunge', 'frenzy', 1.26);
         }
       } else if (s.state === 'attack') {
         s.timeSinceLastSeen = 0;
@@ -1338,7 +1338,7 @@ export class ScreamerManager {
         // Physical lunge forward toward player during windup/strike while keeping safe separation
         if (s.attackTimer < 0.40 && !options.ignorePlayer && playerPos) {
           const lungeAng = Math.atan2(dx, dz);
-          this._steerAndMove(s, cave, rocks, lungeAng, chaseSpeed * 1.22, dt, 0, playerPos, 1.18);
+          this._steerAndMove(s, cave, rocks, lungeAng, chaseSpeed * 1.15, dt, 0, playerPos, 1.18);
         }
         s.entity.setAnim('attack', 'snarl', 1.25);
 
@@ -1375,14 +1375,14 @@ export class ScreamerManager {
         }
 
         if (s.state === 'attack' && s.attackTimer >= 0.62) {
-          if (!playerPos || options.ignorePlayer || distToPlayer > 19.0 || staminaSpentShakeOff) {
+          if (!playerPos || options.ignorePlayer || distToPlayer > 36.0 || staminaSpentShakeOff) {
             this._resetToPatrol(s, cave, rocks, 4.0);
           } else {
             s.state = 'chase';
             s.targetLockTimer = Math.max(s.targetLockTimer, 2.5);
             s.lostLosTimer = 0;
             s.farBreakTimer = 0;
-            s.entity.setAnim('lunge', 'frenzy', 1.18);
+            s.entity.setAnim('lunge', 'frenzy', 1.26);
           }
         }
       }
