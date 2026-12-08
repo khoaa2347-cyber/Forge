@@ -1507,9 +1507,10 @@ export class GameUI {
       this.controller.reviveInPlace();
       this.hideDeathOverlay();
       this.hideBankruptGameOver();
+      this.controller.setModalOpen(false);
       this.refreshHUD();
       this.closeTestPanel();
-      this.showToast(`${svgIcon('medkit')} Đã hồi sinh ngay tại chỗ với 100% HP & Oxy!`, '#34D399');
+      this.showToast(`${svgIcon('medkit')} Đã hồi sinh tại chỗ (100% HP, 3.5s bất tử, đẩy quái ra xa)!`, '#34D399');
     });
   }
 

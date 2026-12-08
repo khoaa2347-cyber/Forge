@@ -644,7 +644,7 @@ export function generateVoxelCave(worldSeed, tierKey) {
       for (let x = 4; x < NX - 4; x += 2) {
         if (stalagmites.length >= 62) break;
         const cIdx = z * NX + x;
-        if (!floorMask[cIdx] || sdf2D[cIdx] < 0.3) continue;
+        if (!floorMask[cIdx] || sdf2D[cIdx] < 0.88) continue;
         if (Math.hypot(x - 59.5, z - 6) < 8) continue;
         if (rng() > 0.26) continue;
         if (stalagmites.some((s) => Math.hypot(s.ix - x, s.iz - z) < 2.5)) continue;
@@ -718,6 +718,7 @@ export function generateVoxelCave(worldSeed, tierKey) {
   for (const s of sulfurCells) blockedOreKeys.add(s);
 
   const candidates = [];
+  const narrowFallback = [];
   for (let z = 5; z < NZ - 3; z++) {
     for (let x = 3; x < NX - 3; x++) {
       const cIdx = z * NX + x;
@@ -725,9 +726,21 @@ export function generateVoxelCave(worldSeed, tierKey) {
       const key = `${x},${z}`;
       if (blockedOreKeys.has(key)) continue;
       if (Math.hypot(x - 59.5, z - 2) < 4.2) continue;
-      if (sdf2D[cIdx] < 0.05) continue;
-      candidates.push({ ix: x, iz: z, floorIY: floorHeight[cIdx] });
+      if (sdf2D[cIdx] >= 0.62) {
+        candidates.push({ ix: x, iz: z, floorIY: floorHeight[cIdx] });
+      } else if (sdf2D[cIdx] >= 0.25) {
+        narrowFallback.push({ ix: x, iz: z, floorIY: floorHeight[cIdx] });
+      }
     }
+  }
+  if (candidates.length < MAX_ORE_NODES && narrowFallback.length > 0) {
+    for (let i = narrowFallback.length - 1; i > 0; i--) {
+      const j = Math.floor(rng() * (i + 1));
+      const tmp = narrowFallback[i];
+      narrowFallback[i] = narrowFallback[j];
+      narrowFallback[j] = tmp;
+    }
+    candidates.push(...narrowFallback);
   }
 
   for (let i = candidates.length - 1; i > 0; i--) {

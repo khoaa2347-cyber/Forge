@@ -217,7 +217,7 @@ function bootGame() {
     controller,
     multiplayer,
     onEnterGame: () => {
-      if (gameState.state.hp <= 0 || controller.deadState?.active) {
+      if (gameState.state.hp <= 0 || controller.deadState?.active || controller.finisherState?.active) {
         controller.respawnFromDeath();
       } else {
         controller.isCrouching = false;

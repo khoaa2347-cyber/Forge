@@ -73,9 +73,10 @@ export class FPSController {
     this.hp = typeof gameState.state.hp === 'number' ? Math.max(0, Math.min(100, gameState.state.hp)) : 100;
     this.pendingHeal = 0;
     this.hpSaveTimer = 0;
-    this.stamina = 100;
-    this.maxStamina = 100;
+    this.stamina = 200;
+    this.maxStamina = 200;
     this.staminaExhausted = false;
+    this.jumpStaminaToastCooldown = 0;
     this.oxygenRemaining = gameState.getMaxOxygenSec();
     this.oxygenWarnTimer = 0;
     this.suffocateWarnTimer = 0;
@@ -323,6 +324,20 @@ export class FPSController {
 
   triggerJump() {
     if (this._isInputBlocked() || this.medkitState.active || this.bandageState.active || !this.isGrounded) return false;
+    if (this.stamina < 10) {
+      if (this.jumpStaminaToastCooldown <= 0) {
+        this.jumpStaminaToastCooldown = 1.2;
+        this.callbacks.onToast?.(`${svgIcon('wind')} Không đủ thể lực để nhảy (cần 10)!`, '#FACC15');
+      }
+      return false;
+    }
+    this.stamina = Math.max(0, this.stamina - 10);
+    if (this.stamina <= 0) {
+      this.staminaExhausted = true;
+      if (this.sprinting) this.setSprinting(false);
+    }
+    this.callbacks.onVitalsChanged?.(this.hp, this.maxHp, this.stamina, this.maxStamina, this.staminaExhausted);
+
     this.jumpVel = 7.45; // Clears tall 1.4m ore boulders cleanly (~1.54m apex)
     this.isGrounded = false;
     if (this.isCrouching) {
@@ -517,7 +532,6 @@ export class FPSController {
     this.deadState = null;
     this.knockbackRagdoll = null;
     this.finisherState = null;
-    this.postRagdollInvulnTimer = 0;
     document.body.classList.remove('player-dead');
     this.burnRemaining = 0;
     this.burnDangerTriggered = false;
@@ -525,25 +539,91 @@ export class FPSController {
     this.sulfurStandTime = 0;
     this.dizzyRemaining = 0;
     this.dizzyWasActive = false;
+    this.iceVelX = 0;
+    this.iceVelZ = 0;
+    this.isCrouching = false;
+    this.crouchMix = 0;
+    this.currentEyeOffset = 1.65;
+    this.swingTimer = 0;
+    this.swingCooldown = 0;
+    this.flashlightCrankHeld = false;
+    this.flashlightCrankTimer = 0;
+    this.keys = {};
+    this.joyInput.x = 0;
+    this.joyInput.y = 0;
+    this.joyTouchId = null;
+    this.lookTouchId = null;
+
     this.playerRig.setBodycamMode(true);
-    this.playerRig.setBodycamCrouch?.(this.crouchMix);
+    this.playerRig.setBodycamCrouch?.(0);
     this.pose = createDefaultPose();
     this.playerRig.applyPose(this.pose);
+    this.bodyFireSystem.update(0.05, 0, 0, true);
+
     this.resetVitals(100);
-    const curFeet = this.position.y - this.currentEyeOffset;
+    // Grant 3.5s damage immunity after resetVitals so Kẻ Hét cannot instant-kill on revive
+    this.postRagdollInvulnTimer = 3.5;
+
+    let rx = Number.isFinite(this.position.x) ? this.position.x : 0;
+    let rz = Number.isFinite(this.position.z) ? this.position.z : (this.world.inMine ? ORIGIN_Z + 1.8 : 3.6);
+    if (this.elevatorRiding) {
+      rx = THREE.MathUtils.clamp(rx, -1.16, 1.16);
+      rz = THREE.MathUtils.clamp(rz, 16.65, 19.05);
+    } else if (this.world.inMine) {
+      const safeSpot = this.world.findNearestWalkableSpot?.(rx, rz, 0.48);
+      if (safeSpot) {
+        rx = safeSpot.x;
+        rz = safeSpot.z;
+      }
+      const res = this.world.resolveCollision(rx, rz, 0.36, 0);
+      rx = res.x;
+      rz = res.z;
+    } else {
+      const res = this.world.resolveCollision(rx, rz, 0.36, 0);
+      rx = res.x;
+      rz = res.z;
+    }
+
     const groundY = this.elevatorRiding
       ? 0
-      : (this.world.getSurfaceGroundY ? this.world.getSurfaceGroundY(this.position.x, this.position.z, curFeet) : this.world.getGroundY(this.position.x, this.position.z));
-    this.position.y = groundY + this.currentEyeOffset;
+      : (this.world.getSurfaceGroundY ? this.world.getSurfaceGroundY(rx, rz, 0.2) : this.world.getGroundY(rx, rz));
+    this.position.set(rx, groundY + 1.65, rz);
     this.jumpOffset = 0;
     this.jumpVel = 0;
     this.isGrounded = true;
+
+    // Push nearby / finisher Screamers away to safe patrol distance
+    if (this.world.inMine) {
+      this.world.pushScreamersAwayFromPlayer?.(this.position, 14.0);
+    }
+
+    // Restore 1st-person bodycam orientation, position & FOV cleanly
+    this.baseFov = Number(gameState.state.settings.fov) || 75;
+    this.camera.fov = THREE.MathUtils.clamp(this.baseFov, 55, 118);
+    this.camera.updateProjectionMatrix();
+    if (!Number.isFinite(this.yaw)) this.yaw = 0;
+    this.pitch = THREE.MathUtils.clamp(Number.isFinite(this.pitch) ? this.pitch : -0.05, -0.85, 0.85);
+    this.camYaw = this.yaw;
+    this.camPitch = this.pitch;
+    this.camRoll = 0;
+    this.prevYaw = this.yaw;
+
+    const fwdX = -Math.sin(this.yaw);
+    const fwdZ = -Math.cos(this.yaw);
+    this.camera.position.set(rx + fwdX * 0.18, groundY + 1.53, rz + fwdZ * 0.18);
+    this.euler.set(this.camPitch, this.camYaw, 0, 'YXZ');
+    this.camera.quaternion.setFromEuler(this.euler);
+    sound.updateListener?.(this.camera);
+
     this.callbacks.onBurnChanged?.(0);
     this.callbacks.onDizzyChanged?.(0);
+    this.callbacks.onCrouchChanged?.(false);
   }
 
   respawnFromDeath() {
     this.deadState = null;
+    this.knockbackRagdoll = null;
+    this.finisherState = null;
     this.postRagdollInvulnTimer = 0;
     document.body.classList.remove('player-dead');
     this.burnRemaining = 0;
@@ -560,6 +640,15 @@ export class FPSController {
     this.jumpOffset = 0;
     this.jumpVel = 0;
     this.isGrounded = true;
+    this.swingTimer = 0;
+    this.swingCooldown = 0;
+    this.flashlightCrankHeld = false;
+    this.flashlightCrankTimer = 0;
+    this.keys = {};
+    this.joyInput.x = 0;
+    this.joyInput.y = 0;
+    this.joyTouchId = null;
+    this.lookTouchId = null;
 
     this.playerRig.setBodycamMode(true);
     this.playerRig.setBodycamCrouch?.(0);
@@ -578,6 +667,10 @@ export class FPSController {
     this.camPitch = -0.05;
     this.camRoll = 0;
     this.prevYaw = 0;
+    this.camera.position.set(0, 1.53, 3.42);
+    this.euler.set(-0.05, 0, 0, 'YXZ');
+    this.camera.quaternion.setFromEuler(this.euler);
+    sound.updateListener?.(this.camera);
 
     this.callbacks.onBurnChanged?.(0);
     this.callbacks.onDizzyChanged?.(0);
@@ -1624,6 +1717,7 @@ export class FPSController {
     if (this.swingCooldown > 0) this.swingCooldown = Math.max(0, this.swingCooldown - dt);
     if (this.lavaCooldown > 0) this.lavaCooldown = Math.max(0, this.lavaCooldown - dt);
     if (this.postRagdollInvulnTimer > 0) this.postRagdollInvulnTimer = Math.max(0, this.postRagdollInvulnTimer - dt);
+    if (this.jumpStaminaToastCooldown > 0) this.jumpStaminaToastCooldown = Math.max(0, this.jumpStaminaToastCooldown - dt);
     if (this.mainMenuActive) {
       this.playerRig.root.visible = false;
       return;
@@ -1829,7 +1923,7 @@ export class FPSController {
     this.isActuallySprinting = isActuallySprinting;
 
     if (isActuallySprinting) {
-      this.stamina = Math.max(0, this.stamina - 22 * dt);
+      this.stamina = Math.max(0, this.stamina - 15 * dt);
       if (this.stamina <= 0) {
         this.staminaExhausted = true;
         if (this.sprinting) this.setSprinting(false);
@@ -1897,7 +1991,7 @@ export class FPSController {
         let rx = this.position.x;
         let rz = this.position.z;
         for (let s = 0; s < subSteps; s++) {
-          const stepRes = this.world.resolveCollision(rx + subDx, rz + subDz, 0.42, curFeetY);
+          const stepRes = this.world.resolveCollision(rx + subDx, rz + subDz, 0.36, curFeetY);
           rx = stepRes.x;
           rz = stepRes.z;
         }
@@ -1918,8 +2012,8 @@ export class FPSController {
             );
           };
           if (curSafe && isUnsafeSpot(resolved.x, resolved.z)) {
-            const tryX = this.world.resolveCollision(this.position.x + dx, this.position.z, 0.42, curFeetY);
-            const tryZ = this.world.resolveCollision(this.position.x, this.position.z + dz, 0.42, curFeetY);
+            const tryX = this.world.resolveCollision(this.position.x + dx, this.position.z, 0.36, curFeetY);
+            const tryZ = this.world.resolveCollision(this.position.x, this.position.z + dz, 0.36, curFeetY);
             if (!isUnsafeSpot(tryX.x, tryX.z)) {
               resolved = tryX;
             } else if (!isUnsafeSpot(tryZ.x, tryZ.z)) {
@@ -1980,8 +2074,8 @@ export class FPSController {
       feetYNow += this.jumpVel * dt;
 
       const ceilY = this.elevatorRiding ? 3.2 : this.world.getCeilingY(this.position.x, this.position.z);
-      if (feetYNow + this.currentEyeOffset + 0.16 > ceilY) {
-        feetYNow = ceilY - this.currentEyeOffset - 0.16;
+      if (feetYNow + this.currentEyeOffset + 0.10 > ceilY) {
+        feetYNow = ceilY - this.currentEyeOffset - 0.10;
         if (this.jumpVel > 0) this.jumpVel = 0;
       }
       if (feetYNow <= supportY && this.jumpVel <= 0) {
@@ -1996,8 +2090,8 @@ export class FPSController {
         }
       }
       this.position.y = feetYNow + this.currentEyeOffset;
-    } else if (supportY < feetYNow - 0.36) {
-      // Walked off a raised ore boulder or high rock ledge -> fall smoothly under gravity
+    } else if (supportY < feetYNow - 0.42) {
+      // Walked off a raised table, ore boulder or high rock ledge -> fall smoothly under gravity
       this.isGrounded = false;
       this.jumpVel = -0.3;
       this.position.y = feetYNow + this.currentEyeOffset;

@@ -222,8 +222,10 @@ export class GameWorld {
     this.exitToWorkshop();
   }
 
-  _addCollider(minX, maxX, minZ, maxZ) {
-    this.colliders.push({ minX, maxX, minZ, maxZ });
+  _addCollider(minX, maxX, minZ, maxZ, topY = Infinity, tag = null) {
+    const entry = { minX, maxX, minZ, maxZ, topY, tag };
+    this.colliders.push(entry);
+    return entry;
   }
 
   _registerInteractable(root, type, label, actionText, extra = {}) {
@@ -298,27 +300,27 @@ export class GameWorld {
     this._addCollider(-7.4, -1.08, 6.32, 6.9);
     this._addCollider(1.08, 7.4, 6.32, 6.9);
 
-    // Furniture & Stations colliders
-    this._addCollider(-1.68, 1.50, -3.55, -1.15); // BlazingForgeHearth
-    this._addCollider(0.90, 2.22, -2.35, -1.08);  // OrePrepAndCrucibleStand
-    this._addCollider(-0.65, 0.65, -0.95, 0.25);  // LargeAnvilStation
-    this._addCollider(-1.68, -0.80, -1.00, -0.15);// Quenching Barrel
-    this._addCollider(1.12, 2.15, -0.88, 0.22);   // GrindingWheelStation
-    this._addCollider(2.25, 4.35, -3.18, -1.52);  // ProductUpgradeTable (Enhance)
-    this._addCollider(-5.40, -3.95, -0.48, 1.65); // StatUpgradeTable (4 Stats)
-    this._addCollider(-6.35, -3.65, -5.80, -3.10);// ClassicWeaponRacks Left
-    this._addCollider(-4.50, -2.15, -6.50, -4.25);// ClassicWeaponRacks Back
-    this._addCollider(4.65, 6.90, -1.90, 1.80);   // DwarfMerchantCorner + Counter
-    this._addCollider(4.70, 6.20, -5.80, -4.80);  // NE Barrels
-    this._addCollider(-6.30, -4.75, 4.50, 5.75);  // SW Barrels
+    // Furniture & Stations colliders (tall walls/hearth/racks/merchant block permanently; low benches/tables/barrels/bed allow jumping onto)
+    this._addCollider(-1.68, 1.50, -3.55, -1.15, Infinity, 'forge_hearth'); // BlazingForgeHearth (tall chimney)
+    this._addCollider(0.90, 2.22, -2.35, -1.08, 0.88, 'prep_stand');        // OrePrepAndCrucibleStand
+    this._addCollider(-0.65, 0.65, -0.95, 0.25, 0.85, 'anvil');             // LargeAnvilStation
+    this._addCollider(-1.68, -0.80, -1.00, -0.15, 0.86, 'quench_barrel');   // Quenching Barrel
+    this._addCollider(1.12, 2.15, -0.88, 0.22, 0.88, 'grind_station');      // GrindingWheelStation
+    this._addCollider(2.25, 4.35, -3.18, -1.52, 0.88, 'prod_table');        // ProductUpgradeTable (Enhance)
+    this._addCollider(-5.40, -3.95, -0.48, 1.65, 0.88, 'stat_table');       // StatUpgradeTable (4 Stats)
+    this._addCollider(-6.35, -3.65, -5.80, -3.10, Infinity, 'rack_left');   // ClassicWeaponRacks Left
+    this._addCollider(-4.50, -2.15, -6.50, -4.25, Infinity, 'rack_back');   // ClassicWeaponRacks Back
+    this._addCollider(4.65, 6.90, -1.90, 1.80, Infinity, 'merchant_corner');// DwarfMerchantCorner + Counter
+    this._addCollider(4.70, 6.20, -5.80, -4.80, 0.86, 'ne_barrels');        // NE Barrels
+    this._addCollider(-6.30, -4.75, 4.50, 5.75, 0.86, 'sw_barrels');        // SW Barrels
 
-    // Handcrafted Blacksmith Bed in SE Corner (X: 4.50..6.50, Z: 4.50..5.80)
+    // Handcrafted Blacksmith Bed in SE Corner (mattress/blanket top y ~ 0.55m)
     const bed = createBlacksmithBedMesh();
     bed.position.set(5.48, 0, 5.15);
     bed.rotation.y = Math.PI / 2;
     this.workshopRoot.add(bed);
     this.bedMesh = bed;
-    this._addCollider(4.50, 6.50, 4.50, 5.80);
+    this._addCollider(4.56, 6.40, 4.59, 5.71, 0.55, 'bed');
     this._registerInteractable(bed, 'bed', 'Giường Nghỉ Thợ Rèn', 'Nghỉ ngơi qua đêm (+15 HP) [E]');
 
     const bedSign = new THREE.Mesh(
@@ -997,6 +999,50 @@ export class GameWorld {
       }
     }
 
+    // 4. Sync jumpable Workshop station collider footprints & tabletop topY directly from GLB geometry
+    glbScene.updateMatrixWorld(true);
+    const syncJumpCollider = (tag, obj, fallbackTopY = 0.88) => {
+      if (!obj) return;
+      const col = this.colliders.find((c) => c.tag === tag);
+      if (!col) return;
+      const meshBox = new THREE.Box3();
+      const totalBox = new THREE.Box3();
+      let foundBase = false;
+      let maxSurfaceY = 0;
+      obj.traverse((child) => {
+        if (!child.isMesh || !child.visible) return;
+        meshBox.setFromObject(child);
+        if (meshBox.isEmpty()) return;
+        // Skip levitating props/decor above tabletop (e.g. rune sword, astrolabe, signs)
+        if (meshBox.min.y > 0.94 || meshBox.max.y > 1.38) return;
+        if (!foundBase) {
+          totalBox.copy(meshBox);
+          foundBase = true;
+        } else {
+          totalBox.union(meshBox);
+        }
+        if (meshBox.max.y > maxSurfaceY) {
+          maxSurfaceY = meshBox.max.y;
+        }
+      });
+      if (foundBase) {
+        col.minX = totalBox.min.x;
+        col.maxX = totalBox.max.x;
+        col.minZ = totalBox.min.z;
+        col.maxZ = totalBox.max.z;
+        col.topY = THREE.MathUtils.clamp(maxSurfaceY || fallbackTopY, 0.45, 1.22);
+      }
+    };
+
+    syncJumpCollider('prep_stand', glbScene.getObjectByName('OrePrepAndCrucibleStand'), 0.88);
+    syncJumpCollider('anvil', glbScene.getObjectByName('LargeAnvilStation'), 0.85);
+    syncJumpCollider('grind_station', glbScene.getObjectByName('GrindingWheelStation'), 0.88);
+    syncJumpCollider('prod_table', prodTable, 0.88);
+    syncJumpCollider('stat_table', statTable, 0.88);
+    if (this.forgeRefs.quenchBarrelNode) {
+      syncJumpCollider('quench_barrel', this.forgeRefs.quenchBarrelNode, 0.86);
+    }
+
     // Enable realistic shadows across workshop architecture & forge props
     glbScene.traverse((o) => {
       if (o.isMesh && o.visible && !o.material?.transparent) {
@@ -1525,8 +1571,8 @@ export class GameWorld {
         alive: true,
         respawnTimer: 0,
         basePos: new THREE.Vector3(spot.x, spot.y, spot.z),
-        colliderRadius: 1.06 * rockScale,
-        colliderHeight: 1.34 * rockScale,
+        colliderRadius: 0.88 * rockScale,
+        colliderHeight: 1.28 * rockScale,
         shakeTime: 0,
       };
       group.traverse((child) => {
@@ -1861,7 +1907,21 @@ export class GameWorld {
   }
 
   getSurfaceGroundY(wx, wz, refFeetY = 0) {
-    if (!this.inMine || wz < ORIGIN_Z - 0.1) return 0;
+    if (!this.inMine || wz < ORIGIN_Z - 0.1) {
+      let bestWorkshopY = 0;
+      const pad = 0.16;
+      for (let i = 0; i < this.colliders.length; i++) {
+        const c = this.colliders[i];
+        if (!Number.isFinite(c.topY)) continue;
+        if (wx >= c.minX - pad && wx <= c.maxX + pad && wz >= c.minZ - pad && wz <= c.maxZ + pad) {
+          // Only stand/step on table/bed top once feet have jumped near or above tabletop level
+          if (refFeetY >= c.topY - 0.32 && c.topY > bestWorkshopY) {
+            bestWorkshopY = c.topY;
+          }
+        }
+      }
+      return bestWorkshopY;
+    }
     const caveData = this.getActiveCaveData();
     const baseFloor = caveData ? getCaveFloorYAtWorld(caveData, wx, wz) : 0;
     const ts = this.getActiveTierState();
@@ -1873,12 +1933,12 @@ export class GameWorld {
     const wNorm = this._surfaceNorm || (this._surfaceNorm = new THREE.Vector3());
     const nMat = this._surfaceNormMat || (this._surfaceNormMat = new THREE.Matrix3());
 
-    const maxAllowedY = refFeetY + 0.64;
-    const rayStartY = Math.max(refFeetY + 0.92, baseFloor + 2.65);
+    const maxAllowedY = refFeetY + 0.78;
+    const rayStartY = Math.max(refFeetY + 1.05, baseFloor + 2.85);
     origin.set(wx, rayStartY, wz);
     ray.set(origin, down);
     ray.near = 0.02;
-    ray.far = Math.max(3.6, rayStartY - baseFloor + 2.4);
+    ray.far = Math.max(3.8, rayStartY - baseFloor + 2.5);
 
     const targets = this._surfaceTargets || (this._surfaceTargets = []);
     targets.length = 0;
@@ -2049,12 +2109,165 @@ export class GameWorld {
     return camPos;
   }
 
-  resolveCollision(nextX, nextZ, r = 0.42, currentFeetY = 0) {
+  clampThirdPersonCamera(anchorPos, camPos) {
+    if (!anchorPos || !camPos) return camPos;
+
+    // Outside mine (Workshop): keep XZ out of walls and Y safely above floor / below roof
+    if (!this.inMine || camPos.z < ORIGIN_Z - 0.1) {
+      const cl = this.resolveCollision(camPos.x, camPos.z, 0.34, anchorPos.y);
+      camPos.x = cl.x;
+      camPos.z = cl.z;
+      camPos.y = THREE.MathUtils.clamp(camPos.y, 0.42, 3.85);
+      return camPos;
+    }
+
+    // 1. Clamp camera XZ inside cave SDF + boulder colliders
+    const cl = this.resolveCollision(camPos.x, camPos.z, 0.36, Math.max(anchorPos.y, camPos.y));
+    camPos.x = cl.x;
+    camPos.z = cl.z;
+    const wallPush = this.getCaveWallPushout(camPos.x, camPos.z, 0.44);
+    if (wallPush) {
+      camPos.x += wallPush.nx * wallPush.pen;
+      camPos.z += wallPush.nz * wallPush.pen;
+    }
+
+    // 2. Clamp initial Y strictly between local floor and ceiling
+    const camFloor0 = this.getSurfaceGroundY(camPos.x, camPos.z, Math.max(anchorPos.y, camPos.y) + 0.6);
+    const camCeil0 = this.getCeilingY(camPos.x, camPos.z);
+    const minY0 = camFloor0 + 0.42;
+    const maxY0 = Math.max(minY0 + 0.14, camCeil0 - 0.34);
+    camPos.y = THREE.MathUtils.clamp(camPos.y, minY0, maxY0);
+
+    // 3. 3D Raycast from corpse torso toward camera to prevent looking through backface walls/floors
+    const ts = this.getActiveTierState();
+    if (ts) {
+      const anchorFloor = this.getSurfaceGroundY(anchorPos.x, anchorPos.z, anchorPos.y + 0.5);
+      const rayStart = this._camClampStart || (this._camClampStart = new THREE.Vector3());
+      const rayDir = this._camClampDir || (this._camClampDir = new THREE.Vector3());
+      rayStart.set(anchorPos.x, Math.max(anchorPos.y + 0.55, anchorFloor + 0.55), anchorPos.z);
+      rayDir.subVectors(camPos, rayStart);
+      const dist = rayDir.length();
+
+      if (dist > 0.18) {
+        rayDir.divideScalar(dist);
+        const ray = this._camClampRay || (this._camClampRay = new THREE.Raycaster());
+        ray.set(rayStart, rayDir);
+        ray.near = 0.08;
+        ray.far = dist;
+
+        const targets = this._camClampTargets || (this._camClampTargets = []);
+        targets.length = 0;
+        if (ts.voxelGroup) targets.push(ts.voxelGroup);
+        for (let i = 0; i < this.rocks.length; i++) {
+          const r = this.rocks[i];
+          if (!r.alive || !r.group) continue;
+          const dx = r.basePos.x - anchorPos.x;
+          const dz = r.basePos.z - anchorPos.z;
+          if (dx * dx + dz * dz <= 36) targets.push(r.group);
+        }
+        if (ts.stalagmites?.length) {
+          for (let i = 0; i < ts.stalagmites.length; i++) {
+            const sg = ts.stalagmites[i];
+            if (!sg.mesh) continue;
+            const dx = sg.x - anchorPos.x;
+            const dz = sg.z - anchorPos.z;
+            if (dx * dx + dz * dz <= 36) targets.push(sg.mesh);
+          }
+        }
+
+        if (targets.length > 0) {
+          const hits = ray.intersectObjects(targets, true);
+          let nearestDist = Infinity;
+          for (let i = 0; i < hits.length; i++) {
+            if (hits[i].object.visible && hits[i].distance < nearestDist) {
+              nearestDist = hits[i].distance;
+            }
+          }
+          if (nearestDist < dist) {
+            const safeDist = Math.max(0.42, nearestDist - 0.34);
+            camPos.copy(rayStart).addScaledVector(rayDir, safeDist);
+          }
+        }
+      }
+    }
+
+    // 4. Final guarantee camera stays inside cave SDF and above local ground
+    const finalPush = this.getCaveWallPushout(camPos.x, camPos.z, 0.38);
+    if (finalPush) {
+      camPos.x += finalPush.nx * finalPush.pen;
+      camPos.z += finalPush.nz * finalPush.pen;
+    }
+    const camFloor1 = this.getSurfaceGroundY(camPos.x, camPos.z, Math.max(anchorPos.y, camPos.y) + 0.6);
+    const camCeil1 = this.getCeilingY(camPos.x, camPos.z);
+    const minY1 = camFloor1 + 0.38;
+    const maxY1 = Math.max(minY1 + 0.14, camCeil1 - 0.30);
+    camPos.y = THREE.MathUtils.clamp(camPos.y, minY1, maxY1);
+    return camPos;
+  }
+
+  findNearestWalkableSpot(wx, wz, minSdf = 0.44) {
+    if (!this.inMine) {
+      return {
+        x: Number.isFinite(wx) ? THREE.MathUtils.clamp(wx, -6.3, 6.3) : 0,
+        z: Number.isFinite(wz) ? THREE.MathUtils.clamp(wz, -5.9, 19.0) : 3.6,
+      };
+    }
+    const cave = this.getActiveCaveData();
+    if (!cave) return { x: 0, z: ORIGIN_Z + 1.8 };
+    let x = Number.isFinite(wx) ? wx : 0;
+    let z = Number.isFinite(wz) ? wz : ORIGIN_Z + 1.8;
+
+    if (z >= ORIGIN_Z - 0.2 && !(z < ORIGIN_Z + 1.35 && Math.abs(x) < 1.32)) {
+      // Iterative SDF pushout if slightly inside a cave wall
+      for (let iter = 0; iter < 4; iter++) {
+        const sdf = getCaveSdfAtWorld(cave, x, z);
+        if (sdf >= minSdf) break;
+        const grad = getCaveSdfGradAtWorld(cave, x, z);
+        x += grad.nx * (minSdf - sdf + 0.08);
+        z += grad.nz * (minSdf - sdf + 0.08);
+      }
+      // If still outside walkable cavern, snap to nearest valid open floor voxel
+      if (getCaveSdfAtWorld(cave, x, z) < 0.25) {
+        let bestDist = Infinity;
+        let bestX = 0;
+        let bestZ = ORIGIN_Z + 1.8;
+        for (let iz = 1; iz < cave.nz - 1; iz++) {
+          for (let ix = 1; ix < cave.nx - 1; ix++) {
+            if (!cave.floorMask[iz * cave.nx + ix]) continue;
+            const cx = ORIGIN_X + (ix + 0.5) * VOXEL_SIZE;
+            const cz = ORIGIN_Z + (iz + 0.5) * VOXEL_SIZE;
+            if (getCaveSdfAtWorld(cave, cx, cz) < minSdf) continue;
+            const key = `${ix},${iz}`;
+            if (cave.lavaCells?.has(key) || cave.sulfurCells?.has(key)) continue;
+            const d = Math.hypot(cx - x, cz - z);
+            if (d < bestDist) {
+              bestDist = d;
+              bestX = cx;
+              bestZ = cz;
+            }
+          }
+        }
+        x = bestX;
+        z = bestZ;
+      }
+    }
+    return { x, z };
+  }
+
+  pushScreamersAwayFromPlayer(playerPos, minDist = 14.0) {
+    if (!this.inMine || !playerPos) return;
+    const ts = this.getActiveTierState();
+    if (!ts) return;
+    this.screamerManager.pushAwayFromPlayer?.(this.activeTier, ts, playerPos, minDist);
+  }
+
+  resolveCollision(nextX, nextZ, r = 0.36, currentFeetY = 0) {
     let x = nextX;
     let z = nextZ;
 
-    // 1. Static Workshop / Corridor / Elevator Side Wall colliders
+    // 1. Static Workshop / Corridor / Elevator Side Wall & Furniture colliders
     for (const c of this.colliders) {
+      if (Number.isFinite(c.topY) && currentFeetY >= c.topY - 0.16) continue;
       if (x + r > c.minX && x - r < c.maxX && z + r > c.minZ && z - r < c.maxZ) {
         const penLeft = Math.abs(x + r - c.minX);
         const penRight = Math.abs(c.maxX - (x - r));
@@ -2097,11 +2310,11 @@ export class GameWorld {
       if (z - r < 16.25) z = 16.25 + r;
     }
 
-    // 5. Continuous Chamfer SDF Cave Wall Sliding + Living Rock Vein Colliders (with 0.60m step-up & jump-on-top)
+    // 5. Continuous Chamfer SDF Cave Wall Sliding + Living Rock Vein Colliders (with 0.72m step-up & jump-over)
     if (this.inMine && z >= ORIGIN_Z - r) {
       const caveData = this.getActiveCaveData();
       if (caveData) {
-        const minClear = r + 0.14;
+        const minClear = r + 0.04;
         for (let iter = 0; iter < 2; iter++) {
           // Keep elevator threshold corridor passable
           if (z < ORIGIN_Z + 1.35 && Math.abs(x) < 1.32) break;
@@ -2116,38 +2329,42 @@ export class GameWorld {
           }
         }
 
-        // Smooth cylindrical push around unbroken ore vein boulders (allows standing on top or stepping <= 0.60m ledges)
+        // Smooth domed push around unbroken ore vein boulders (allows jumping smoothly over edges & stepping ledges)
         for (const rock of this.rocks) {
           if (!rock.alive) continue;
-          const colH = rock.colliderHeight || 1.32;
+          const colH = rock.colliderHeight || 1.28;
           const dx = x - rock.basePos.x;
           const dz = z - rock.basePos.z;
-          const minDist = (rock.colliderRadius || 1.04) + r;
+          const minDist = (rock.colliderRadius || 0.88) + r;
           const dSq = dx * dx + dz * dz;
           if (dSq > 0.0001 && dSq < minDist * minDist) {
-            const sampledTop = this.getRockSurfaceY(rock, x, z);
-            const rockTop = sampledTop !== null ? sampledTop : rock.basePos.y + colH;
-            const innerRockTop = rock.basePos.y + colH;
-            // Allow climbing/walking when already above boulder surface, or stepping up a <=0.60m outer ledge
-            if (currentFeetY >= rockTop - 0.14) continue;
-            if (sampledTop !== null && rockTop - currentFeetY <= 0.60 && currentFeetY >= innerRockTop - 0.65) continue;
-
             const d = Math.sqrt(dSq);
+            const sampledTop = this.getRockSurfaceY(rock, x, z);
+            const tRad = Math.min(1, d / Math.max(0.1, minDist));
+            const domeTop = rock.basePos.y + colH * Math.max(0.28, 1.0 - tRad * tRad * 0.72);
+            const rockTop = sampledTop !== null ? sampledTop : domeTop;
+            const innerRockTop = rock.basePos.y + colH;
+            // Allow climbing/jumping cleanly over boulder shoulder or stepping <= 0.72m ledge
+            if (currentFeetY >= rockTop - 0.16) continue;
+            if (sampledTop !== null && rockTop - currentFeetY <= 0.72 && currentFeetY >= innerRockTop - 0.76) continue;
+
             const push = minDist - d;
             x += (dx / d) * push;
             z += (dz / d) * push;
           }
         }
 
-        // Physical collision cylinders for Dripstone floor Stalagmites (also supports jump-clear / <=0.60m step-up)
+        // Conical tapered collision for Dripstone floor Stalagmites (supports jump-clear & <=0.75m step-up)
         const activeTs = this.getActiveTierState();
         if (activeTs?.stalagmites?.length) {
           for (const sg of activeTs.stalagmites) {
             const sgTop = sg.y + sg.h;
-            if (currentFeetY >= sgTop - 0.12 || sgTop - currentFeetY <= 0.60) continue;
+            if (currentFeetY >= sgTop - 0.16 || sgTop - currentFeetY <= 0.75) continue;
+            const hFrac = THREE.MathUtils.clamp((currentFeetY - sg.y) / Math.max(0.2, sg.h), 0, 1);
+            const effectiveRad = sg.rad * Math.max(0.18, 1.0 - hFrac * 0.82);
             const dx = x - sg.x;
             const dz = z - sg.z;
-            const minDist = sg.rad + r;
+            const minDist = effectiveRad + r;
             const dSq = dx * dx + dz * dz;
             if (dSq > 0.0001 && dSq < minDist * minDist) {
               const d = Math.sqrt(dSq);
